@@ -1,0 +1,177 @@
+"""Shared HTTP envelopes, operation progress, and safe client errors."""
+
+from dataclasses import dataclass, field
+from enum import StrEnum
+
+type JsonValue = str | int | float | bool | None | list[JsonValue] | dict[str, JsonValue]
+
+
+class ErrorCode(StrEnum):
+    CONFIGURATION_ERROR = "configuration_error"
+    INVALID_ARGUMENTS = "invalid_arguments"
+    AUTHENTICATION_REQUIRED = "authentication_required"
+    INSUFFICIENT_PERMISSIONS = "insufficient_permissions"
+    UNKNOWN_TOOL = "unknown_tool"
+    PROVISIONING_ERROR = "provisioning_operation_failed"
+    PROVISIONING_TIMEOUT = "provisioning_timeout"
+    INVALID_RESPONSE = "invalid_provisioning_response"
+    OUTCOME_UNKNOWN = "operation_outcome_unknown"
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationIssue:
+    """Report a field path and rule without reflecting the rejected input."""
+
+    path: tuple[str | int, ...]
+    rule: str
+
+    def as_dict(self) -> dict[str, JsonValue]:
+        return {"path": list(self.path), "rule": self.rule}
+
+
+class ClientError(Exception):
+    """An error safe for CLI/MCP output; messages must not contain raw inputs."""
+
+    def __init__(
+        self,
+        code: ErrorCode,
+        message: str,
+        *,
+        issues: tuple[ValidationIssue, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.issues = issues
+
+    def as_dict(self) -> dict[str, JsonValue]:
+        result: dict[str, JsonValue] = {"code": self.code.value, "message": self.message}
+        if self.issues:
+            result["details"] = [issue.as_dict() for issue in self.issues]
+        return result
+
+
+class ConfigurationError(ClientError):
+    def __init__(self, message: str, *, issues: tuple[ValidationIssue, ...] = ()) -> None:
+        super().__init__(ErrorCode.CONFIGURATION_ERROR, message, issues=issues)
+
+
+@dataclass(frozen=True, slots=True)
+class ApiResult:
+    """Preserve the reference adapter's status_code/data envelope."""
+
+    status_code: int
+    data: JsonValue
+
+    def envelope(self) -> dict[str, JsonValue]:
+        return {"status_code": self.status_code, "data": self.data}
+
+
+class ResultStatus(StrEnum):
+    COMPLETE = "complete"
+    ACCEPTED = "accepted"
+    PENDING = "pending"
+    PARTIAL_FAILURE = "partial_failure"
+    FAILED = "failed"
+    INCOMPLETE = "incomplete"
+    OUTCOME_UNKNOWN = "outcome_unknown"
+    UNATTEMPTED = "unattempted"
+
+
+_SUCCESS_STATUSES = frozenset({ResultStatus.COMPLETE, ResultStatus.ACCEPTED, ResultStatus.PENDING})
+
+
+@dataclass(frozen=True, slots=True)
+class OperationStep:
+    """Progress for one attempted or unattempted step of an invocation."""
+
+    name: str
+    status: ResultStatus
+    status_code: int | None = None
+    resource_id: str | None = None
+    event_ids: tuple[str, ...] = ()
+    input_index: int | None = None
+    outcome_unknown: bool = False
+    error: ClientError | None = None
+
+    def as_dict(self) -> dict[str, JsonValue]:
+        result: dict[str, JsonValue] = {"name": self.name, "status": self.status.value}
+        for key in ("status_code", "resource_id", "input_index"):
+            value = getattr(self, key)
+            if value is not None:
+                result[key] = value
+        if self.event_ids:
+            result["event_ids"] = list(self.event_ids)
+        if self.outcome_unknown or self.status == ResultStatus.OUTCOME_UNKNOWN:
+            result["outcome_unknown"] = True
+        if self.error is not None:
+            result["error"] = self.error.as_dict()
+        return result
+
+
+@dataclass(frozen=True, slots=True)
+class OperationResult:
+    """Shared aggregate result; accepted work need not have finished projecting.
+
+    Keep pending independent of status: a partial failure can still contain
+    accepted writes awaiting projection. Unknown outcomes never imply a retry.
+    Resource maps contain IDs/status only, never tokens or credential values.
+    """
+
+    operation: str
+    status: ResultStatus
+    data: JsonValue = None
+    status_code: int | None = None
+    resource_id: str | None = None
+    event_ids: tuple[str, ...] = ()
+    request_id: str | None = None
+    steps: tuple[OperationStep, ...] = ()
+    resources: dict[str, JsonValue] = field(default_factory=dict)
+    unattempted: dict[str, tuple[int, ...]] = field(default_factory=dict)
+    pending: bool | None = None
+    outcome_unknown: bool = False
+    configuration_submitted: bool | None = None
+    error: ClientError | None = None
+
+    def __post_init__(self) -> None:
+        if self.pending is None and self.status in {ResultStatus.ACCEPTED, ResultStatus.PENDING}:
+            object.__setattr__(self, "pending", True)
+        elif self.pending is None and self.status == ResultStatus.COMPLETE:
+            object.__setattr__(self, "pending", False)
+
+    @property
+    def has_unknown_outcome(self) -> bool:
+        return (
+            self.outcome_unknown
+            or self.status == ResultStatus.OUTCOME_UNKNOWN
+            or any(step.outcome_unknown or step.status == ResultStatus.OUTCOME_UNKNOWN for step in self.steps)
+        )
+
+    @property
+    def ok(self) -> bool:
+        return self.status in _SUCCESS_STATUSES and self.error is None and not self.has_unknown_outcome
+
+    def as_dict(self) -> dict[str, JsonValue]:
+        result: dict[str, JsonValue] = {
+            "operation": self.operation,
+            "ok": self.ok,
+            "status": self.status.value,
+            "data": self.data,
+            "pending": self.pending,
+            "outcome_unknown": self.has_unknown_outcome,
+        }
+        for key in ("status_code", "resource_id", "request_id", "configuration_submitted"):
+            value = getattr(self, key)
+            if value is not None:
+                result[key] = value
+        if self.event_ids:
+            result["event_ids"] = list(self.event_ids)
+        if self.steps:
+            result["steps"] = [step.as_dict() for step in self.steps]
+        if self.resources:
+            result["resources"] = dict(self.resources)
+        if self.unattempted:
+            result["unattempted"] = {key: list(indexes) for key, indexes in self.unattempted.items()}
+        if self.error is not None:
+            result["error"] = self.error.as_dict()
+        return result
