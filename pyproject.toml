@@ -1,0 +1,21 @@
+[project]
+name = "innovation-studio-voice-agent-mcp-cli"
+version = "0.1.0"
+description = "Local MCP server and CLI for Harmony voice agents."
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[project.scripts]
+harmony = "harmony_client.cli.main:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harmony_client"]
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple"
+default = true
