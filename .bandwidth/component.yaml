@@ -1,0 +1,20 @@
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  schemaVersion: v1.0.0
+  name: Innovation-Studio-Voice-Agent-MCP-CLI
+  description: This repository contains the MCP client server and CLI integrations with the Innovation Studio voice agent platform.
+  annotations:
+    github.com/project-slug: Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+    bandwidth.com/environment: production
+    bandwidth.com/languages: Python
+  organization: BW
+  costCenter: UNKNOWN
+  platformType:
+    - VM
+  buildPlatform: GitHub Actions
+spec:
+  type: Library
+  owner: github/band-innovation
+  lifecycle: Prototype
+  
