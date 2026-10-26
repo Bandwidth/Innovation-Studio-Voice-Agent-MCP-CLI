@@ -11,7 +11,7 @@ profiles/results/session interfaces, and bundled contracts for the existing
 **32 public tools**. The 45 private REST bindings support those tools and
 read-only onboarding preflight; they are not additional public tools.
 
-Interactive login, live API operations, MCP serving, complete agent creation,
+Login commands, live API operations, MCP serving, complete agent creation,
 and marketplace packages arrive in subsequent phases. The selected design uses
 stdio between the harness and local process, HTTPS to Harmony, and one explicit
 browser login shared by MCP and CLI.
@@ -19,8 +19,9 @@ browser login shared by MCP and CLI.
 Phase 2 now includes the HTTP adapter, invocation correlation, and shared
 response/error mapping and bounded projection polling described below. These
 remain private; CLI business commands and MCP tools arrive in later phases.
-Phase 3, commit 1 adds Labs access-token verification and exact tool-permission
-helpers; browser login and persistent session management are not implemented yet.
+Phase 3, commits 1–2 add Labs access-token verification, exact tool-permission
+helpers, and the private browser-login implementation. Persistent session
+management and setup/auth commands follow in commits 3–4.
 
 ## Development setup
 
@@ -239,6 +240,48 @@ for the standalone request boundary. It does not add a background service.
 `tests/unit/` covers the adapter and polling with controlled HTTPX transports
 and session stubs. No running API, real tokens, reference runtime, or backend
 mutations are involved. CI runs this suite using the existing quality job.
+
+## Browser-login implementation
+
+`BrowserLogin(profile).login()` in `auth/oauth_client.py` is the private,
+explicit browser-login entrypoint. No import, constructor, API request, or MCP
+startup invokes it. CLI setup/login commands are added in Phase 3, commit 4.
+
+The profile must supply the existing service registration's public `client_id`,
+approved `scopes` including `openid`, REST `resource`, and exact `callback_url`.
+Production defaults intentionally contain no guessed client ID/scopes. There
+is no client secret, manual bearer-token input, or new API audience.
+
+The implementation reads issuer discovery, requires the advertised public
+authorization-code/S256 flow, and accepts login endpoints on that issuer's
+origin. It binds the registered callback before opening the default browser,
+sends independent state/nonce/PKCE values, and exchanges the code once. Both
+authorization and token requests include the configured resource; the token
+request repeats the exact callback URI and supplies the public client ID.
+
+`auth/loopback.py` accepts a single matching GET callback on HTTP loopback and
+checks its path, Host, state, and response issuer when supplied/advertised.
+Duplicate parameters and malformed responses cannot consume the login. The
+default callback is `http://127.0.0.1:8765/callback`; this exact URI must be
+registered. IPv6 loopback is supported; `localhost` binds IPv4 loopback. A fixed
+registered port has a temporary listener lifetime. Bind failure, browser-launch
+failure, denial, timeout (180 seconds by default), and cancellation all close
+the listener. Responses contain fixed text and never echo credentials.
+
+[Authlib](https://github.com/authlib/authlib/tree/v1.9.1) provides the
+transport-independent OAuth helpers and authorization-code ID-token claims
+checks; [joserfc](https://jose.authlib.org/en/guide/jwt/) verifies the RS256 ID
+token signature. These use the existing HTTPX stack rather than a second HTTP
+transport. ID-token checks cover issuer, client audience, expiry/issued-at,
+nonce, authorized party, and access-token hash when present. The access token
+is verified separately by labs-auth using the unchanged REST audience; its
+subject and client must match this login.
+
+`LoginResult` carries the verified session and optional refresh token privately
+in memory, with credentials omitted from representations. It is not an output
+envelope. This commit neither persists credentials nor refreshes them; those
+belong to commit 3. Focused auth tests and a live setup/API verification belong
+to commit 4; browser login has not yet been validated against a live service.
 
 ## CI and reference conventions
 

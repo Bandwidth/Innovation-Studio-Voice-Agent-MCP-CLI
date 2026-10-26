@@ -1,1 +1,1 @@
-"""Labs access-token verification and permission policy; explicit login follows."""
+"""Explicit browser login, Labs access-token verification, and permission policy."""
