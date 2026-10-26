@@ -236,5 +236,5 @@ def _credentials(result: LoginResult, session: UserSession) -> StoredCredentials
 def _login_required() -> ClientError:
     return ClientError(
         ErrorCode.AUTHENTICATION_REQUIRED,
-        "A current Harmony session is required. Run the explicit setup/login action to sign in again.",
+        "A current Harmony session is required. Run 'harmony setup' or 'harmony auth login' to sign in again.",
     )

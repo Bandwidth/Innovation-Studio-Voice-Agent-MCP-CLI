@@ -22,26 +22,7 @@ from harmony_client.auth.store import CredentialStore, StoredCredentials, profil
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode
 
-
-class MemoryKeyring:
-    def __init__(self) -> None:
-        self.values: dict[tuple[str, str], str] = {}
-        self.fail = False
-
-    def get_password(self, service: str, username: str) -> str | None:
-        if self.fail:
-            raise RuntimeError("sensitive-backend-detail")
-        return self.values.get((service, username))
-
-    def set_password(self, service: str, username: str, password: str) -> None:
-        if self.fail:
-            raise RuntimeError("sensitive-backend-detail")
-        self.values[service, username] = password
-
-    def delete_password(self, service: str, username: str) -> None:
-        if self.fail:
-            raise RuntimeError("sensitive-backend-detail")
-        del self.values[service, username]
+from .auth_helpers import MemoryKeyring
 
 
 class ControlledVerifier(AccessTokenVerifier):

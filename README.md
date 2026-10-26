@@ -6,22 +6,19 @@ user session.
 
 ## Current implementation
 
-Phase 1 provides the Python package, `harmony --help` / `--version`, typed
+The package includes `harmony --help` / `--version`, typed
 profiles/results/session interfaces, and bundled contracts for the existing
 **32 public tools**. The 45 private REST bindings support those tools and
 read-only onboarding preflight; they are not additional public tools.
 
-Login commands, live API operations, MCP serving, complete agent creation,
-and marketplace packages arrive in subsequent phases. The selected design uses
-stdio between the harness and local process, HTTPS to Harmony, and one explicit
-browser login shared by MCP and CLI.
+`harmony setup` and `auth login/status/logout` provide browser sign-in, secure
+shared sessions, refresh, and read-only API verification. See
+[Authentication](docs/authentication.md) for configuration and development acceptance.
 
-Phase 2 now includes the HTTP adapter, invocation correlation, and shared
-response/error mapping and bounded projection polling described below. These
-remain private; CLI business commands and MCP tools arrive in later phases.
-Phase 3, commits 1–3 add Labs access-token verification, exact tool-permission
-helpers, browser login, and secure shared session storage/refresh. Setup/auth
-commands and the live API verification follow in commit 4.
+The shared HTTP adapter includes request correlation, safe result/error mapping,
+and bounded projection polling. Business CLI commands, MCP serving, complete
+agent creation, and marketplace packages are not implemented yet. The selected
+transport design is local stdio with outbound HTTPS to Harmony.
 
 ## Development setup
 
@@ -49,7 +46,7 @@ The package version is declared once in `pyproject.toml`; CLI output reads
 installed package metadata. Labs auth, HTTPX, JSON Schema validation, and UUIDv7 generation use the same
 versions resolved in the provisioning API's lockfile. Ruff and Pyright are
 development dependencies pinned to versions already resolved in that lockfile,
-alongside pytest and pytest-asyncio for offline adapter/polling coverage.
+alongside pytest and pytest-asyncio for offline adapter, polling, and auth coverage.
 
 ## Local quality checks
 
@@ -77,15 +74,14 @@ client must come from the wheel. These local checks require no API stack,
 browser login, reference checkout, or account mutations.
 
 Build outputs are a Python wheel and source archive in `dist/`. Self-contained
-downloadable executables belong to the later packaging phase.
+downloadable executables are not included yet.
 
 ## Profiles and contracts
 
 Profile selection is defined as explicit name, then `HARMONY_PROFILE`, then the
 saved default, then `production`. An unknown selected profile fails rather than
 silently selecting production. Profile files contain public endpoints and OAuth
-application metadata; the session-provider interface reserves credentials for
-the later secure session implementation.
+application metadata; credentials stay in the OS credential store.
 
 Nonsecret configuration locations:
 
@@ -95,8 +91,8 @@ Nonsecret configuration locations:
 | Windows | `%LOCALAPPDATA%\Harmony\config.json` |
 | Linux | `$XDG_CONFIG_HOME/harmony/config.json`, otherwise `~/.config/harmony/config.json` |
 
-Configuration types exist now; CLI profile editing and setup commands are added
-with their implementation phases.
+Configure profiles in this file, then run `harmony --profile NAME setup`.
+The CLI selects profiles without rewriting the configuration file.
 
 See [scripts/README.md](scripts/README.md) for contract regeneration and optional
 source-drift comparison. The installed client loads `operations.json` and
@@ -164,7 +160,7 @@ standalone-client adaptations. They require no provisioning auth, gateway, or
 shared infrastructure changes. Additional result metadata separates client
 correlation from authoritative server IDs. Error sanitization also covers the
 external gateway boundary. Business permission policy and the public tool
-dispatcher remain in their owning phases.
+dispatcher are separate from the HTTP adapter.
 
 ## Labs token verification and permissions
 
@@ -200,10 +196,9 @@ session representations. Invalid/expired/non-user tokens produce
 `authentication_unavailable` (503), with no login or mutation retry. The verifier
 stores no credentials on disk and performs no token acquisition or refresh.
 
-The inspected Python SDK excludes interactive OAuth login/code exchange. The
-next commit adds the planned narrow OAuth client adapter for those mechanics,
-using the same auth service. No TypeScript runtime, alternate auth platform,
-shared audience-check change, M2M credentials, or new MCP auth tool is needed.
+The Python SDK excludes interactive OAuth login/code exchange. The narrow OAuth
+adapter supplies those mechanics using the same auth service, leaving token
+verification and permissions in labs-auth.
 
 ## Prerequisite polling
 
@@ -245,7 +240,7 @@ mutations are involved. CI runs this suite using the existing quality job.
 
 `BrowserLogin(profile).login()` in `auth/oauth_client.py` is the private,
 explicit browser-login entrypoint. No import, constructor, API request, or MCP
-startup invokes it. CLI setup/login commands are added in Phase 3, commit 4.
+startup invokes it. CLI setup/login commands call it explicitly.
 
 The profile must supply the existing service registration's public `client_id`,
 approved `scopes` including `openid`, REST `resource`, and exact `callback_url`.
@@ -280,9 +275,8 @@ subject and client must match this login.
 `LoginResult` carries the verified session, optional refresh token, and login
 nonce privately in memory, with credentials omitted from representations. It
 is not an output envelope. `BrowserLogin` remains available for a login without
-persistence; `SessionManager.login()` saves the result securely. The user has
-reported a successful browser-login check. The authenticated API checkpoint
-and wider callback/permission coverage remain in commit 4.
+persistence; `SessionManager.login()` saves the result securely. CLI setup/login
+also verify a read-only account-scoped API request before saving the new session.
 
 ## Secure shared workstation session
 
@@ -309,7 +303,7 @@ verifier/provider interfaces in `auth/session.py`. Its internal methods are:
   when discovery advertises a compatible public-client endpoint. The return
   value distinguishes local deletion from a failed/unsupported remote attempt.
 
-These methods are the shared core, not CLI commands yet. `get_session()` and
+These methods form the shared core behind the auth commands. `get_session()` and
 `status()` never open a browser. No in-memory token cache bypasses a later
 logout; every new request rereads the store. An already dispatched API request
 may still complete after logout.
@@ -337,21 +331,12 @@ the registered refresh grant and request approved `offline_access` where
 required. A profile requesting only `openid` may receive an access-only session;
 it remains usable until expiry, then requests another explicit login.
 
-For a developer check after configuring the existing public client:
+After configuring the registered public client:
 
-```python
-import asyncio
-from harmony_client.auth.manager import SessionManager
-from harmony_client.config import load_profile
-
-
-async def main():
-    manager = SessionManager(load_profile())
-    await manager.login()
-    print((await manager.status()).as_dict())
-
-
-asyncio.run(main())
+```bash
+uv run --frozen harmony setup
+uv run --frozen harmony auth status --verify --json
+uv run --frozen harmony auth logout
 ```
 
 OS credential access may prompt for user approval/unlock. Later processes using
@@ -359,8 +344,10 @@ the same profile can call `get_session()`/`status()` without another browser
 login. Never print `LoginResult`, stored records, or access tokens. Offline
 session tests use an in-memory backend and controlled HTTP responses; they
 cover rotation, failures, cancellation/logout races, and actual process lock
-exclusion without touching the user's OS credential store or account. Native
-storage and live refresh/revocation still need the development acceptance check.
+exclusion without touching the user's OS credential store or account. Callback,
+signed-token, permission, and auth CLI checks also run offline. Native storage,
+live refresh/revocation, and gateway/API acceptance use the procedure in
+[Authentication](docs/authentication.md#development-acceptance).
 
 ## CI and reference conventions
 
