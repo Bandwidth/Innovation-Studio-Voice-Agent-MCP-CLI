@@ -34,7 +34,7 @@ def auth_env(key: RSAKey, unused_tcp_port: int) -> AuthEnvironment:
         name="unit",
         api_url="https://api.unit.test",
         client_id="public-test-client",
-        scopes=("openid", "offline_access"),
+        scopes=("openid", "profile", "offline_access"),
         callback_url=f"http://127.0.0.1:{unused_tcp_port}/callback",
     )
     return AuthEnvironment(key, profile)

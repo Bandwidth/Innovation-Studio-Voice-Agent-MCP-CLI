@@ -97,6 +97,11 @@ class AuthCommands:
 
     async def _verify_api(self, session: UserSession) -> ApiResult:
         if not has_tool_permission(session.principal, "harmony:read"):
+            if not session.principal.permissions and "profile" not in session.principal.scopes:
+                raise ClientError(
+                    ErrorCode.INSUFFICIENT_PERMISSIONS,
+                    "No Harmony permissions were included. Allow the profile OAuth scope on the client, add it to the local profile's scopes, and sign in again.",
+                )
             raise ClientError(
                 ErrorCode.INSUFFICIENT_PERMISSIONS,
                 "API verification requires the Harmony account permission harmony:read.",

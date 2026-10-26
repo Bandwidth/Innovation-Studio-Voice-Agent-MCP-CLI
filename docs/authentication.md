@@ -37,7 +37,7 @@ service. Ordinary users then sign in with their accounts. The application uses:
 - A public OAuth client, with no client secret.
 - Authorization code with S256 PKCE.
 - The exact redirect URI `http://127.0.0.1:8765/callback`.
-- Approved scopes including `openid`.
+- Approved scopes including `openid` and `profile`.
 - The refresh-token grant and approved `offline_access` scope when refresh is enabled.
 - The existing provisioning REST resource audience:
 
@@ -49,6 +49,11 @@ The registered client and signed-in user must be allowed `harmony:read` for the
 API verification. `harmony:read` and `harmony:write` are permission claims; they
 are not automatically added as OAuth scopes. No auth-server or provisioning
 audience-check changes are required.
+
+For regular managed user clients, this auth service includes roles and permission
+claims when `profile` is requested. `openid` alone signs the user in but omits
+those claims. If permissions remain empty after requesting `profile`, check the
+user's Harmony service roles and the client's permission restrictions/mappings.
 
 ## Developer configuration
 
@@ -70,7 +75,7 @@ Create the parent directory if needed. For production:
   "profiles": {
     "production": {
       "client_id": "<registered-public-client-id>",
-      "scopes": ["openid", "offline_access"],
+      "scopes": ["openid", "profile", "offline_access"],
       "callback_url": "http://127.0.0.1:8765/callback"
     }
   }
@@ -78,7 +83,7 @@ Create the parent directory if needed. For production:
 ```
 
 Only include scopes approved for that client. If refresh access is not enabled,
-use `openid` without `offline_access`; another login is needed after the access
+use `openid` and `profile` without `offline_access`; another login is needed after the access
 token expires.
 
 For an auth-enabled local REST stack, add a `local` entry under `profiles`:
@@ -86,7 +91,7 @@ For an auth-enabled local REST stack, add a `local` entry under `profiles`:
 ```json
 {
   "client_id": "<registered-public-client-id>",
-  "scopes": ["openid", "offline_access"],
+  "scopes": ["openid", "profile", "offline_access"],
   "api_url": "http://localhost:8100",
   "web_url": "http://localhost:3002",
   "callback_url": "http://127.0.0.1:8765/callback"

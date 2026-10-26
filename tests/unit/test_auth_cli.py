@@ -51,7 +51,7 @@ def dependencies(key: RSAKey, tmp_path: Path):
         api_url="https://api.unit.test",
         api_prefix="/custom/v1",
         client_id="public-test-client",
-        scopes=("openid",),
+        scopes=("openid", "profile"),
     )
     env = AuthEnvironment(key, profile)
     verifier = AccessTokenVerifier(profile, fetcher=env.fetch)
@@ -135,6 +135,25 @@ async def test_write_only_principal_cannot_pass_read_verification(key: RSAKey, t
     )
     result = await commands.run("setup")
     assert result.error is not None and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
+    assert store.read(env.profile) is None
+
+
+async def test_openid_alone_omits_permission_claims(key: RSAKey, tmp_path: Path) -> None:
+    env = AuthEnvironment(key, Profile(name="unit", client_id="public-test-client", scopes=("openid",)))
+    verifier = AccessTokenVerifier(env.profile, fetcher=env.fetch)
+    oauth = ControlledLogin(env, verifier)
+    store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        pytest.fail("Missing permission claims must be handled before API access.")
+
+    commands = AuthCommands(
+        env.profile, store=store, verifier=verifier, oauth_client=oauth, api_transport=httpx.MockTransport(handler)
+    )
+    result = await commands.run("setup")
+    assert result.error is not None and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
+    assert "profile" in result.error.message
+    assert isinstance(result.data, dict) and result.data["permissions"] == []
     assert store.read(env.profile) is None
 
 

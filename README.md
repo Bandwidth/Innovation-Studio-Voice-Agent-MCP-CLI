@@ -243,7 +243,7 @@ explicit browser-login entrypoint. No import, constructor, API request, or MCP
 startup invokes it. CLI setup/login commands call it explicitly.
 
 The profile must supply the existing service registration's public `client_id`,
-approved `scopes` including `openid`, REST `resource`, and exact `callback_url`.
+approved `scopes` including `openid` and `profile`, REST `resource`, and exact `callback_url`.
 Production defaults intentionally contain no guessed client ID/scopes. There
 is no client secret, manual bearer-token input, or new API audience.
 
@@ -328,8 +328,9 @@ when supplied. Scope changes cannot broaden the original grant.
 
 Automatic refresh requires the auth service to issue a refresh token. Enable
 the registered refresh grant and request approved `offline_access` where
-required. A profile requesting only `openid` may receive an access-only session;
-it remains usable until expiry, then requests another explicit login.
+required. The `profile` scope includes the existing user's roles/permission claims
+for regular managed clients. Without refresh access, another explicit login is
+needed at access-token expiry.
 
 After configuring the registered public client:
 

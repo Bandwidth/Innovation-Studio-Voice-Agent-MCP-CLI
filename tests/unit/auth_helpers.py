@@ -50,7 +50,7 @@ class AuthEnvironment:
             "code_challenge_methods_supported": ["S256"],
             "token_endpoint_auth_methods_supported": ["none"],
             "id_token_signing_alg_values_supported": ["RS256"],
-            "scopes_supported": ["openid", "offline_access"],
+            "scopes_supported": ["openid", "profile", "offline_access"],
         }
 
     def jwks(self) -> dict[str, Any]:
@@ -79,6 +79,8 @@ class AuthEnvironment:
             "permissions": ["harmony:read", "harmony:write"],
             "grant_type": "authorization_code",
         }
+        if "profile" not in self.profile.scopes:
+            claims.pop("permissions")
         claims.update(changes or {})
         return jwt.encode({"alg": "RS256", "typ": typ, "kid": "offline-key"}, claims, key or self.key)
 
