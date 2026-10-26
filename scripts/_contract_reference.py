@@ -21,7 +21,9 @@ def read_calls(path: Path, constructor: str) -> list[dict[str, Any]]:
     calls = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == constructor:
-            args = [constants[value.id] if isinstance(value, ast.Name) else ast.literal_eval(value) for value in node.args]
+            args = [
+                constants[value.id] if isinstance(value, ast.Name) else ast.literal_eval(value) for value in node.args
+            ]
             calls.append({"args": args, "kwargs": {kw.arg: ast.literal_eval(kw.value) for kw in node.keywords}})
     return calls
 
@@ -32,7 +34,7 @@ def capture_workflows(source_dir: Path, interpreter: Path) -> dict[str, Any]:
     No app is instantiated, no workflow executes, and bytecode writes are
     disabled. The subprocess isolates provisioning dependencies from the client.
     """
-    code = r'''
+    code = r"""
 import hashlib
 import json
 import sys
@@ -51,13 +53,18 @@ print(json.dumps({
     "workflows": {item.name: {"input_schema": item.input_schema, "annotations": item.annotations} for item in WORKFLOWS},
     "source_files": hashes,
 }))
-'''
+"""
     response = subprocess.run(
         [str(interpreter), "-I", "-B", "-c", code, str(source_dir)],
-        capture_output=True, text=True, timeout=60, check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
     )
     if response.returncode:
-        raise ValueError("Could not capture workflow schemas; supply the reference checkout's installed Python environment")
+        raise ValueError(
+            "Could not capture workflow schemas; supply the reference checkout's installed Python environment"
+        )
     try:
         return json.loads(response.stdout)
     except json.JSONDecodeError:

@@ -49,8 +49,11 @@ def read_openapi(path: Path | None, url: str | None) -> bytes:
         raise ValueError("Supply an OpenAPI file or URL")
     parsed = urlsplit(url)
     if (
-        not parsed.hostname or parsed.username is not None or parsed.password is not None
-        or parsed.query or parsed.fragment
+        not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
         or parsed.scheme not in {"https", "http"}
         or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"})
     ):
@@ -63,8 +66,11 @@ def read_openapi(path: Path | None, url: str | None) -> bytes:
 
 
 def build_export(
-    openapi_bytes: bytes, source_dir: Path, source_revision: str,
-    reference_python: Path, api_prefix: str = "/v1",
+    openapi_bytes: bytes,
+    source_dir: Path,
+    source_revision: str,
+    reference_python: Path,
+    api_prefix: str = "/v1",
 ) -> tuple[bytes, bytes]:
     if not re.fullmatch(r"[0-9a-f]{40,64}", source_revision):
         raise ValueError("Source revision must be a full Git object ID")
@@ -96,8 +102,10 @@ def build_export(
         if spec.operation is not None:
             operation = by_name[spec.operation]
             annotations = {
-                "readOnlyHint": operation.read_only, "destructiveHint": operation.destructive,
-                "idempotentHint": operation.idempotent, "openWorldHint": True,
+                "readOnlyHint": operation.read_only,
+                "destructiveHint": operation.destructive,
+                "idempotentHint": operation.idempotent,
+                "openWorldHint": True,
             }
             schema = deepcopy(bindings[spec.operation].input_schema)
             for hidden in spec.hidden_parameters:
@@ -112,9 +120,14 @@ def build_export(
         declaration = facade[spec.name]
         args, kwargs = declaration["args"], declaration["kwargs"]
         reference_metadata = {
-            "name": args[0], "description": args[1], "category": args[2], "required_permissions": list(args[3]),
-            "operation": kwargs.get("operation"), "workflow": kwargs.get("workflow"),
-            "hidden_parameters": list(kwargs.get("hidden_parameters", ())), "annotations": annotations,
+            "name": args[0],
+            "description": args[1],
+            "category": args[2],
+            "required_permissions": list(args[3]),
+            "operation": kwargs.get("operation"),
+            "workflow": kwargs.get("workflow"),
+            "hidden_parameters": list(kwargs.get("hidden_parameters", ())),
+            "annotations": annotations,
         }
         if reference_metadata != tool_metadata(spec):
             raise ValueError(f"Reference metadata changed for {spec.name}; review registry before export")
@@ -155,9 +168,13 @@ def add_reference_arguments(parser: argparse.ArgumentParser, *, required: bool) 
     inputs = parser.add_mutually_exclusive_group(required=required)
     inputs.add_argument("--openapi-file", type=Path, help="Saved development OpenAPI JSON document")
     inputs.add_argument("--openapi-url", help="Development OpenAPI URL, e.g. http://localhost:8100/v1/openapi.json")
-    parser.add_argument("--source-dir", type=Path, required=required, help="Reference provisioning/provisioning_api directory")
+    parser.add_argument(
+        "--source-dir", type=Path, required=required, help="Reference provisioning/provisioning_api directory"
+    )
     parser.add_argument("--source-revision", required=required, help="Full revision of the reference checkout")
-    parser.add_argument("--reference-python", type=Path, help="Reference checkout's Python with its dependencies installed")
+    parser.add_argument(
+        "--reference-python", type=Path, help="Reference checkout's Python with its dependencies installed"
+    )
 
 
 def reference_python(source_dir: Path, supplied: Path | None) -> Path:
@@ -173,8 +190,11 @@ def main() -> int:
     try:
         source = args.source_dir.resolve()
         payload, provenance = build_export(
-            read_openapi(args.openapi_file, args.openapi_url), source, args.source_revision,
-            reference_python(source, args.reference_python), args.api_prefix,
+            read_openapi(args.openapi_file, args.openapi_url),
+            source,
+            args.source_revision,
+            reference_python(source, args.reference_python),
+            args.api_prefix,
         )
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / "operations.json").write_bytes(payload)

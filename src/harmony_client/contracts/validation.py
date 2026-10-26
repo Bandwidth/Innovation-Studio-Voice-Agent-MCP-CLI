@@ -23,8 +23,13 @@ WORKFLOW_OPERATIONS: dict[str, tuple[str, ...]] = {
     "connect_calendar": (),
     "inspect_call": ("get_cdr", "get_call_events", "get_lead"),
     "get_cdr_analytics": (
-        "get_cdr_stats", "get_call_volume_stats", "get_peak_call_times",
-        "get_sip_status_stats", "get_termination_reason_stats", "get_call_feedback_stats", "get_top_callers",
+        "get_cdr_stats",
+        "get_call_volume_stats",
+        "get_peak_call_times",
+        "get_sip_status_stats",
+        "get_termination_reason_stats",
+        "get_call_feedback_stats",
+        "get_top_callers",
     ),
     "set_call_feedback": ("save_call_feedback", "clear_call_feedback"),
     "set_lead_reviewed": ("mark_lead_reviewed", "clear_lead_review"),
@@ -53,13 +58,21 @@ def reachable_operations() -> set[str]:
     return names | set(PREFLIGHT_OPERATIONS)
 
 
-def validate_schema(schema: dict[str, Any]) -> None:
+def validate_schema(schema: object) -> None:
     """Require a closed flat object and resolve every reference locally."""
-    if not isinstance(schema, dict) or schema.get("type") != "object" or schema.get("additionalProperties") is not False:
+    if (
+        not isinstance(schema, dict)
+        or schema.get("type") != "object"
+        or schema.get("additionalProperties") is not False
+    ):
         raise ValueError("Tool and operation inputs must be closed JSON objects")
     properties = schema.get("properties")
     required = schema.get("required", [])
-    if not isinstance(properties, dict) or not isinstance(required, list) or not all(isinstance(v, str) for v in required):
+    if (
+        not isinstance(properties, dict)
+        or not isinstance(required, list)
+        or not all(isinstance(v, str) for v in required)
+    ):
         raise ValueError("Invalid input properties or required list")
     if len(set(required)) != len(required) or not set(required) <= set(properties):
         raise ValueError("Required inputs must name unique declared properties")
@@ -108,13 +121,17 @@ def validate_bundle(bundle: Any, provenance: Any, payload: bytes) -> None:
     if not isinstance(operations, dict) or set(operations) != reachable_operations():
         raise ValueError("Private bindings differ from the reviewed reachable operation set")
     expected_workflows = {name: list(items) for name, items in WORKFLOW_OPERATIONS.items()}
-    if bundle.get("workflow_operations") != expected_workflows or bundle.get("preflight_operations") != list(PREFLIGHT_OPERATIONS):
+    if bundle.get("workflow_operations") != expected_workflows or bundle.get("preflight_operations") != list(
+        PREFLIGHT_OPERATIONS
+    ):
         raise ValueError("Workflow or preflight dependencies differ from the reviewed inventory")
     if provenance.get("exported_operations") != sorted(operations) or provenance.get("public_tools") != sorted(tools):
         raise ValueError("Provenance inventory does not match the bundle")
     for spec in PUBLIC_TOOLS:
         tool = tools[spec.name]
-        if not isinstance(tool, dict) or {key: value for key, value in tool.items() if key != "input_schema"} != tool_metadata(spec):
+        if not isinstance(tool, dict) or {
+            key: value for key, value in tool.items() if key != "input_schema"
+        } != tool_metadata(spec):
             raise ValueError(f"Public metadata differs from registry for {spec.name}")
         validate_schema(tool.get("input_schema"))
         if set(spec.hidden_parameters) & set(tool["input_schema"]["properties"]):
@@ -127,22 +144,25 @@ def validate_bundle(bundle: Any, provenance: Any, payload: bytes) -> None:
             raise ValueError(f"Invalid operation metadata for {name}")
         route = operation.get("path")
         if (
-            not isinstance(route, str) or not route.startswith("/v1/")
+            not isinstance(route, str)
+            or not route.startswith("/v1/")
             or any(char in route for char in ("?", "#", "\\"))
             or any(ord(char) < 33 or ord(char) == 127 for char in route)
             or any(segment in {".", ".."} for segment in route.split("/"))
         ):
             raise ValueError(f"Invalid canonical route for {name}")
-        expected_path = re.sub(r"\{([^{}:]+):[^{}]+\}", r"{\1}", prefix + route[len("/v1"):])
+        expected_path = re.sub(r"\{([^{}:]+):[^{}]+\}", r"{\1}", prefix + route[len("/v1") :])
         if binding.get("path") != expected_path:
             raise ValueError(f"Binding path differs from the canonical route for {name}")
         if any(not isinstance(operation.get(flag), bool) for flag in ("read_only", "destructive", "idempotent")):
             raise ValueError(f"Invalid operation annotations for {name}")
         validate_schema(binding.get("input_schema"))
         groups = [binding.get(key) for key in ("path_parameters", "query_parameters", "body_parameters")]
-        if any(not isinstance(group, list) or not all(isinstance(v, str) for v in group) for group in groups):
-            raise ValueError(f"Invalid parameter groups for {name}")
-        parameters = [value for group in groups for value in group]
+        parameters: list[str] = []
+        for group in groups:
+            if not isinstance(group, list) or not all(isinstance(v, str) for v in group):
+                raise ValueError(f"Invalid parameter groups for {name}")
+            parameters.extend(group)
         if len(set(parameters)) != len(parameters) or set(parameters) != set(binding["input_schema"]["properties"]):
             raise ValueError(f"Overlapping or missing parameter bindings for {name}")
         if not isinstance(binding.get("body_required"), bool):

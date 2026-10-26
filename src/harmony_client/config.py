@@ -83,9 +83,8 @@ class Profile:
         _validate_url("issuer", self.issuer)
         _validate_url("resource", self.resource)
         _validate_url("callback_url", self.callback_url, callback=True)
-        if (
-            not isinstance(self.api_prefix, str)
-            or not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", self.api_prefix)
+        if not isinstance(self.api_prefix, str) or not re.fullmatch(
+            r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", self.api_prefix
         ):
             raise _invalid(("api_prefix",), "api_prefix")
         if self.client_id is not None and (

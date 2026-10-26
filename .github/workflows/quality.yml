@@ -1,0 +1,79 @@
+name: Python quality
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    name: Package quality
+    runs-on: ${{ fromJSON(vars.BW_RUNNER_GLORG_EKS_PROD_UBUNTU_2404_AMD64_XS) }}
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Get Artifactory reader credentials
+        uses: Bandwidth/vault-provider-action@v1
+        with:
+          identity-source: repo
+          artifactory-access-token-type: readers
+
+      - name: Sync locked dependencies
+        env:
+          UV_INDEX_PYPI_USERNAME: ${{ env.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
+          UV_INDEX_PYPI_PASSWORD: ${{ env.ARTIFACTORY_ACCESS_TOKEN }}
+        run: uv sync --frozen --all-groups
+
+      - name: Lint
+        run: uv run --frozen --no-sync ruff check .
+
+      - name: Check formatting
+        run: uv run --frozen --no-sync ruff format --check .
+
+      - name: Type check
+        run: uv run --frozen --no-sync pyright
+
+      - name: Check bundled contracts
+        run: uv run --frozen --no-sync python scripts/check_contract.py
+
+      - name: Build wheel and source archive
+        env:
+          UV_INDEX_PYPI_USERNAME: ${{ env.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
+          UV_INDEX_PYPI_PASSWORD: ${{ env.ARTIFACTORY_ACCESS_TOKEN }}
+        run: uv build
+
+      - name: Check built package
+        run: uv run --frozen --no-sync python scripts/check_package.py
+
+      - name: Upload review artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-${{ github.sha }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7

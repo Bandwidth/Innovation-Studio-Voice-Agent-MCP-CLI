@@ -162,8 +162,18 @@ def build_bindings(
             # apply to the object as a whole. The reference currently uses
             # properties/required; new root constraints need an explicit port.
             supported_root = {
-                "type", "properties", "required", "additionalProperties", "title",
-                "description", "default", "example", "examples", "deprecated", "readOnly", "writeOnly",
+                "type",
+                "properties",
+                "required",
+                "additionalProperties",
+                "title",
+                "description",
+                "default",
+                "example",
+                "examples",
+                "deprecated",
+                "readOnly",
+                "writeOnly",
             }
             if any(key not in supported_root and not key.startswith("x-") for key in body_object):
                 raise ValueError(f"Unsupported request-body root constraint for {operation.name}")
