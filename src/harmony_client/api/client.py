@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from types import TracebackType
 from typing import Any
 from urllib.parse import quote, unquote
@@ -24,7 +24,7 @@ from jsonschema import Draft202012Validator, FormatChecker
 from uuid_utils import uuid7
 
 from harmony_client.api.catalog import load_catalog
-from harmony_client.api.errors import client_error_result, failed_request, response_result
+from harmony_client.api.errors import client_error_result, failed_request, response_result, retry_after_seconds
 from harmony_client.auth.session import SessionProvider
 from harmony_client.config import Profile
 from harmony_client.contracts.schema import OperationBinding
@@ -161,6 +161,11 @@ class ProvisioningClient[PrincipalT]:
         if self._client is not None:
             await self._client.aclose()
 
+    def can_poll(self, name: str) -> bool:
+        """Only reviewed read-only GET bindings qualify for projection polling."""
+        binding = self._bindings.get(name)
+        return binding is not None and binding.operation.read_only and binding.operation.method == "GET"
+
     async def execute(
         self,
         name: str,
@@ -249,9 +254,12 @@ class ProvisioningClient[PrincipalT]:
                 request_id=request_id,
                 outcome_unknown=sent and not binding.operation.read_only,
             )
-        return response_result(
+        result = response_result(
             response,
             read_only=binding.operation.read_only,
             event_id=event_id,
             request_id=request_id,
         )
+        if binding.operation.read_only:
+            result = replace(result, retry_after_seconds=retry_after_seconds(response.headers.get("Retry-After")))
+        return result

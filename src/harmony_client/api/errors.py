@@ -1,6 +1,10 @@
 """Safe request/result mapping; never retry a rejected or uncertain mutation."""
 
 import math
+import re
+import sys
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any
 
 import httpx
@@ -18,6 +22,23 @@ _CLIENT_STATUS = {
     ErrorCode.INVALID_RESPONSE: 502,
     ErrorCode.OUTCOME_UNKNOWN: 502,
 }
+
+
+def retry_after_seconds(value: str | None) -> float | None:
+    """Read Retry-After delta seconds or HTTP date without exposing headers."""
+    if value is None:
+        return None
+    value = value.strip()
+    if re.fullmatch(r"[0-9]+", value):
+        seconds = float(value)
+        return seconds if math.isfinite(seconds) else sys.float_info.max
+    try:
+        target = parsedate_to_datetime(value)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        return max(0.0, (target - datetime.now(UTC)).total_seconds())
+    except (ValueError, TypeError, OverflowError):
+        return None
 
 
 def client_error_result(error: ClientError, *, event_id: str, request_id: str | None) -> ApiResult:

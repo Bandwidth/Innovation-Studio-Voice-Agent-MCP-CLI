@@ -70,6 +70,7 @@ class ApiResult:
     request_event_id: str | None = None
     request_id: str | None = None
     outcome_unknown: bool = False
+    retry_after_seconds: float | None = None
 
     def envelope(self) -> dict[str, JsonValue]:
         result: dict[str, JsonValue] = {
@@ -81,6 +82,8 @@ class ApiResult:
             result["request_event_id"] = self.request_event_id
         if self.request_id is not None:
             result["request_id"] = self.request_id
+        if self.retry_after_seconds is not None:
+            result["retry_after_seconds"] = self.retry_after_seconds
         return result
 
 

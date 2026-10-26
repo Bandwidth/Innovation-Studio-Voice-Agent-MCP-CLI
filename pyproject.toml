@@ -23,6 +23,8 @@ packages = ["src/harmony_client"]
 [dependency-groups]
 dev = [
     "pyright==1.1.414",
+    "pytest==9.1.1",
+    "pytest-asyncio==1.4.0",
     "ruff==0.16.7",
 ]
 
@@ -40,12 +42,17 @@ ignore = ["E501"]
 "scripts/*.py" = ["E402"]
 
 [tool.pyright]
-include = ["src", "scripts"]
+include = ["src", "scripts", "tests"]
 extraPaths = ["src", "scripts"]
 venvPath = "."
 venv = ".venv"
 pythonVersion = "3.13"
 typeCheckingMode = "basic"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/unit"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 
 [[tool.uv.index]]
 name = "pypi"
