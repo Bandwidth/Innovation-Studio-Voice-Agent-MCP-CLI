@@ -4,7 +4,10 @@ version = "0.1.0"
 description = "Local MCP server and CLI for Harmony voice agents."
 readme = "README.md"
 requires-python = ">=3.13,<3.14"
-dependencies = []
+dependencies = [
+    "httpx==0.28.1",
+    "jsonschema==4.26.0",
+]
 
 [project.scripts]
 harmony = "harmony_client.cli.main:main"

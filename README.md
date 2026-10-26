@@ -16,6 +16,9 @@ and marketplace packages arrive in subsequent phases. The selected design uses
 stdio between the harness and local process, HTTPS to Harmony, and one explicit
 browser login shared by MCP and CLI.
 
+Phase 2 now includes the internal HTTP request adapter described below. It is
+not exposed through CLI business commands or MCP tools yet.
+
 ## Development setup
 
 Prerequisites: Python 3.13, uv, and the organization's existing read access to
@@ -39,9 +42,9 @@ If your approved credential setup exposes the UV index environment variables,
 this index is named `pypi`: `UV_INDEX_PYPI_USERNAME` and `UV_INDEX_PYPI_PASSWORD`.
 
 The package version is declared once in `pyproject.toml`; CLI output reads
-installed package metadata. Runtime dependencies will be added by their owning
-phases. Ruff and Pyright are development dependencies pinned to the versions
-already resolved in the provisioning API's lockfile.
+installed package metadata. HTTPX and JSON Schema validation use the same
+versions resolved in the provisioning API's lockfile. Ruff and Pyright are
+development dependencies pinned to the versions already resolved in that lockfile.
 
 ## Local quality checks
 
@@ -92,6 +95,45 @@ with their implementation phases.
 See [scripts/README.md](scripts/README.md) for contract regeneration and optional
 source-drift comparison. The installed client loads `operations.json` and
 `provenance.json` from its own package; it does not fetch OpenAPI at runtime.
+
+## Internal HTTP request adapter
+
+`harmony_client.api.catalog.load_catalog()` materializes the 45 selected private
+bindings from the checked-in bundle. It reuses the existing `Operation` and
+`OperationBinding` types and applies the selected profile's API prefix.
+
+`ProvisioningClient` is an async context manager that owns one HTTPX client for
+one profile. Its `request(operation_name, arguments)` method validates a snapshot
+of the arguments, separates path/query/body fields, obtains a current verified
+session through `SessionProvider`, and sends one REST request. It returns an
+internal `httpx.Response`; response/error classification and invocation event
+headers belong to Phase 2, commit 2. Until then, the existing API supplies event
+IDs when its event header is absent. No new public operation is introduced.
+
+The session provider is responsible for verification and refresh. This adapter
+does not initiate login or accept tokens/tenant identifiers as operation input.
+It rejects a session for another profile. Initializing the adapter creates no
+session, browser interaction, or API request.
+
+The source comparison is the provisioning API's `mcp_server/adapter.py` flow:
+
+| Concern | Reference | Local adapter |
+| --- | --- | --- |
+| Bindings | Generated from in-process OpenAPI | Same binding types loaded from reviewed bundled contracts |
+| Validation | Draft 2020-12 JSON Schema and format checks; safe field paths/rules | Same validator/format behavior and safe issue fields before session access |
+| Path values | Encode each identifier; allow slashes only for a `:path` route; reject traversal/control characters | Preserve these rules and also reject unsafe percent-decoded forms across the gateway decoding hop |
+| Query/body | Repeat list query keys, lowercase booleans, omit null query values; include only supplied body keys | Same serialization and omitted/null/list behavior |
+| Hidden arguments | Kept in private bindings; removed from public tool schemas | Same separation; future public dispatch must validate the bundled public schema |
+| Authentication | Inject a verified principal into a private ASGI application | Ask the shared session provider for a bearer token accepted by the existing REST API |
+| HTTP lifecycle | One ASGI HTTPX client per invocation | One network HTTPX client per application context, closed on exit |
+| Deadlines | 60-second invocation deadline | Preserve a 60-second HTTP request deadline and bounded HTTPX timeouts |
+| Destination/redirects | Fixed private ASGI destination; redirects disabled | Fixed configured API origin; redirects disabled; no per-request URL override or retry loop |
+
+The network/session boundary and reused connection lifecycle are the intended
+standalone-client adaptations. They require no provisioning auth, gateway, or
+shared infrastructure changes. Business permission policy, correlated event
+headers, response/error mapping, and polling are implemented in their owning
+later commits; this private transport is not the public tool dispatcher.
 
 ## CI and reference conventions
 
