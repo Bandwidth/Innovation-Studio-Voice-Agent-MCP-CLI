@@ -19,6 +19,8 @@ browser login shared by MCP and CLI.
 Phase 2 now includes the HTTP adapter, invocation correlation, and shared
 response/error mapping and bounded projection polling described below. These
 remain private; CLI business commands and MCP tools arrive in later phases.
+Phase 3, commit 1 adds Labs access-token verification and exact tool-permission
+helpers; browser login and persistent session management are not implemented yet.
 
 ## Development setup
 
@@ -43,7 +45,7 @@ If your approved credential setup exposes the UV index environment variables,
 this index is named `pypi`: `UV_INDEX_PYPI_USERNAME` and `UV_INDEX_PYPI_PASSWORD`.
 
 The package version is declared once in `pyproject.toml`; CLI output reads
-installed package metadata. HTTPX, JSON Schema validation, and UUIDv7 generation use the same
+installed package metadata. Labs auth, HTTPX, JSON Schema validation, and UUIDv7 generation use the same
 versions resolved in the provisioning API's lockfile. Ruff and Pyright are
 development dependencies pinned to versions already resolved in that lockfile,
 alongside pytest and pytest-asyncio for offline adapter/polling coverage.
@@ -162,6 +164,45 @@ shared infrastructure changes. Additional result metadata separates client
 correlation from authoritative server IDs. Error sanitization also covers the
 external gateway boundary. Business permission policy and the public tool
 dispatcher remain in their owning phases.
+
+## Labs token verification and permissions
+
+`AccessTokenVerifier(profile).verify(access_token)` is the internal boundary
+that turns an acquired access token into `UserSession`, a profile-bound
+`VerifiedSession[labs_auth.Principal]`. `UserSessionProvider` names the concrete
+application provider interface; the generic interfaces remain usable by
+controlled transport tests. The production session provider is added with
+storage/refresh in Phase 3, commit 3.
+
+The released `labs-auth==2.0.0` base package is pinned without FastAPI extras.
+Its verifier/policy/runtime modules were compared with the supplied SDK source
+and provisioning's existing auth configuration before integration. A verifier
+instance is reused per profile so discovery/JWKS caches stay SDK-owned.
+
+| Concern | Existing provisioning / Labs behavior | Local integration |
+| --- | --- | --- |
+| Identity verification | LabsAuth/LabsAuthSettings and SDK token verifier | Same public SDK APIs, not copied JWT or claim parsing |
+| Issuer/audience | Existing REST issuer audience by default | profile.issuer and profile.resource; default resource is the same REST issuer |
+| JWT checks | RS256, access-token typ/use, signature, standard claims, JTI and user-session contract | SDK-owned rules and clock-skew handling retained; expiry comes from the verified principal |
+| Permissions | Exact harmony:read / harmony:write grants through Labs policy | Same grants and helpers; scopes, roles, wildcard strings, and identity type add no implied access |
+| Local login identity | Workstation user flow | SDK require_user rejects client-credentials principals; API-key verification is disabled locally |
+
+`auth/policy.py` checks a permission, filters the canonical 32 declarations, or
+requires all grants for a named tool. These helpers do not register tools or
+invoke REST operations. Future dispatchers must check permissions as well as
+tool visibility. The backend remains authoritative for ownership and access.
+
+Verifier construction performs no network request. `verify` may fetch public
+OIDC/JWKS metadata; tokens and principal claims are not included in errors or
+session representations. Invalid/expired/non-user tokens produce
+`authentication_required`. Verification infrastructure failures produce
+`authentication_unavailable` (503), with no login or mutation retry. The verifier
+stores no credentials on disk and performs no token acquisition or refresh.
+
+The inspected Python SDK excludes interactive OAuth login/code exchange. The
+next commit adds the planned narrow OAuth client adapter for those mechanics,
+using the same auth service. No TypeScript runtime, alternate auth platform,
+shared audience-check change, M2M credentials, or new MCP auth tool is needed.
 
 ## Prerequisite polling
 

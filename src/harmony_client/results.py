@@ -10,6 +10,7 @@ class ErrorCode(StrEnum):
     CONFIGURATION_ERROR = "configuration_error"
     INVALID_ARGUMENTS = "invalid_arguments"
     AUTHENTICATION_REQUIRED = "authentication_required"
+    AUTHENTICATION_UNAVAILABLE = "authentication_unavailable"
     INSUFFICIENT_PERMISSIONS = "insufficient_permissions"
     UNKNOWN_TOOL = "unknown_tool"
     PROVISIONING_ERROR = "provisioning_operation_failed"

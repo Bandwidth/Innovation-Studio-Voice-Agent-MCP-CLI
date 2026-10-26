@@ -1,1 +1,1 @@
-"""Shared authentication interfaces; interactive login is implemented later."""
+"""Labs access-token verification and permission policy; explicit login follows."""
