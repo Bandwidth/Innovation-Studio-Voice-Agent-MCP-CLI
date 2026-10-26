@@ -16,7 +16,8 @@ and marketplace packages arrive in subsequent phases. The selected design uses
 stdio between the harness and local process, HTTPS to Harmony, and one explicit
 browser login shared by MCP and CLI.
 
-Phase 2 now includes the internal HTTP request adapter described below. It is
+Phase 2 now includes the HTTP adapter, invocation correlation, and shared
+response/error mapping described below. It is
 not exposed through CLI business commands or MCP tools yet.
 
 ## Development setup
@@ -42,7 +43,7 @@ If your approved credential setup exposes the UV index environment variables,
 this index is named `pypi`: `UV_INDEX_PYPI_USERNAME` and `UV_INDEX_PYPI_PASSWORD`.
 
 The package version is declared once in `pyproject.toml`; CLI output reads
-installed package metadata. HTTPX and JSON Schema validation use the same
+installed package metadata. HTTPX, JSON Schema validation, and UUIDv7 generation use the same
 versions resolved in the provisioning API's lockfile. Ruff and Pyright are
 development dependencies pinned to the versions already resolved in that lockfile.
 
@@ -102,13 +103,35 @@ source-drift comparison. The installed client loads `operations.json` and
 bindings from the checked-in bundle. It reuses the existing `Operation` and
 `OperationBinding` types and applies the selected profile's API prefix.
 
-`ProvisioningClient` is an async context manager that owns one HTTPX client for
-one profile. Its `request(operation_name, arguments)` method validates a snapshot
-of the arguments, separates path/query/body fields, obtains a current verified
-session through `SessionProvider`, and sends one REST request. It returns an
-internal `httpx.Response`; response/error classification and invocation event
-headers belong to Phase 2, commit 2. Until then, the existing API supplies event
-IDs when its event header is absent. No new public operation is introduced.
+`ProvisioningClient` owns one HTTPX client per async lifecycle. Its
+`execute(operation_name, arguments, invocation=None)` method validates inputs,
+gets a current verified session, sends one request, and returns `ApiResult`.
+Raw HTTPX responses/exceptions remain private. This completes the earlier
+request-only boundary; use `execute` in future operations and workflows.
+
+Pass the same `Invocation` across one workflow's REST steps. Its first mutation
+uses the invocation's event ID, while later mutations use distinct UUIDv7 IDs.
+Prerequisite reads do not consume the first mutation ID. An optional request ID
+is forwarded unchanged. Input, auth, and serialization failures before sending
+do not consume a mutation event ID. Invocation contains no principal or token.
+
+The result envelope retains `status_code` and `data`, adding explicit
+`outcome_unknown`, `request_event_id`, and optional `request_id`. Generated
+request correlation stays outside `data`, preserving server-returned resource
+and event IDs. Successful JSON/204 and existing async status are retained.
+401/403 results use safe auth/permission codes; 422 retains only validation
+locations/types. Non-JSON/redirect bodies, exception text, validation values,
+and arbitrary backend 5xx content are not returned. Known backend IDs survive
+5xx sanitization.
+
+A timeout, transport failure, 5xx, or unusable response after dispatch of a
+mutation can mean it was accepted. Such results set `outcome_unknown=true`;
+callers inspect state before another write. Validation/auth failures before
+dispatch and read-only failures do not acquire that uncertainty marker.
+Consume the explicit marker rather than inferring uncertainty from a mapped
+HTTP status alone. Neither errors nor 401 responses trigger an automatic
+mutation retry or browser login. Prerequisite polling remains Phase 2, commit 3.
+No new public operation is introduced.
 
 The session provider is responsible for verification and refresh. This adapter
 does not initiate login or accept tokens/tenant identifiers as operation input.
@@ -126,14 +149,17 @@ The source comparison is the provisioning API's `mcp_server/adapter.py` flow:
 | Hidden arguments | Kept in private bindings; removed from public tool schemas | Same separation; future public dispatch must validate the bundled public schema |
 | Authentication | Inject a verified principal into a private ASGI application | Ask the shared session provider for a bearer token accepted by the existing REST API |
 | HTTP lifecycle | One ASGI HTTPX client per invocation | One network HTTPX client per application context, closed on exit |
+| Correlation | First mutation uses caller event ID; independent later mutations get distinct UUIDv7 IDs | Same per-invocation sequence and optional request header; server response IDs remain separate |
+| Results | status_code/data; safe validation errors; conservative mutation timeouts | Retain status/data with explicit request/outcome metadata; classify HTTP, transport, and malformed-response failures |
 | Deadlines | 60-second invocation deadline | Preserve a 60-second HTTP request deadline and bounded HTTPX timeouts |
 | Destination/redirects | Fixed private ASGI destination; redirects disabled | Fixed configured API origin; redirects disabled; no per-request URL override or retry loop |
 
 The network/session boundary and reused connection lifecycle are the intended
 standalone-client adaptations. They require no provisioning auth, gateway, or
-shared infrastructure changes. Business permission policy, correlated event
-headers, response/error mapping, and polling are implemented in their owning
-later commits; this private transport is not the public tool dispatcher.
+shared infrastructure changes. Additional result metadata separates client
+correlation from authoritative server IDs. Error sanitization also covers the
+external gateway boundary. Business permission policy and prerequisite polling
+remain in their owning phases; this client is not the public tool dispatcher.
 
 ## CI and reference conventions
 

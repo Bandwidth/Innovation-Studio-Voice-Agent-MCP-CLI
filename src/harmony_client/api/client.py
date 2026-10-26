@@ -1,11 +1,11 @@
 """Authenticated HTTP boundary for the selected provisioning REST operations.
 
     async with ProvisioningClient(profile, session_provider) as client:
-        response = await client.request("get_agent", {"agent_id": agent_id})
+        result = await client.execute("get_agent", {"agent_id": agent_id})
 
-This private transport returns HTTPX responses. Shared response/error mapping
-and invocation correlation are introduced by Phase 2, commit 2. No dispatcher
-exposes these private operation names to an MCP host or CLI user.
+Private operations return shared ApiResult envelopes. Raw HTTPX responses and
+exceptions remain inside this boundary. Invocation is per workflow/tool call,
+not a session or tenant override. No public business dispatcher is exposed yet.
 """
 
 from __future__ import annotations
@@ -13,18 +13,59 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from copy import deepcopy
+from dataclasses import dataclass, field
 from types import TracebackType
 from typing import Any
 from urllib.parse import quote, unquote
+from uuid import UUID
 
 import httpx
 from jsonschema import Draft202012Validator, FormatChecker
+from uuid_utils import uuid7
 
 from harmony_client.api.catalog import load_catalog
+from harmony_client.api.errors import client_error_result, failed_request, response_result
 from harmony_client.auth.session import SessionProvider
 from harmony_client.config import Profile
 from harmony_client.contracts.schema import OperationBinding
-from harmony_client.results import ClientError, ErrorCode, JsonValue, ValidationIssue
+from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, ValidationIssue
+
+
+def _new_event_id() -> UUID:
+    return UUID(str(uuid7()))
+
+
+@dataclass(slots=True)
+class Invocation:
+    """Correlation for one logical invocation, reusable across its REST steps.
+
+    Reads before the first write do not consume the caller's event ID. Each
+    subsequent write gets a new UUIDv7, as in the reference projector flow.
+    Store no principal or credentials here: the session provider owns auth.
+    """
+
+    event_id: UUID = field(default_factory=_new_event_id)
+    request_id: str | None = None
+    _mutations: int = field(default=0, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.event_id, UUID):
+            raise ValueError("Invocation event ID must be a UUID.")
+        if self.request_id is not None and (
+            not isinstance(self.request_id, str)
+            or not self.request_id
+            or any(ord(char) < 33 or ord(char) > 126 for char in self.request_id)
+        ):
+            raise ValueError("Invocation request ID must be a nonempty printable ASCII identifier.")
+
+    def headers(self, *, read_only: bool) -> dict[str, str]:
+        event_id = self.event_id if self._mutations == 0 else _new_event_id()
+        if not read_only:
+            self._mutations += 1
+        headers = {"X-Event-ID": str(event_id)}
+        if self.request_id is not None:
+            headers["X-Request-ID"] = self.request_id
+        return headers
 
 
 def _invalid(path: tuple[str | int, ...], rule: str) -> ClientError:
@@ -120,44 +161,97 @@ class ProvisioningClient[PrincipalT]:
         if self._client is not None:
             await self._client.aclose()
 
-    async def request(self, name: str, arguments: Mapping[str, JsonValue]) -> httpx.Response:
-        """Send exactly one selected REST request with a current user session.
+    async def execute(
+        self,
+        name: str,
+        arguments: Mapping[str, JsonValue],
+        invocation: Invocation | None = None,
+    ) -> ApiResult:
+        """Validate, authenticate, send once, and return a safe shared result.
 
-        Snapshot and validate inputs before requesting credentials. API headers,
-        tenant/account identity, and arbitrary URLs are never argument fields.
-        Preserve omitted body values versus explicitly supplied nulls and lists.
-        HTTP errors and transport exceptions are not retried here.
+        Callers share one Invocation across dependent REST steps. Locally
+        rejected input/auth does not consume its first mutation event ID.
+        No response or exception triggers another mutation or token login.
         """
         client = self._client
         if client is None or client.is_closed:
             raise RuntimeError("Use the provisioning client inside its async context.")
+        context = invocation if invocation is not None else Invocation()
+        event_id = str(context.event_id)
+        request_id = context.request_id
+        sent = False
         binding = self._bindings.get(name)
         if binding is None:
-            raise ClientError(ErrorCode.UNKNOWN_TOOL, "Unknown provisioning operation.")
-        supplied = deepcopy(dict(arguments))
-        issues = tuple(
-            ValidationIssue(tuple(error.absolute_path), str(error.validator))
-            for error in self._validators[name].iter_errors(supplied)
-        )
-        if issues:
-            raise ClientError(ErrorCode.INVALID_ARGUMENTS, "Invalid provisioning operation arguments.", issues=issues)
-        path = _request_path(binding, supplied)
-        query = _query_parameters(binding, supplied)
-        body = {key: supplied[key] for key in binding.body_parameters if key in supplied}
-
-        session = await self._sessions.get_session(self._profile)
-        if session.profile != self._profile:
-            raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "The available session belongs to another profile.")
-        token = session.access_token
-        if not isinstance(token, str) or not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
-            raise ClientError(
-                ErrorCode.AUTHENTICATION_REQUIRED, "The session provider returned an invalid access token."
+            return client_error_result(
+                ClientError(ErrorCode.UNKNOWN_TOOL, "Unknown provisioning operation."),
+                event_id=event_id,
+                request_id=request_id,
             )
-        kwargs: dict[str, Any] = {
-            "params": query,
-            "headers": {"Authorization": f"Bearer {token}", "Accept": "application/json"},
-        }
-        if body or binding.body_required:
-            kwargs["json"] = body
-        async with asyncio.timeout(60):
-            return await client.request(binding.operation.method, path, **kwargs)
+        try:
+            if not isinstance(arguments, Mapping):
+                raise _invalid((), "object")
+            supplied = deepcopy(dict(arguments))
+            issues = tuple(
+                ValidationIssue(tuple(error.absolute_path), str(error.validator))
+                for error in self._validators[name].iter_errors(supplied)
+            )
+            if issues:
+                raise ClientError(
+                    ErrorCode.INVALID_ARGUMENTS, "Invalid provisioning operation arguments.", issues=issues
+                )
+            path = _request_path(binding, supplied)
+            query = _query_parameters(binding, supplied)
+            body = {key: supplied[key] for key in binding.body_parameters if key in supplied}
+            session = await self._sessions.get_session(self._profile)
+            if session.profile != self._profile:
+                raise ClientError(
+                    ErrorCode.AUTHENTICATION_REQUIRED, "The available session belongs to another profile."
+                )
+            token = session.access_token
+            if not isinstance(token, str) or not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
+                raise ClientError(
+                    ErrorCode.AUTHENTICATION_REQUIRED, "The session provider returned an invalid access token."
+                )
+            kwargs: dict[str, Any] = {"params": query}
+            if body or binding.body_required:
+                kwargs["json"] = body
+            try:
+                request = client.build_request(binding.operation.method, path, **kwargs)
+            except (ValueError, TypeError, OverflowError):
+                raise _invalid((), "request_serialization") from None
+            headers = context.headers(read_only=binding.operation.read_only)
+            event_id = headers["X-Event-ID"]
+            request.headers.update({**headers, "Authorization": f"Bearer {token}", "Accept": "application/json"})
+            sent = True
+            async with asyncio.timeout(60):
+                response = await client.send(request, follow_redirects=False)
+        except ClientError as error:
+            return client_error_result(error, event_id=event_id, request_id=request_id)
+        except (TimeoutError, httpx.TimeoutException):
+            return failed_request(
+                event_id=event_id,
+                request_id=request_id,
+                timeout=True,
+                outcome_unknown=sent and not binding.operation.read_only,
+            )
+        except httpx.RequestError as error:
+            return failed_request(
+                event_id=event_id,
+                request_id=request_id,
+                outcome_unknown=sent and not binding.operation.read_only,
+                invalid_response=isinstance(error, httpx.DecodingError),
+            )
+        except Exception:
+            # Exceptions can include request headers, credentials, or input.
+            # Return fixed fields only; cancellation (BaseException) propagates.
+            return failed_request(
+                event_id=event_id,
+                request_id=request_id,
+                outcome_unknown=sent and not binding.operation.read_only,
+            )
+        return response_result(
+            response,
+            read_only=binding.operation.read_only,
+            event_id=event_id,
+            request_id=request_id,
+        )
