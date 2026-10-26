@@ -72,8 +72,7 @@ def failed_request(
 
 
 def _validation_response(data: Any) -> JsonValue:
-    # FastAPI validation includes input/ctx/msg values. Match the reference's
-    # loc/type projection, without retaining other root fields or raw items.
+    # Keep only loc/type: FastAPI's other validation fields can echo user input.
     details: list[JsonValue] = []
     if isinstance(data, dict) and isinstance(data.get("detail"), list):
         for item in data["detail"]:
@@ -152,8 +151,7 @@ def response_result(
     if status == 422:
         data = _validation_response(data)
     elif status >= 500:
-        # A gateway/backend error can include stack traces or echoed values.
-        # Keep known resource/event identifiers, not arbitrary failure content.
+        # Error bodies can echo input or stack traces; retain only known identifiers.
         identifiers = {}
         if isinstance(data, dict):
             for key in (

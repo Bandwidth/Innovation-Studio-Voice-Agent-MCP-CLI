@@ -47,7 +47,6 @@ def check_package(directory: Path) -> None:
         if any(name.startswith(("markdown/", ".venv/")) for name in archive.namelist()):
             raise ValueError("Wheel contains local planning or environment files")
 
-    # Inspect the source archive without extracting or executing its contents.
     prefix = f"{normalized_name}-{version}/"
     with tarfile.open(source, "r:gz") as archive:
         members = set(archive.getnames())
@@ -65,8 +64,7 @@ def check_package(directory: Path) -> None:
         if any(name.startswith((prefix + "markdown/", prefix + ".venv/")) for name in members):
             raise ValueError("Source archive contains local planning or environment files")
 
-    # -I -S disables cwd/PYTHONPATH and editable .pth startup. Put the wheel
-    # first, then the current environment's locked dependency directories.
+    # -I -S prevents imports from the checkout or editable-install startup hooks.
     dependencies = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
     code = r"""
 import json

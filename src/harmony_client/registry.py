@@ -1,9 +1,4 @@
-"""The 32 reference tool declarations, without handlers or MCP registration.
-
-Ported from provisioning_api/src/mcp_server/facade.py. Annotation values follow
-catalog.py and workflows.py through server.py's annotation construction. These
-are metadata only; implementation and authenticated dispatch arrive later.
-"""
+"""Curated metadata for the 32 public tools and their internal dispatch targets."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -65,8 +60,6 @@ READ = ("harmony:read",)
 WRITE = ("harmony:write",)
 READ_WRITE = ("harmony:read", "harmony:write")
 
-# Tool descriptions state user-facing outcomes. Dispatch targets stay internal,
-# so additions to the REST API never appear automatically in the MCP surface.
 PUBLIC_TOOLS: tuple[ToolSpec, ...] = (
     ToolSpec(
         "describe_agent_types",

@@ -1,9 +1,4 @@
-"""Public-client login, refresh, and revocation; no storage or startup side effects.
-
-Authlib owns OAuth request construction and OIDC claim checks. Its transport-
-independent APIs reuse the project's HTTPX stack; labs-auth owns verification
-of the resulting REST access token. No secret or alternate REST audience exists.
-"""
+"""OAuth flows using Authlib for OIDC and labs-auth for access-token verification."""
 
 import asyncio
 import math
@@ -48,13 +43,7 @@ class _Metadata:
 
 
 class OAuthClient:
-    """Acquire, refresh, or revoke the existing service's public-client tokens.
-
-    The optional transport, verifier, and browser opener are controlled seams.
-    Construction opens no sockets/browser. Only login() opens the browser.
-    Each login has independent in-memory
-    state/nonce/verifier; no authorization codes or tokens are logged or saved.
-    """
+    """Explicit browser login, refresh, and revocation for Harmony's public client."""
 
     def __init__(
         self,
@@ -70,11 +59,7 @@ class OAuthClient:
         self._browser_opener = browser_opener
 
     async def login(self, *, timeout: float = 180) -> LoginResult:
-        """Sign in, validate both token types, and return only a verified session.
-
-        Cancellation propagates and closes the callback. A closed browser times
-        out; an OAuth denial yields a safe error. Code exchange is never retried.
-        """
+        """Sign in and validate tokens; close the callback on completion or cancellation."""
         profile = self._profile
         if not profile.client_id or "openid" not in profile.scopes:
             raise ConfigurationError(
@@ -164,8 +149,7 @@ class OAuthClient:
                 "Could not reach the sign-in service. Check connectivity and try again.",
             ) from None
         except Exception:
-            # Third-party exceptions can contain responses, URLs, codes or JWTs.
-            # Cancellation is a BaseException and intentionally propagates.
+            # Third-party exceptions can contain codes or tokens.
             raise ClientError(
                 ErrorCode.AUTHENTICATION_REQUIRED, "The sign-in response could not be verified. Start login again."
             ) from None
@@ -238,10 +222,9 @@ class OAuthClient:
         scopes: tuple[str, ...],
         nonce: str | None,
     ) -> LoginResult:
-        """Exchange once. Caller holds the profile lock and persists rotation.
+        """Exchange once; the caller holds the session lock and persists rotation.
 
-        The caller marks the old refresh credential as consumed before this
-        method. Lost/malformed responses must never trigger a replay of it.
+        The old refresh credential must be marked consumed before this call.
         """
         if not metadata.refresh_supported or not self._profile.client_id:
             raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "This session requires another browser sign-in.")
@@ -279,8 +262,7 @@ class OAuthClient:
             session = await self._verifier.verify(access_token)
             if session.principal.subject != subject or session.principal.client_id != self._profile.client_id:
                 raise ValueError("Refreshed access token changed identity or client.")
-            # RFC 6749 permits an unchanged refresh token when no replacement
-            # is issued. Reuse is allowed only after a verified success response.
+            # RFC 6749 permits retaining the token after verified success without a replacement.
             return LoginResult(session, rotated or refresh_token, tuple(granted_scope.split()), nonce)
         except Exception:
             raise ClientError(

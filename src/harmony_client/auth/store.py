@@ -1,8 +1,4 @@
-"""OS-backed credentials and profile-bound cross-process coordination.
-
-Only nonsecret lock files live beside configuration. No token file fallback,
-plugin-local cache, or configurable third-party keyring backend is used.
-"""
+"""Native OS credential storage and profile-bound cross-process locks."""
 
 import hashlib
 import importlib
@@ -52,12 +48,9 @@ def profile_key(profile: Profile) -> str:
 
 
 class CredentialStore:
-    """Synchronous OS operations; the session manager dispatches them to a thread.
+    """Synchronous native-keyring operations, dispatched to a thread by the manager.
 
-    Backend selection is lazy and restricted to the native OS implementation.
-    Environment-selected plaintext/null/third-party backends are not consulted.
-    Each profile's tokens are stored together in one private keyring entry.
-    All read/modify/write flows must hold locked(profile), including logout.
+    Hold locked(profile) across each read/modify/write transaction, including logout.
     """
 
     def __init__(self, *, backend: PasswordBackend | None = None, lock_directory: Path | None = None) -> None:
@@ -144,8 +137,7 @@ class CredentialStore:
         directory = self._lock_directory if self._lock_directory is not None else config_directory() / "locks"
         try:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-            # A fresh lock object prevents task-level reentrancy. Never unlink a
-            # lock file: other processes may already be waiting on its inode.
+            # Use a fresh lock per task; retain its inode for waiting processes.
             lock = AsyncFileLock(
                 str(directory / f"{profile_key(profile)}.lock"), timeout=40, mode=0o600, fallback_to_soft=False
             )

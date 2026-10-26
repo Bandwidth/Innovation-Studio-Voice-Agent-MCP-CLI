@@ -1,12 +1,4 @@
-"""Authenticated HTTP boundary for the selected provisioning REST operations.
-
-    async with ProvisioningClient(profile, session_provider) as client:
-        result = await client.execute("get_agent", {"agent_id": agent_id})
-
-Private operations return shared ApiResult envelopes. Raw HTTPX responses and
-exceptions remain inside this boundary. Invocation is per workflow/tool call,
-not a session or tenant override. No public business dispatcher is exposed yet.
-"""
+"""Authenticated provisioning requests with schema validation and safe result mapping."""
 
 from __future__ import annotations
 
@@ -37,11 +29,9 @@ def _new_event_id() -> UUID:
 
 @dataclass(slots=True)
 class Invocation:
-    """Correlation for one logical invocation, reusable across its REST steps.
+    """Correlate REST steps while preserving the event ID for the first mutation.
 
-    Reads before the first write do not consume the caller's event ID. Each
-    subsequent write gets a new UUIDv7, as in the reference projector flow.
-    Store no principal or credentials here: the session provider owns auth.
+    Prerequisite reads reuse that ID; each additional mutation gets a new UUIDv7.
     """
 
     event_id: UUID = field(default_factory=_new_event_id)
@@ -81,9 +71,7 @@ def _request_path(binding: OperationBinding, arguments: Mapping[str, JsonValue])
     for name in binding.path_parameters:
         value = str(arguments[name])
         catch_all = "{" + name + ":path}" in binding.operation.path
-        # The public HTTP gateway introduces a decoding hop. Validate both
-        # the original identifier and percent-decoded forms before encoding
-        # it as a single parameter, so encoded traversal cannot bypass checks.
+        # Check decoded forms too: the gateway adds another URL-decoding hop.
         decoded = value
         for _ in range(len(value) + 1):
             if (
@@ -114,12 +102,7 @@ def _query_parameters(binding: OperationBinding, arguments: Mapping[str, JsonVal
 
 
 class ProvisioningClient[PrincipalT]:
-    """One async HTTP client for one profile and one application lifecycle.
-
-    A session is acquired before every request so its provider can refresh it.
-    Tokens are not retained as global client headers. The provider is the auth
-    boundary; this adapter neither performs login nor accepts a caller token.
-    """
+    """Profile-bound HTTP client that obtains a current session for each request."""
 
     def __init__(
         self,
@@ -172,12 +155,7 @@ class ProvisioningClient[PrincipalT]:
         arguments: Mapping[str, JsonValue],
         invocation: Invocation | None = None,
     ) -> ApiResult:
-        """Validate, authenticate, send once, and return a safe shared result.
-
-        Callers share one Invocation across dependent REST steps. Locally
-        rejected input/auth does not consume its first mutation event ID.
-        No response or exception triggers another mutation or token login.
-        """
+        """Validate, authenticate, and send once; share Invocation across dependent steps."""
         client = self._client
         if client is None or client.is_closed:
             raise RuntimeError("Use the provisioning client inside its async context.")
@@ -247,8 +225,7 @@ class ProvisioningClient[PrincipalT]:
                 invalid_response=isinstance(error, httpx.DecodingError),
             )
         except Exception:
-            # Exceptions can include request headers, credentials, or input.
-            # Return fixed fields only; cancellation (BaseException) propagates.
+            # Raw exceptions may contain credentials or caller input.
             return failed_request(
                 event_id=event_id,
                 request_id=request_id,

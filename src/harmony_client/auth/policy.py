@@ -10,11 +10,7 @@ _TOOL_PERMISSIONS = frozenset({"harmony:read", "harmony:write"})
 
 
 def has_tool_permission(principal: Principal | None, required_permission: str) -> bool:
-    """Match the reference MCP policy; scopes, roles, and wildcards grant nothing.
-
-    The principal must already have been verified. This check neither decodes
-    tokens nor treats a client/service identity as an implicit permission.
-    """
+    """Check an exact permission grant on an already verified user principal."""
     if principal is None or required_permission not in _TOOL_PERMISSIONS:
         return False
     try:

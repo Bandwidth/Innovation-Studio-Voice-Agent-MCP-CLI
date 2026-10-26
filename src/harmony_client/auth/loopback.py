@@ -1,4 +1,4 @@
-"""Short-lived, loopback-only OAuth callback; never an MCP HTTP listener."""
+"""Temporary OAuth callback listener on loopback."""
 
 import asyncio
 import hmac
@@ -34,11 +34,9 @@ def validate_callback_url(callback_url: str) -> None:
 
 
 class LoopbackReceiver:
-    """Bind before launching the browser, accept one matching response, close.
+    """Accept one callback matching the registered URL, state, and issuer.
 
-    Invalid requests cannot consume a login. State/code/error values are never
-    reflected in responses or logged. The port is fixed by client registration;
-    only the listener's lifetime is temporary. localhost binds IPv4 loopback.
+    Invalid callbacks leave the active login attempt intact.
     """
 
     def __init__(self, callback_url: str, state: str, issuer: str, *, require_issuer: bool = False) -> None:

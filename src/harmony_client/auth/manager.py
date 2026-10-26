@@ -42,12 +42,9 @@ class LogoutResult:
 
 
 class SessionManager:
-    """Concrete UserSessionProvider bound to one exact environment profile.
+    """Share a profile's session through serialized OS credential-store transactions.
 
-    OS credentials are reread on every request so another process's login,
-    refresh, or logout is observed. Only login() opens a browser. Credential I/O
-    runs off the event loop; a short profile lock protects each transaction.
-    Constructor/permission catalog inspection do no I/O.
+    Each request rereads credentials to observe other processes' refresh/logout.
     """
 
     def __init__(
@@ -88,11 +85,9 @@ class SessionManager:
         return await self._serialized(self._get_session)
 
     async def status(self) -> SessionStatus:
-        """Verify/refresh locally saved credentials without probing provisioning.
+        """Return verified session metadata, refreshing when needed.
 
-        No saved/unusable session returns authenticated=false. Metadata/storage
-        outages remain errors, not a claim that the user has signed out. JWT
-        verification alone cannot establish remote revocation or account access.
+        Missing/unusable credentials mean signed out; storage/metadata outages remain errors.
         """
         try:
             session = await self.get_session(self._profile)
@@ -124,8 +119,7 @@ class SessionManager:
                 async with asyncio.timeout(30):
                     revoked = await self._oauth.revoke(record.refresh_token)
             except Exception:
-                # Local deletion already succeeded. Remote failure must never
-                # restore credentials or leak the revocation response/token.
+                # Remote revocation failure must not undo local logout.
                 return LogoutResult(True, "failed")
             return LogoutResult(True, "succeeded" if revoked else "unsupported")
 
@@ -171,8 +165,7 @@ class SessionManager:
                 if not metadata.refresh_supported:
                     await asyncio.to_thread(self._store.delete, self._profile)
                     raise _login_required()
-                # Persist a consumed-token marker before sending the exchange.
-                # A crash/lost response cannot replay a rotating refresh token.
+                # Clear before sending so crashes cannot replay a rotating token.
                 await asyncio.to_thread(self._store.write, self._profile, replace(record, refresh_token=None))
                 started = True
                 async with asyncio.timeout_at(deadline):
@@ -192,8 +185,7 @@ class SessionManager:
                     or session.expires_at <= datetime.now(UTC)
                 ):
                     raise _login_required()
-                # Never put blocking keyring writes inside a cancellation
-                # deadline: a worker thread must finish before lock release.
+                # Keyring threads must finish before unlocking, even after a deadline.
                 await asyncio.to_thread(self._store.write, self._profile, _credentials(result, session))
                 return session
         except Exception as exc:
@@ -217,8 +209,7 @@ class SessionManager:
         try:
             return await asyncio.shield(task)
         except asyncio.CancelledError:
-            # A keyring thread or rotating exchange cannot be abandoned while
-            # releasing its lock. Settle it first, then propagate cancellation.
+            # Finish credential writes/rotation before cancellation releases the lock.
             while not task.done():
                 try:
                     await asyncio.shield(task)

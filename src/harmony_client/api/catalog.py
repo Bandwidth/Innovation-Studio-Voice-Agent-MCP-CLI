@@ -11,11 +11,9 @@ from harmony_client.results import ConfigurationError
 
 
 def load_catalog(*, api_prefix: str = "/v1") -> Mapping[str, OperationBinding]:
-    """Materialize only bundled, reachable operations at the selected API prefix.
+    """Load bundled bindings with the configured API prefix.
 
-    Keep canonical operation paths (including any :path converter) for safe
-    argument encoding. The binding path is the normalized HTTP request path.
-    Public tool schemas and hidden parameters remain owned by the facade.
+    Canonical paths retain FastAPI converters; binding paths use HTTP placeholders.
     """
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", api_prefix):
         raise ConfigurationError("Invalid provisioning API prefix.")

@@ -1,8 +1,4 @@
-"""Structural integrity checks for the versioned, closed contract bundle.
-
-This validates bundle structure, reachability, metadata, and local references.
-It is not a replacement for JSON Schema or backend semantic input validation.
-"""
+"""Validate contract structure, checksums, operation reachability, and local references."""
 
 import hashlib
 import re

@@ -1,8 +1,4 @@
-"""Port of the reference schema builder, with no FastAPI/runtime dependency.
-
-Only the source of the document and selected operations changes: callers supply
-OpenAPI data and the reachable operation inventory instead of an application.
-"""
+"""Build standalone input schemas and REST argument bindings from OpenAPI."""
 
 from __future__ import annotations
 
@@ -83,8 +79,7 @@ class _SchemaBuilder:
         if not isinstance(component, dict):
             raise ValueError(f"OpenAPI schema component {name!r} must be an object")
 
-        # Install a placeholder before walking children so self-referential
-        # schemas resolve to this definition rather than recursing forever.
+        # Register first so recursive schemas resolve without infinite recursion.
         self.definitions[name] = {}
         self.definitions[name] = self.rewrite(component)
 
@@ -92,11 +87,9 @@ class _SchemaBuilder:
 def build_bindings(
     document: dict[str, Any], operations: Iterable[Operation], api_prefix: str = "/v1"
 ) -> dict[str, OperationBinding]:
-    """Build bindings from supplied OpenAPI and an explicitly selected operation set.
+    """Flatten selected operations' path, query, and body inputs into closed schemas.
 
-    The tool schema is a closed flat object. API path, query, and JSON body
-    properties are merged at the top level; authentication, event headers, and
-    tenant context remain transport concerns and are never tool arguments.
+    Bindings retain argument locations; auth and headers stay outside the schema.
     """
     paths = document.get("paths", {})
     components = document.get("components", {}).get("schemas", {})
@@ -158,9 +151,7 @@ def build_bindings(
             body_required = bool(request_body.get("required", False))
             body_schema = _json_body_schema(request_body, operation.name)
             body_object = _resolve_object_schema(body_schema, components)
-            # Flattening body fields must not silently drop constraints that
-            # apply to the object as a whole. The reference currently uses
-            # properties/required; new root constraints need an explicit port.
+            # Reject root constraints that flattening would otherwise discard.
             supported_root = {
                 "type",
                 "properties",

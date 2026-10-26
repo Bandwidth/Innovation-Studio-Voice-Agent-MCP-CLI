@@ -1,9 +1,4 @@
-"""Nonsecret environment profiles and deterministic profile selection.
-
-Selection order: explicit name, HARMONY_PROFILE, saved default, production.
-Reading configuration creates no directories or sessions. Interactive setup
-and configuration writes are introduced in their owning implementation phases.
-"""
+"""Nonsecret profiles, selected by explicit name, environment, saved default, then production."""
 
 import json
 import os
@@ -59,12 +54,7 @@ def _validate_url(name: str, value: object, *, origin: bool = False, callback: b
 
 @dataclass(frozen=True, slots=True)
 class Profile:
-    """Public endpoint and OAuth application metadata, never user credentials.
-
-    The public workstation client ID and approved scopes must be supplied by
-    the existing service registration before login is enabled in Phase 3.
-    Permissions such as harmony:write are not synthesized as OAuth scopes.
-    """
+    """Endpoints and registered OAuth application settings, excluding user credentials."""
 
     name: str = DEFAULT_PROFILE
     api_url: str = "https://api.labs.bandwidth.com"
@@ -124,11 +114,10 @@ def config_path() -> Path:
 
 
 def load_profile(name: str | None = None, *, path: Path | None = None) -> Profile:
-    """Load an explicit/env/saved profile, failing rather than switching accounts.
+    """Load a named profile; a missing file uses production defaults.
 
     File shape: {"default_profile": "production", "profiles": {"local": {...}}}.
-    Missing files use production defaults. An unknown selected profile is an
-    error. Token and secret fields are not part of the accepted configuration.
+    Unknown profiles and credential fields are rejected.
     """
     selected_path = path if path is not None else config_path()
     try:
