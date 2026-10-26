@@ -19,9 +19,9 @@ browser login shared by MCP and CLI.
 Phase 2 now includes the HTTP adapter, invocation correlation, and shared
 response/error mapping and bounded projection polling described below. These
 remain private; CLI business commands and MCP tools arrive in later phases.
-Phase 3, commits 1–2 add Labs access-token verification, exact tool-permission
-helpers, and the private browser-login implementation. Persistent session
-management and setup/auth commands follow in commits 3–4.
+Phase 3, commits 1–3 add Labs access-token verification, exact tool-permission
+helpers, browser login, and secure shared session storage/refresh. Setup/auth
+commands and the live API verification follow in commit 4.
 
 ## Development setup
 
@@ -172,8 +172,8 @@ dispatcher remain in their owning phases.
 that turns an acquired access token into `UserSession`, a profile-bound
 `VerifiedSession[labs_auth.Principal]`. `UserSessionProvider` names the concrete
 application provider interface; the generic interfaces remain usable by
-controlled transport tests. The production session provider is added with
-storage/refresh in Phase 3, commit 3.
+controlled transport tests. `auth/manager.py` now supplies the concrete
+`SessionManager` implementation using OS storage and automatic refresh.
 
 The released `labs-auth==2.0.0` base package is pinned without FastAPI extras.
 Its verifier/policy/runtime modules were compared with the supplied SDK source
@@ -277,11 +277,90 @@ nonce, authorized party, and access-token hash when present. The access token
 is verified separately by labs-auth using the unchanged REST audience; its
 subject and client must match this login.
 
-`LoginResult` carries the verified session and optional refresh token privately
-in memory, with credentials omitted from representations. It is not an output
-envelope. This commit neither persists credentials nor refreshes them; those
-belong to commit 3. Focused auth tests and a live setup/API verification belong
-to commit 4; browser login has not yet been validated against a live service.
+`LoginResult` carries the verified session, optional refresh token, and login
+nonce privately in memory, with credentials omitted from representations. It
+is not an output envelope. `BrowserLogin` remains available for a login without
+persistence; `SessionManager.login()` saves the result securely. The user has
+reported a successful browser-login check. The authenticated API checkpoint
+and wider callback/permission coverage remain in commit 4.
+
+## Secure shared workstation session
+
+`auth/store.py` stores tokens together in one OS credential entry, keyed by a
+hash of the complete profile: environment name, endpoints, issuer, resource,
+client ID, scopes, and callback. Changing those settings selects a different
+session. Tokens are never written to config, plugin directories, or a plaintext
+fallback. Backend selection is explicitly macOS Keychain, Windows Credential
+Manager, or Linux Secret Service; environment-selected third-party/null/file
+backends are ignored. Locked, denied, unavailable, or oversized OS-store writes
+fail with a safe error. Platform support still requires native release checks.
+
+`auth/manager.py` keeps session orchestration separate from the existing
+verifier/provider interfaces in `auth/session.py`. Its internal methods are:
+
+- `login()`: explicit browser sign-in followed by verified secure persistence.
+- `save_login(result)`: persist a previously acquired login result after access-token verification.
+- `get_session(profile)`: reread the shared store, verify the token with labs-auth,
+  and refresh when within 60 seconds of expiry and a refresh token is available.
+- `status()`: return safe subject/expiry/permission metadata, refreshing when
+  needed. Metadata/storage outages remain errors. This does not prove online
+  revocation status or provisioning access.
+- `logout()`: delete local credentials and attempt refresh-token revocation
+  when discovery advertises a compatible public-client endpoint. The return
+  value distinguishes local deletion from a failed/unsupported remote attempt.
+
+These methods are the shared core, not CLI commands yet. `get_session()` and
+`status()` never open a browser. No in-memory token cache bypasses a later
+logout; every new request rereads the store. An already dispatched API request
+may still complete after logout.
+
+Transactions use a native `filelock` lock shared across processes. Lock files
+contain no tokens and are retained to avoid unlink races. Browser consent runs
+outside the lock; refresh rereads the latest credentials while holding it and
+persists rotation before releasing it. Cancellation waits for an in-progress
+credential transaction to settle before releasing the lock. Discovery and the
+refresh exchange share a 30-second time budget, and lock acquisition waits at
+most 40 seconds. OS credential writes finish before unlocking even if a caller
+cancels or an OS approval dialog delays completion.
+
+Before an exchange is sent, the old refresh token is removed from the stored
+record. A successful, verified response restores the current credential pair.
+A crash or uncertain response cannot replay the rotating token; another login
+is required if refresh cannot be completed safely. Discovery failure before
+exchange preserves the unspent token. The implementation makes no automatic
+refresh/revocation retries. Refreshed access tokens must retain the original
+subject and client; returned ID tokens are also validated, including nonce
+when supplied. Scope changes cannot broaden the original grant.
+
+Automatic refresh requires the auth service to issue a refresh token. Enable
+the registered refresh grant and request approved `offline_access` where
+required. A profile requesting only `openid` may receive an access-only session;
+it remains usable until expiry, then requests another explicit login.
+
+For a developer check after configuring the existing public client:
+
+```python
+import asyncio
+from harmony_client.auth.manager import SessionManager
+from harmony_client.config import load_profile
+
+
+async def main():
+    manager = SessionManager(load_profile())
+    await manager.login()
+    print((await manager.status()).as_dict())
+
+
+asyncio.run(main())
+```
+
+OS credential access may prompt for user approval/unlock. Later processes using
+the same profile can call `get_session()`/`status()` without another browser
+login. Never print `LoginResult`, stored records, or access tokens. Offline
+session tests use an in-memory backend and controlled HTTP responses; they
+cover rotation, failures, cancellation/logout races, and actual process lock
+exclusion without touching the user's OS credential store or account. Native
+storage and live refresh/revocation still need the development acceptance check.
 
 ## CI and reference conventions
 

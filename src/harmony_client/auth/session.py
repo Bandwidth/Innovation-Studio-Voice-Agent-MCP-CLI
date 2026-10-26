@@ -117,6 +117,6 @@ class AccessTokenVerifier:
         expiry = principal.expires_at
         if expiry is None or expiry.tzinfo is None or expiry.utcoffset() is None:
             raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "The user access token has no usable expiration.")
-        # Expiry/clock-skew verification remains SDK-owned. A later session
+        # Expiry/clock-skew verification remains SDK-owned. The shared session
         # manager refreshes before expiry; token-response expires_in is not proof.
         return VerifiedSession(self._profile, access_token, principal, expiry)
