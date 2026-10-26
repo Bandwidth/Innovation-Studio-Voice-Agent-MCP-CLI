@@ -1,0 +1,5027 @@
+{
+  "api_prefix": "/v1",
+  "format_version": 1,
+  "operations": {
+    "activate_agent": {
+      "body_parameters": [
+        "endpoint_id",
+        "processing_config_id"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "description": "Endpoint ID to activate agent on",
+            "title": "Endpoint Id",
+            "type": "string"
+          },
+          "processing_config_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Processing configuration ID (uses DEFAULT_PROCESSING_CONFIG if not provided)",
+            "title": "Processing Config Id"
+          }
+        },
+        "required": [
+          "agent_id",
+          "endpoint_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Activate an agent on an endpoint so it can handle calls there. This publishes an asynchronous event and returns event_id with pending status.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "POST",
+        "name": "activate_agent",
+        "path": "/v1/agents/{agent_id}/activate",
+        "read_only": false
+      },
+      "path": "/v1/agents/{agent_id}/activate",
+      "path_parameters": [
+        "agent_id"
+      ],
+      "query_parameters": []
+    },
+    "allocate_endpoint": {
+      "body_parameters": [
+        "agent_id",
+        "area_code",
+        "endpoint_channel",
+        "is_test_mode",
+        "passthrough",
+        "passthrough_destination",
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "description": "Agent ID to activate on the allocated endpoint",
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "area_code": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional three-digit US area code for the allocated phone number",
+            "title": "Area Code"
+          },
+          "endpoint_channel": {
+            "default": "VOICE",
+            "description": "Communication channel",
+            "title": "Endpoint Channel",
+            "type": "string"
+          },
+          "is_test_mode": {
+            "default": false,
+            "description": "Whether this is a test endpoint",
+            "title": "Is Test Mode",
+            "type": "boolean"
+          },
+          "passthrough": {
+            "default": false,
+            "description": "Whether to forward calls without agent processing",
+            "title": "Passthrough",
+            "type": "boolean"
+          },
+          "passthrough_destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Destination for passthrough forwarding",
+            "title": "Passthrough Destination"
+          },
+          "tags": {
+            "description": "Resource tags",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Allocate an available phone number, create its endpoint, and activate the selected agent. This claims a number and publishes asynchronous events; it is not safe to retry blindly.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "POST",
+        "name": "allocate_endpoint",
+        "path": "/v1/endpoints/allocate",
+        "read_only": false
+      },
+      "path": "/v1/endpoints/allocate",
+      "path_parameters": [],
+      "query_parameters": []
+    },
+    "clear_call_feedback": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "title": "Call Sid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_sid"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Clear feedback for a tenant-owned call. This publishes an asynchronous deletion event and returns event_id with pending status.",
+        "destructive": true,
+        "idempotent": true,
+        "method": "DELETE",
+        "name": "clear_call_feedback",
+        "path": "/v1/cdrs/{call_sid}/feedback",
+        "read_only": false
+      },
+      "path": "/v1/cdrs/{call_sid}/feedback",
+      "path_parameters": [
+        "call_sid"
+      ],
+      "query_parameters": []
+    },
+    "clear_lead_review": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "title": "Call Sid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_sid"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Remove the reviewed marker from a Lead Qualification result. This publishes an asynchronous event and returns event_id with pending status.",
+        "destructive": true,
+        "idempotent": true,
+        "method": "DELETE",
+        "name": "clear_lead_review",
+        "path": "/v1/api/calls/{call_sid}/lead/review",
+        "read_only": false
+      },
+      "path": "/v1/api/calls/{call_sid}/lead/review",
+      "path_parameters": [
+        "call_sid"
+      ],
+      "query_parameters": []
+    },
+    "create_agent": {
+      "body_parameters": [
+        "name",
+        "agent_type",
+        "voice",
+        "variables",
+        "greeting",
+        "greeting_after_disclosure",
+        "goodbye",
+        "interruptable_greeting",
+        "recording_enabled",
+        "system_fallback_destination",
+        "notification_email",
+        "timezone",
+        "knowledge_base_id",
+        "skill_ids",
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "AgentVoice": {
+            "description": "Supported voice identifiers accepted by provisioning APIs.",
+            "enum": [
+              "bw/jerry.wav",
+              "bw/lexy_professional.wav",
+              "bw/jane.wav",
+              "bw/luke.wav",
+              "bw/eugene.wav",
+              "bw/elaine.wav"
+            ],
+            "title": "AgentVoice",
+            "type": "string"
+          },
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_type": {
+            "default": "SCHEDULING",
+            "description": "Agent type",
+            "enum": [
+              "SCHEDULING",
+              "FAQ",
+              "FRAUD_DETECTION"
+            ],
+            "title": "Agent Type",
+            "type": "string"
+          },
+          "goodbye": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Goodbye message",
+            "title": "Goodbye"
+          },
+          "greeting": {
+            "description": "User-authored text spoken before the fixed call disclosure. The before and after segments are limited to 500 characters in total, and at least one segment is required.",
+            "maxLength": 500,
+            "title": "Greeting",
+            "type": "string"
+          },
+          "greeting_after_disclosure": {
+            "default": "",
+            "description": "User-authored text spoken after the fixed call disclosure",
+            "maxLength": 500,
+            "title": "Greeting After Disclosure",
+            "type": "string"
+          },
+          "interruptable_greeting": {
+            "default": true,
+            "description": "Whether greeting can be interrupted",
+            "title": "Interruptable Greeting",
+            "type": "boolean"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Associated knowledge base ID",
+            "title": "Knowledge Base Id"
+          },
+          "name": {
+            "description": "Agent name",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notification_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Post-call summary email recipient. Null or blank disables notifications.",
+            "title": "Notification Email"
+          },
+          "recording_enabled": {
+            "default": true,
+            "description": "Whether calls should be recorded",
+            "title": "Recording Enabled",
+            "type": "boolean"
+          },
+          "skill_ids": {
+            "description": "Associated skill IDs",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Skill Ids",
+            "type": "array"
+          },
+          "system_fallback_destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "System-level fallback transfer destination",
+            "title": "System Fallback Destination"
+          },
+          "tags": {
+            "description": "Resource tags",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IANA time zone used to show call times (e.g. in the summary email). Null means UTC.",
+            "title": "Timezone"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Custom variables for agent behavior",
+            "title": "Variables",
+            "type": "object"
+          },
+          "voice": {
+            "$ref": "#/$defs/AgentVoice",
+            "description": "Voice selection for agent"
+          }
+        },
+        "required": [
+          "name",
+          "voice",
+          "greeting"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Create a voice agent. This is asynchronous: the response includes a resource ID, event_id, and pending status; poll the agent to see the projected result.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "POST",
+        "name": "create_agent",
+        "path": "/v1/agents",
+        "read_only": false
+      },
+      "path": "/v1/agents",
+      "path_parameters": [],
+      "query_parameters": []
+    },
+    "create_and_attach_skill": {
+      "body_parameters": [
+        "skill_name",
+        "description",
+        "skill_type",
+        "integration_config",
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill description",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "integration_config": {
+            "additionalProperties": true,
+            "description": "JSON configuration for third-party integrations",
+            "title": "Integration Config",
+            "type": "object"
+          },
+          "skill_name": {
+            "description": "Skill name",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "skill_type": {
+            "description": "Type of skill",
+            "enum": [
+              "SCHEDULING",
+              "CALL_TRANSFER",
+              "LEAD_QUALIFICATION"
+            ],
+            "title": "Skill Type",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Tags for organization and filtering",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "skill_name",
+          "description",
+          "skill_type"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Create a skill and attach it to an agent in one request. Both changes are asynchronous; the response includes the skill and agent event IDs with pending status.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "POST",
+        "name": "create_and_attach_skill",
+        "path": "/v1/agents/{agent_id}/skills",
+        "read_only": false
+      },
+      "path": "/v1/agents/{agent_id}/skills",
+      "path_parameters": [
+        "agent_id"
+      ],
+      "query_parameters": []
+    },
+    "create_knowledge_base": {
+      "body_parameters": [
+        "name",
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Knowledge base name",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Resource tags for organization",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Create a knowledge base asynchronously. The response includes its ID, event_id, and pending status; poll the knowledge base for readiness.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "POST",
+        "name": "create_knowledge_base",
+        "path": "/v1/knowledgeBases",
+        "read_only": false
+      },
+      "path": "/v1/knowledgeBases",
+      "path_parameters": [],
+      "query_parameters": []
+    },
+    "create_knowledge_chunk": {
+      "body_parameters": [
+        "question",
+        "answer",
+        "chunk_tags",
+        "tags",
+        "chunking_strategy"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "description": "The user provided answer to their questions",
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "chunk_tags": {
+            "description": "Tags/headings for the chunk",
+            "items": {
+              "type": "string"
+            },
+            "title": "Chunk Tags",
+            "type": "array"
+          },
+          "chunking_strategy": {
+            "default": "human_entered",
+            "description": "Source of the chunk",
+            "title": "Chunking Strategy",
+            "type": "string"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          },
+          "question": {
+            "description": "The user provided question",
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Resource tags for organization",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "knowledge_base_id",
+          "question",
+          "answer"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Add and index a knowledge chunk in an active knowledge base. This writes to the vector index and event stream, then returns a chunk ID, event_id, and pending status.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "POST",
+        "name": "create_knowledge_chunk",
+        "path": "/v1/knowledgeBases/{knowledge_base_id}/chunks",
+        "read_only": false
+      },
+      "path": "/v1/knowledgeBases/{knowledge_base_id}/chunks",
+      "path_parameters": [
+        "knowledge_base_id"
+      ],
+      "query_parameters": []
+    },
+    "deactivate_agent": {
+      "body_parameters": [
+        "endpoint_id"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "description": "Endpoint ID to deactivate agent from",
+            "title": "Endpoint Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "endpoint_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Deactivate an agent from an endpoint so it stops handling calls there. This publishes an asynchronous event and returns event_id with pending status.",
+        "destructive": true,
+        "idempotent": false,
+        "method": "POST",
+        "name": "deactivate_agent",
+        "path": "/v1/agents/{agent_id}/deactivate",
+        "read_only": false
+      },
+      "path": "/v1/agents/{agent_id}/deactivate",
+      "path_parameters": [
+        "agent_id"
+      ],
+      "query_parameters": []
+    },
+    "delete_agent": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Soft-delete an agent asynchronously. The response includes event_id and pending status; this removes the agent from active use after projection.",
+        "destructive": true,
+        "idempotent": true,
+        "method": "DELETE",
+        "name": "delete_agent",
+        "path": "/v1/agents/{agent_id}",
+        "read_only": false
+      },
+      "path": "/v1/agents/{agent_id}",
+      "path_parameters": [
+        "agent_id"
+      ],
+      "query_parameters": []
+    },
+    "delete_knowledge_chunk": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "knowledge_base_id",
+          "chunk_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Remove a chunk from the vector index and publish its deletion. This is destructive and returns event_id with pending status.",
+        "destructive": true,
+        "idempotent": true,
+        "method": "DELETE",
+        "name": "delete_knowledge_chunk",
+        "path": "/v1/knowledgeBases/{knowledge_base_id}/chunks/{chunk_id}",
+        "read_only": false
+      },
+      "path": "/v1/knowledgeBases/{knowledge_base_id}/chunks/{chunk_id}",
+      "path_parameters": [
+        "knowledge_base_id",
+        "chunk_id"
+      ],
+      "query_parameters": []
+    },
+    "get_agent": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get one agent by ID, including its readiness and current configuration.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_agent",
+        "path": "/v1/agents/{agent_id}",
+        "read_only": true
+      },
+      "path": "/v1/agents/{agent_id}",
+      "path_parameters": [
+        "agent_id"
+      ],
+      "query_parameters": []
+    },
+    "get_call_events": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "object_id": {
+            "title": "Object Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "object_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get the event history for a tenant-owned call or other supported object ID.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_call_events",
+        "path": "/v1/api/calls/{object_id}/events",
+        "read_only": true
+      },
+      "path": "/v1/api/calls/{object_id}/events",
+      "path_parameters": [
+        "object_id"
+      ],
+      "query_parameters": []
+    },
+    "get_call_feedback_stats": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get aggregate call feedback statistics, optionally filtered by date range and caller number.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_call_feedback_stats",
+        "path": "/v1/cdrs/feedback/stats",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/feedback/stats",
+      "path_parameters": [],
+      "query_parameters": [
+        "start_date",
+        "end_date",
+        "from_number"
+      ]
+    },
+    "get_call_recording_urls": {
+      "body_parameters": [
+        "call_sids",
+        "expires_in",
+        "verify"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sids": {
+            "description": "List of call_sid values to fetch recordings for",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Call Sids",
+            "type": "array"
+          },
+          "expires_in": {
+            "default": 900,
+            "description": "Presigned URL expiry in seconds (60–3600, default 900)",
+            "maximum": 3600.0,
+            "minimum": 60.0,
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "verify": {
+            "default": false,
+            "description": "When true, verify the recording exists in S3 via HEAD before signing",
+            "title": "Verify",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "call_sids"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Generate presigned download URLs for recordings of tenant-owned calls. This POST reads recording metadata and returns temporary links; it does not change call records.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "POST",
+        "name": "get_call_recording_urls",
+        "path": "/v1/cdrs/recordings",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/recordings",
+      "path_parameters": [],
+      "query_parameters": []
+    },
+    "get_call_volume_stats": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "granularity": {
+            "default": "day",
+            "description": "Time bucket: day, week, or month",
+            "pattern": "^(day|week|month)$",
+            "title": "Granularity",
+            "type": "string"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get call counts and minutes grouped by day, week, or month.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_call_volume_stats",
+        "path": "/v1/cdrs/stats/call-volume",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/stats/call-volume",
+      "path_parameters": [],
+      "query_parameters": [
+        "granularity",
+        "start_date",
+        "end_date",
+        "from_number"
+      ]
+    },
+    "get_cdr": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "title": "Call Sid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_sid"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get call detail for one call SID owned by the current tenant.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_cdr",
+        "path": "/v1/cdrs/{call_sid}",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/{call_sid}",
+      "path_parameters": [
+        "call_sid"
+      ],
+      "query_parameters": []
+    },
+    "get_cdr_stats": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get aggregate call detail record statistics, optionally filtered by date range and caller number.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_cdr_stats",
+        "path": "/v1/cdrs/stats",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/stats",
+      "path_parameters": [],
+      "query_parameters": [
+        "start_date",
+        "end_date",
+        "from_number"
+      ]
+    },
+    "get_knowledge_base": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "knowledge_base_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get one knowledge base by ID, including its status and metadata.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_knowledge_base",
+        "path": "/v1/knowledgeBases/{knowledge_base_id}",
+        "read_only": true
+      },
+      "path": "/v1/knowledgeBases/{knowledge_base_id}",
+      "path_parameters": [
+        "knowledge_base_id"
+      ],
+      "query_parameters": []
+    },
+    "get_lead": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "title": "Call Sid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_sid"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get the latest Lead Qualification result for a call owned by the current tenant.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_lead",
+        "path": "/v1/api/calls/{call_sid}/lead",
+        "read_only": true
+      },
+      "path": "/v1/api/calls/{call_sid}/lead",
+      "path_parameters": [
+        "call_sid"
+      ],
+      "query_parameters": []
+    },
+    "get_peak_call_times": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get call volume by hour of day and day of week, busiest first.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_peak_call_times",
+        "path": "/v1/cdrs/stats/peak-times",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/stats/peak-times",
+      "path_parameters": [],
+      "query_parameters": [
+        "start_date",
+        "end_date",
+        "from_number"
+      ]
+    },
+    "get_sip_status_stats": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get call counts and percentages grouped by SIP status code.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_sip_status_stats",
+        "path": "/v1/cdrs/stats/sip-status",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/stats/sip-status",
+      "path_parameters": [],
+      "query_parameters": [
+        "start_date",
+        "end_date",
+        "from_number"
+      ]
+    },
+    "get_skill": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "skill_id": {
+            "format": "uuid",
+            "title": "Skill Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get a skill by ID, including its integration configuration and status.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_skill",
+        "path": "/v1/skills/{skill_id}",
+        "read_only": true
+      },
+      "path": "/v1/skills/{skill_id}",
+      "path_parameters": [
+        "skill_id"
+      ],
+      "query_parameters": []
+    },
+    "get_skill_integration_config_schema": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "skill_type": {
+            "title": "Skill Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_type"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get the supported integration configuration schema for a skill type.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_skill_integration_config_schema",
+        "path": "/v1/skills/types/{skill_type}/integration-config-schema",
+        "read_only": true
+      },
+      "path": "/v1/skills/types/{skill_type}/integration-config-schema",
+      "path_parameters": [
+        "skill_type"
+      ],
+      "query_parameters": []
+    },
+    "get_termination_reason_stats": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get call counts and percentages grouped by termination reason.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_termination_reason_stats",
+        "path": "/v1/cdrs/stats/termination-reasons",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/stats/termination-reasons",
+      "path_parameters": [],
+      "query_parameters": [
+        "start_date",
+        "end_date",
+        "from_number"
+      ]
+    },
+    "get_top_callers": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by caller number",
+            "title": "From Number"
+          },
+          "limit": {
+            "default": 10,
+            "description": "Max number of callers to return",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "Get the most frequent inbound callers with call counts and duration statistics.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "get_top_callers",
+        "path": "/v1/cdrs/stats/top-callers",
+        "read_only": true
+      },
+      "path": "/v1/cdrs/stats/top-callers",
+      "path_parameters": [],
+      "query_parameters": [
+        "start_date",
+        "end_date",
+        "limit",
+        "from_number"
+      ]
+    },
+    "list_agent_types": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "operation": {
+        "description": "List the supported agent types and their configuration metadata.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_agent_types",
+        "path": "/v1/agents/types",
+        "read_only": true
+      },
+      "path": "/v1/agents/types",
+      "path_parameters": [],
+      "query_parameters": []
+    },
+    "list_agents": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List agents in the current tenant with cursor pagination.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_agents",
+        "path": "/v1/agents",
+        "read_only": true
+      },
+      "path": "/v1/agents",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "list_cdrs": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Number"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List call detail records for the current tenant, newest first, with cursor pagination and optional caller or direction filters.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_cdrs",
+        "path": "/v1/cdrs",
+        "read_only": true
+      },
+      "path": "/v1/cdrs",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit",
+        "direction",
+        "from_number"
+      ]
+    },
+    "list_connected_calendars": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "List calendars available through a connected credential. The provider token may be refreshed and the refreshed credential persisted during this read.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "GET",
+        "name": "list_connected_calendars",
+        "path": "/v1/integrations/calendars/{credential_id}/list",
+        "read_only": false
+      },
+      "path": "/v1/integrations/calendars/{credential_id}/list",
+      "path_parameters": [
+        "credential_id"
+      ],
+      "query_parameters": []
+    },
+    "list_credentials": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List credential metadata in the current tenant with cursor pagination. Secret values are never returned.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_credentials",
+        "path": "/v1/credentials",
+        "read_only": true
+      },
+      "path": "/v1/credentials",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "list_endpoints": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List endpoints in the current tenant with cursor pagination.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_endpoints",
+        "path": "/v1/endpoints",
+        "read_only": true
+      },
+      "path": "/v1/endpoints",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "list_knowledge_base_faqs": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "knowledge_base_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "List FAQ entries associated with a knowledge base, with cursor pagination.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_knowledge_base_faqs",
+        "path": "/v1/knowledgeBases/{knowledge_base_id}/faqs",
+        "read_only": true
+      },
+      "path": "/v1/knowledgeBases/{knowledge_base_id}/faqs",
+      "path_parameters": [
+        "knowledge_base_id"
+      ],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "list_knowledge_bases": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List knowledge bases in the current tenant with cursor pagination.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_knowledge_bases",
+        "path": "/v1/knowledgeBases",
+        "read_only": true
+      },
+      "path": "/v1/knowledgeBases",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "list_leads": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by AI Receptionist ID",
+            "title": "Agent Id"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List completed Lead Qualification results in the current tenant, with optional date and agent filters and cursor pagination.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_leads",
+        "path": "/v1/api/calls/leads",
+        "read_only": true
+      },
+      "path": "/v1/api/calls/leads",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit",
+        "start_date",
+        "end_date",
+        "agent_id"
+      ]
+    },
+    "list_skills": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "operation": {
+        "description": "List skills in the current tenant with cursor pagination.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "GET",
+        "name": "list_skills",
+        "path": "/v1/skills",
+        "read_only": true
+      },
+      "path": "/v1/skills",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "mark_lead_reviewed": {
+      "body_parameters": [],
+      "body_required": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "title": "Call Sid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_sid"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Mark a Lead Qualification result as reviewed. This publishes an asynchronous event and returns event_id with pending status.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "PUT",
+        "name": "mark_lead_reviewed",
+        "path": "/v1/api/calls/{call_sid}/lead/review",
+        "read_only": false
+      },
+      "path": "/v1/api/calls/{call_sid}/lead/review",
+      "path_parameters": [
+        "call_sid"
+      ],
+      "query_parameters": []
+    },
+    "release_endpoint": {
+      "body_parameters": [
+        "agent_id",
+        "phone_number"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "description": "Agent ID to deactivate on the endpoint",
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "phone_number": {
+            "description": "Phone number to release",
+            "title": "Phone Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "phone_number"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Release a tenant-owned phone number and delete its endpoint; any active agent on it is also deactivated. This is a consequential asynchronous operation and returns event_id with pending status.",
+        "destructive": true,
+        "idempotent": false,
+        "method": "POST",
+        "name": "release_endpoint",
+        "path": "/v1/endpoints/release",
+        "read_only": false
+      },
+      "path": "/v1/endpoints/release",
+      "path_parameters": [],
+      "query_parameters": []
+    },
+    "save_call_feedback": {
+      "body_parameters": [
+        "rating",
+        "categories",
+        "comment"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "title": "Call Sid",
+            "type": "string"
+          },
+          "categories": {
+            "items": {
+              "enum": [
+                "transcription",
+                "voice",
+                "logic",
+                "handling"
+              ],
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comment"
+          },
+          "rating": {
+            "enum": [
+              "up",
+              "down"
+            ],
+            "title": "Rating",
+            "type": "string"
+          }
+        },
+        "required": [
+          "call_sid",
+          "rating"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Save or replace feedback for a tenant-owned call. The response includes event_id and pending status while the read model catches up.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "PUT",
+        "name": "save_call_feedback",
+        "path": "/v1/cdrs/{call_sid}/feedback",
+        "read_only": false
+      },
+      "path": "/v1/cdrs/{call_sid}/feedback",
+      "path_parameters": [
+        "call_sid"
+      ],
+      "query_parameters": []
+    },
+    "search_agents": {
+      "body_parameters": [
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Tags to filter by. Resources must match ALL tags (AND logic).",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "minItems": 1,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Find agents matching every supplied tag, with cursor pagination. At least one tag is required.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "POST",
+        "name": "search_agents",
+        "path": "/v1/agents/search",
+        "read_only": true
+      },
+      "path": "/v1/agents/search",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "search_knowledge_bases": {
+      "body_parameters": [
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Tags to filter by. Resources must match ALL tags (AND logic).",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "minItems": 1,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Find knowledge bases matching every supplied tag, with cursor pagination. At least one tag is required.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "POST",
+        "name": "search_knowledge_bases",
+        "path": "/v1/knowledgeBases/search",
+        "read_only": true
+      },
+      "path": "/v1/knowledgeBases/search",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "search_skills": {
+      "body_parameters": [
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "tags": {
+            "description": "Tags to filter by. Resources must match ALL tags (AND logic).",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "minItems": 1,
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tags"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Find skills matching every supplied tag, with cursor pagination. At least one tag is required.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "POST",
+        "name": "search_skills",
+        "path": "/v1/skills/search",
+        "read_only": true
+      },
+      "path": "/v1/skills/search",
+      "path_parameters": [],
+      "query_parameters": [
+        "cursor",
+        "limit"
+      ]
+    },
+    "update_agent": {
+      "body_parameters": [
+        "name",
+        "voice",
+        "variables",
+        "greeting",
+        "greeting_after_disclosure",
+        "goodbye",
+        "interruptable_greeting",
+        "recording_enabled",
+        "system_fallback_destination",
+        "notification_email",
+        "timezone",
+        "knowledge_base_id",
+        "skill_ids",
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "AgentVoice": {
+            "description": "Supported voice identifiers accepted by provisioning APIs.",
+            "enum": [
+              "bw/jerry.wav",
+              "bw/lexy_professional.wav",
+              "bw/jane.wav",
+              "bw/luke.wav",
+              "bw/eugene.wav",
+              "bw/elaine.wav"
+            ],
+            "title": "AgentVoice",
+            "type": "string"
+          },
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "goodbye": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Goodbye message",
+            "title": "Goodbye"
+          },
+          "greeting": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "User-authored text spoken before the fixed call disclosure. The before and after segments are limited to 500 characters in total, and at least one segment is required.",
+            "title": "Greeting"
+          },
+          "greeting_after_disclosure": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "User-authored text spoken after the fixed call disclosure",
+            "title": "Greeting After Disclosure"
+          },
+          "interruptable_greeting": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether greeting can be interrupted",
+            "title": "Interruptable Greeting"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Associated knowledge base ID",
+            "title": "Knowledge Base Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Agent name",
+            "title": "Name"
+          },
+          "notification_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Post-call summary email recipient. Null or blank disables notifications.",
+            "title": "Notification Email"
+          },
+          "recording_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether calls should be recorded",
+            "title": "Recording Enabled"
+          },
+          "skill_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Associated skill IDs (replaces all existing)",
+            "title": "Skill Ids"
+          },
+          "system_fallback_destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "System-level fallback transfer destination",
+            "title": "System Fallback Destination"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/Tag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Resource tags (replaces all existing)",
+            "title": "Tags"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IANA time zone used to show call times (e.g. in the summary email). Null means UTC.",
+            "title": "Timezone"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Custom variables (merges by key with existing)",
+            "title": "Variables"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AgentVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Voice selection for agent"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Update selected agent fields asynchronously; the response includes event_id and pending status. When changing skill_ids or tags, send the complete replacement list; variables merge by key. Poll the agent for the projected result.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "PATCH",
+        "name": "update_agent",
+        "path": "/v1/agents/{agent_id}",
+        "read_only": false
+      },
+      "path": "/v1/agents/{agent_id}",
+      "path_parameters": [
+        "agent_id"
+      ],
+      "query_parameters": []
+    },
+    "update_skill": {
+      "body_parameters": [
+        "skill_name",
+        "description",
+        "integration_config",
+        "tags"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "integration_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integration Config"
+          },
+          "skill_id": {
+            "format": "uuid",
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "skill_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Name"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/Tag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "required": [
+          "skill_id"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Update selected skill fields asynchronously; the response includes event_id and pending status. integration_config fields merge by key, a supplied nonempty tags list replaces current tags, and skill_type is immutable. Poll the skill for the projected result.",
+        "destructive": false,
+        "idempotent": false,
+        "method": "PATCH",
+        "name": "update_skill",
+        "path": "/v1/skills/{skill_id}",
+        "read_only": false
+      },
+      "path": "/v1/skills/{skill_id}",
+      "path_parameters": [
+        "skill_id"
+      ],
+      "query_parameters": []
+    },
+    "validate_skill_integration_config": {
+      "body_parameters": [
+        "integration_config"
+      ],
+      "body_required": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "integration_config": {
+            "additionalProperties": true,
+            "title": "Integration Config",
+            "type": "object"
+          },
+          "skill_type": {
+            "title": "Skill Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_type"
+        ],
+        "type": "object"
+      },
+      "operation": {
+        "description": "Validate an integration configuration for a skill type without creating or updating a skill.",
+        "destructive": false,
+        "idempotent": true,
+        "method": "POST",
+        "name": "validate_skill_integration_config",
+        "path": "/v1/skills/types/{skill_type}/integration-config/validate",
+        "read_only": true
+      },
+      "path": "/v1/skills/types/{skill_type}/integration-config/validate",
+      "path_parameters": [
+        "skill_type"
+      ],
+      "query_parameters": []
+    }
+  },
+  "preflight_operations": [
+    "validate_skill_integration_config"
+  ],
+  "tools": {
+    "add_agent_skill": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Create a skill and attach it to an agent in one operation. Both updates are asynchronous and return event IDs. When adding several skills to one agent, wait for each skill and agent update to project before the next call; do not issue parallel additions.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "description": {
+            "description": "Skill description",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "integration_config": {
+            "additionalProperties": true,
+            "description": "JSON configuration for third-party integrations",
+            "title": "Integration Config",
+            "type": "object"
+          },
+          "skill_name": {
+            "description": "Skill name",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Skill Name",
+            "type": "string"
+          },
+          "skill_type": {
+            "description": "Type of skill",
+            "enum": [
+              "SCHEDULING",
+              "CALL_TRANSFER",
+              "LEAD_QUALIFICATION"
+            ],
+            "title": "Skill Type",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Tags for organization and filtering",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "agent_id",
+          "skill_name",
+          "description",
+          "skill_type"
+        ],
+        "type": "object"
+      },
+      "name": "add_agent_skill",
+      "operation": "create_and_attach_skill",
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": null
+    },
+    "add_faq": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Add a question and answer to a knowledge base as a human-entered FAQ. The new entry is indexed asynchronously.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "knowledge_base_id",
+          "question",
+          "answer"
+        ],
+        "title": "CreateFaqArguments",
+        "type": "object"
+      },
+      "name": "add_faq",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "create_faq"
+    },
+    "connect_calendar": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "workflow",
+      "description": "Start Google or Outlook calendar consent in a browser signed in to the same Harmony account. This returns a browser link; provider tokens are not returned to the MCP client.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "provider": {
+            "enum": [
+              "google",
+              "outlook"
+            ],
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "title": "ConnectCalendarArguments",
+        "type": "object"
+      },
+      "name": "connect_calendar",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "connect_calendar"
+    },
+    "create_agent": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "primitive",
+      "description": "Create a voice agent and return its resource ID and pending event. Read the agent afterward to confirm its projected status.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "AgentVoice": {
+            "description": "Supported voice identifiers accepted by provisioning APIs.",
+            "enum": [
+              "bw/jerry.wav",
+              "bw/lexy_professional.wav",
+              "bw/jane.wav",
+              "bw/luke.wav",
+              "bw/eugene.wav",
+              "bw/elaine.wav"
+            ],
+            "title": "AgentVoice",
+            "type": "string"
+          },
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_type": {
+            "default": "SCHEDULING",
+            "description": "Agent type",
+            "enum": [
+              "SCHEDULING",
+              "FAQ",
+              "FRAUD_DETECTION"
+            ],
+            "title": "Agent Type",
+            "type": "string"
+          },
+          "goodbye": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Goodbye message",
+            "title": "Goodbye"
+          },
+          "greeting": {
+            "description": "User-authored text spoken before the fixed call disclosure. The before and after segments are limited to 500 characters in total, and at least one segment is required.",
+            "maxLength": 500,
+            "title": "Greeting",
+            "type": "string"
+          },
+          "greeting_after_disclosure": {
+            "default": "",
+            "description": "User-authored text spoken after the fixed call disclosure",
+            "maxLength": 500,
+            "title": "Greeting After Disclosure",
+            "type": "string"
+          },
+          "interruptable_greeting": {
+            "default": true,
+            "description": "Whether greeting can be interrupted",
+            "title": "Interruptable Greeting",
+            "type": "boolean"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Associated knowledge base ID",
+            "title": "Knowledge Base Id"
+          },
+          "name": {
+            "description": "Agent name",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "notification_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Post-call summary email recipient. Null or blank disables notifications.",
+            "title": "Notification Email"
+          },
+          "recording_enabled": {
+            "default": true,
+            "description": "Whether calls should be recorded",
+            "title": "Recording Enabled",
+            "type": "boolean"
+          },
+          "skill_ids": {
+            "description": "Associated skill IDs",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Skill Ids",
+            "type": "array"
+          },
+          "system_fallback_destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "System-level fallback transfer destination",
+            "title": "System Fallback Destination"
+          },
+          "tags": {
+            "description": "Resource tags",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "IANA time zone used to show call times (e.g. in the summary email). Null means UTC.",
+            "title": "Timezone"
+          },
+          "variables": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Custom variables for agent behavior",
+            "title": "Variables",
+            "type": "object"
+          },
+          "voice": {
+            "$ref": "#/$defs/AgentVoice",
+            "description": "Voice selection for agent"
+          }
+        },
+        "required": [
+          "name",
+          "voice",
+          "greeting"
+        ],
+        "type": "object"
+      },
+      "name": "create_agent",
+      "operation": "create_agent",
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": null
+    },
+    "create_knowledge_base": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "primitive",
+      "description": "Create a knowledge base for an agent and return its ID and pending event.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "Knowledge base name",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Resource tags for organization",
+            "items": {
+              "$ref": "#/$defs/Tag"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_knowledge_base",
+      "operation": "create_knowledge_base",
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": null
+    },
+    "describe_agent_types": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "List supported agent types and the configuration fields available for each type.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "name": "describe_agent_types",
+      "operation": "list_agent_types",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "describe_skill_configuration": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "Get the supported configuration fields for a skill type without creating or changing a skill.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "skill_type": {
+            "title": "Skill Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_type"
+        ],
+        "type": "object"
+      },
+      "name": "describe_skill_configuration",
+      "operation": "get_skill_integration_config_schema",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "find_agents": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "category": "workflow",
+      "description": "Find agents matching supplied tags, or list tenant agents when tags are omitted. Results use cursor pagination.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "WorkflowTag": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "WorkflowTag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/WorkflowTag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match all supplied key/value tags; omit or send an empty list to list resources",
+            "title": "Tags"
+          }
+        },
+        "title": "FindResourcesArguments",
+        "type": "object"
+      },
+      "name": "find_agents",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": "find_agents"
+    },
+    "find_calls": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "Find calls by caller number or call direction and return a cursor for the next page.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "direction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Direction"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Number"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "find_calls",
+      "operation": "list_cdrs",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "find_knowledge_bases": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "category": "workflow",
+      "description": "Find knowledge bases matching supplied tags, or list tenant knowledge bases when tags are omitted. Results use cursor pagination.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "WorkflowTag": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "WorkflowTag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/WorkflowTag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match all supplied key/value tags; omit or send an empty list to list resources",
+            "title": "Tags"
+          }
+        },
+        "title": "FindResourcesArguments",
+        "type": "object"
+      },
+      "name": "find_knowledge_bases",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": "find_knowledge_bases"
+    },
+    "find_leads": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "List completed lead qualification results, optionally filtered by date range or agent, with cursor pagination.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by AI Receptionist ID",
+            "title": "Agent Id"
+          },
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "End date inclusive (YYYY-MM-DD)",
+            "title": "End Date"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Start date inclusive (YYYY-MM-DD)",
+            "title": "Start Date"
+          }
+        },
+        "type": "object"
+      },
+      "name": "find_leads",
+      "operation": "list_leads",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "find_skills": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "category": "workflow",
+      "description": "Find skills matching supplied tags, or list tenant skills when tags are omitted. Results use cursor pagination.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "WorkflowTag": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "WorkflowTag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Cursor"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "maximum": 100,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Limit"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/WorkflowTag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Match all supplied key/value tags; omit or send an empty list to list resources",
+            "title": "Tags"
+          }
+        },
+        "title": "FindResourcesArguments",
+        "type": "object"
+      },
+      "name": "find_skills",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": "find_skills"
+    },
+    "get_agent": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "Get an agent's configuration, assigned call routes, and readiness state, including blockers to activation. A pending status means the event has not finished projecting yet.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_agent",
+      "operation": "get_agent",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "get_call_analytics": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "category": "workflow",
+      "description": "Get the call analytics dashboard data together: summary, volume, peak times, SIP status, termination reasons, top callers, and feedback. Individual sections may fail independently.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "end_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "End Date"
+          },
+          "from_number": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "From Number"
+          },
+          "granularity": {
+            "default": "day",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ],
+            "title": "Granularity",
+            "type": "string"
+          },
+          "include_top_callers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Defaults to true unless filtering by from_number",
+            "title": "Include Top Callers"
+          },
+          "start_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Start Date"
+          },
+          "top_callers_limit": {
+            "default": 10,
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Top Callers Limit",
+            "type": "integer"
+          }
+        },
+        "title": "CdrAnalyticsArguments",
+        "type": "object"
+      },
+      "name": "get_call_analytics",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": "get_cdr_analytics"
+    },
+    "get_call_recordings": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "Get temporary download links for recordings of calls owned by the current account. Links may expire.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sids": {
+            "description": "List of call_sid values to fetch recordings for",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Call Sids",
+            "type": "array"
+          },
+          "expires_in": {
+            "default": 900,
+            "description": "Presigned URL expiry in seconds (60–3600, default 900)",
+            "maximum": 3600.0,
+            "minimum": 60.0,
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "verify": {
+            "default": false,
+            "description": "When true, verify the recording exists in S3 via HEAD before signing",
+            "title": "Verify",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "call_sids"
+        ],
+        "type": "object"
+      },
+      "name": "get_call_recordings",
+      "operation": "get_call_recording_urls",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "get_knowledge_base": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "Get a knowledge base's metadata and projected readiness status.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "knowledge_base_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_knowledge_base",
+      "operation": "get_knowledge_base",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "get_skill": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "Get a skill's configuration and projected status for the current account.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "skill_id": {
+            "format": "uuid",
+            "title": "Skill Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "skill_id"
+        ],
+        "type": "object"
+      },
+      "name": "get_skill",
+      "operation": "get_skill",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "go_live_agent": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Allocate a live phone number and activate the selected agent with test mode and passthrough disabled. Allocation is consequential, asynchronous, and never retried automatically.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "area_code": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Optional US area code",
+            "title": "Area Code"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "GoLiveArguments",
+        "type": "object"
+      },
+      "name": "go_live_agent",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "go_live_agent"
+    },
+    "inspect_call": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "category": "workflow",
+      "description": "Inspect a tenant-owned call's details, lead result, feedback, and recording availability.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "title": "Call Sid",
+            "type": "string"
+          },
+          "include_events": {
+            "default": true,
+            "title": "Include Events",
+            "type": "boolean"
+          },
+          "include_lead": {
+            "default": true,
+            "title": "Include Lead",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "call_sid"
+        ],
+        "title": "InspectCallArguments",
+        "type": "object"
+      },
+      "name": "inspect_call",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": "inspect_call"
+    },
+    "list_calendars": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "primitive",
+      "description": "List calendars available through a connected calendar account. The provider credential may be refreshed and persisted during this read.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "credential_id"
+        ],
+        "type": "object"
+      },
+      "name": "list_calendars",
+      "operation": "list_connected_calendars",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "list_call_routes": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "List phone numbers and SIP routes registered to the current account.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_call_routes",
+      "operation": "list_endpoints",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "list_connections": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "List integration connection metadata for the current account. Secret values are write-only and are not returned.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_connections",
+      "operation": "list_credentials",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "list_faqs": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": true
+      },
+      "category": "primitive",
+      "description": "List the question-and-answer entries in a knowledge base with cursor pagination.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cursor"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          },
+          "limit": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "knowledge_base_id"
+        ],
+        "type": "object"
+      },
+      "name": "list_faqs",
+      "operation": "list_knowledge_base_faqs",
+      "required_permissions": [
+        "harmony:read"
+      ],
+      "workflow": null
+    },
+    "pause_agent": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Request deactivation on the agent's projected routes while preserving phone numbers and configuration. Recent activations may still be projecting; read the agent afterward and repeat if additional routes appear. An empty snapshot does not prove a live pause.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "PauseAgentArguments",
+        "type": "object"
+      },
+      "name": "pause_agent",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read",
+        "harmony:write"
+      ],
+      "workflow": "pause_agent"
+    },
+    "remove_faq": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "primitive",
+      "description": "Remove a FAQ entry from a knowledge base. The deletion is asynchronous and may take time to disappear from projected results.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "knowledge_base_id",
+          "chunk_id"
+        ],
+        "type": "object"
+      },
+      "name": "remove_faq",
+      "operation": "delete_knowledge_chunk",
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": null
+    },
+    "replace_faq": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Replace a FAQ by deleting the old entry and creating a new one. This is not atomic; if creation fails after deletion is accepted, the original may be gone.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "answer": {
+            "maxLength": 8000,
+            "minLength": 1,
+            "title": "Answer",
+            "type": "string"
+          },
+          "chunk_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "knowledge_base_id": {
+            "format": "uuid",
+            "title": "Knowledge Base Id",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "knowledge_base_id",
+          "question",
+          "answer",
+          "chunk_id"
+        ],
+        "title": "UpdateFaqArguments",
+        "type": "object"
+      },
+      "name": "replace_faq",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "update_faq"
+    },
+    "retire_agent": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Retire an agent and, when its phone number is supplied, release that route first. Stops if release fails and reports accepted changes as pending.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "phone_number": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[+A-Za-z0-9._:-]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Release this endpoint before requesting deletion; omit if there is no endpoint",
+            "title": "Phone Number"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "DeleteAgentArguments",
+        "type": "object"
+      },
+      "name": "retire_agent",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "delete_agent_and_release_endpoint"
+    },
+    "route_calls_to_agent": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "primitive",
+      "description": "Activate an agent on an existing call route. The change is asynchronous; the server supplies the internal processing configuration.",
+      "hidden_parameters": [
+        "processing_config_id"
+      ],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "endpoint_id": {
+            "description": "Endpoint ID to activate agent on",
+            "title": "Endpoint Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent_id",
+          "endpoint_id"
+        ],
+        "type": "object"
+      },
+      "name": "route_calls_to_agent",
+      "operation": "activate_agent",
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": null
+    },
+    "set_call_feedback": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Set a call rating to up or down, or explicitly clear feedback with a null rating. Issue categories apply only to down ratings. Changes are asynchronous and return an event ID.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "title": "Call Sid",
+            "type": "string"
+          },
+          "categories": {
+            "items": {
+              "enum": [
+                "transcription",
+                "voice",
+                "logic",
+                "handling"
+              ],
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
+          },
+          "comment": {
+            "anyOf": [
+              {
+                "maxLength": 280,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Comment"
+          },
+          "rating": {
+            "anyOf": [
+              {
+                "enum": [
+                  "up",
+                  "down"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Rate up or down, or explicitly send null to clear feedback",
+            "title": "Rating"
+          }
+        },
+        "required": [
+          "rating",
+          "call_sid"
+        ],
+        "title": "SetCallFeedbackArguments",
+        "type": "object"
+      },
+      "name": "set_call_feedback",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "set_call_feedback"
+    },
+    "set_lead_reviewed": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Set or clear a lead result's reviewed flag with an explicit boolean. The change is asynchronous and returns an event ID.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "call_sid": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._:-]+$",
+            "title": "Call Sid",
+            "type": "string"
+          },
+          "reviewed": {
+            "title": "Reviewed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "call_sid",
+          "reviewed"
+        ],
+        "title": "SetLeadReviewedArguments",
+        "type": "object"
+      },
+      "name": "set_lead_reviewed",
+      "operation": null,
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": "set_lead_reviewed"
+    },
+    "update_agent": {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "category": "workflow",
+      "description": "Update an agent's configuration. Omitted fields stay unchanged. Greeting text may use greeting (before the fixed disclosure) and greeting_after_disclosure (after it); the API validates the combined text and requires at least one nonblank segment. Skill and tag lists are complete replacements, variables merge by key, and the change remains pending until projected.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "AgentVoice": {
+            "description": "Supported voice identifiers accepted by provisioning APIs.",
+            "enum": [
+              "bw/jerry.wav",
+              "bw/lexy_professional.wav",
+              "bw/jane.wav",
+              "bw/luke.wav",
+              "bw/eugene.wav",
+              "bw/elaine.wav"
+            ],
+            "title": "AgentVoice",
+            "type": "string"
+          },
+          "WorkflowTag": {
+            "additionalProperties": false,
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "WorkflowTag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "agent_id": {
+            "format": "uuid",
+            "title": "Agent Id",
+            "type": "string"
+          },
+          "goodbye": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Goodbye message",
+            "title": "Goodbye"
+          },
+          "greeting": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User-authored text spoken before the fixed call disclosure. The before and after segments are limited to 500 characters in total, and at least one segment is required.",
+            "title": "Greeting"
+          },
+          "greeting_after_disclosure": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "User-authored text spoken after the fixed call disclosure",
+            "title": "Greeting After Disclosure"
+          },
+          "interruptable_greeting": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether greeting can be interrupted",
+            "title": "Interruptable Greeting"
+          },
+          "knowledge_base_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Associated knowledge base ID",
+            "title": "Knowledge Base Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Agent name",
+            "title": "Name"
+          },
+          "notification_email": {
+            "anyOf": [
+              {
+                "maxLength": 320,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Post-call summary email recipient. Null or blank disables notifications.",
+            "title": "Notification Email"
+          },
+          "recording_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Whether calls should be recorded",
+            "title": "Recording Enabled"
+          },
+          "skill_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Associated skill IDs (replaces all existing)",
+            "title": "Skill Ids"
+          },
+          "system_fallback_destination": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "System-level fallback transfer destination",
+            "title": "System Fallback Destination"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/WorkflowTag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Resource tags (replaces all existing)",
+            "title": "Tags"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "IANA time zone used to show call times (e.g. in the summary email). Null means UTC.",
+            "title": "Timezone"
+          },
+          "variables": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Custom variables (merges by key with existing)",
+            "title": "Variables"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/AgentVoice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "Voice selection for agent"
+          }
+        },
+        "required": [
+          "agent_id"
+        ],
+        "title": "UpdateAgentConfigurationArguments",
+        "type": "object"
+      },
+      "name": "update_agent",
+      "operation": null,
+      "required_permissions": [
+        "harmony:read",
+        "harmony:write"
+      ],
+      "workflow": "update_agent_configuration"
+    },
+    "update_skill": {
+      "annotations": {
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true,
+        "readOnlyHint": false
+      },
+      "category": "primitive",
+      "description": "Update a skill's name, description, tags, or integration settings. Integration settings merge by key; a supplied nonempty tags list replaces existing tags. The update remains pending until projected.",
+      "hidden_parameters": [],
+      "input_schema": {
+        "$defs": {
+          "Tag": {
+            "description": "Tag model for flexible resource organization.",
+            "properties": {
+              "key": {
+                "description": "Tag key (e.g., 'tenant_id', 'environment')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Key",
+                "type": "string"
+              },
+              "value": {
+                "description": "Tag value (e.g., 'customer-123', 'production')",
+                "maxLength": 255,
+                "minLength": 1,
+                "title": "Value",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key",
+              "value"
+            ],
+            "title": "Tag",
+            "type": "object"
+          }
+        },
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "integration_config": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Integration Config"
+          },
+          "skill_id": {
+            "format": "uuid",
+            "title": "Skill Id",
+            "type": "string"
+          },
+          "skill_name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill Name"
+          },
+          "tags": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/$defs/Tag"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        "required": [
+          "skill_id"
+        ],
+        "type": "object"
+      },
+      "name": "update_skill",
+      "operation": "update_skill",
+      "required_permissions": [
+        "harmony:write"
+      ],
+      "workflow": null
+    }
+  },
+  "workflow_operations": {
+    "connect_calendar": [],
+    "create_faq": [
+      "create_knowledge_chunk"
+    ],
+    "delete_agent_and_release_endpoint": [
+      "release_endpoint",
+      "delete_agent"
+    ],
+    "find_agents": [
+      "list_agents",
+      "search_agents"
+    ],
+    "find_knowledge_bases": [
+      "list_knowledge_bases",
+      "search_knowledge_bases"
+    ],
+    "find_skills": [
+      "list_skills",
+      "search_skills"
+    ],
+    "get_cdr_analytics": [
+      "get_cdr_stats",
+      "get_call_volume_stats",
+      "get_peak_call_times",
+      "get_sip_status_stats",
+      "get_termination_reason_stats",
+      "get_call_feedback_stats",
+      "get_top_callers"
+    ],
+    "go_live_agent": [
+      "allocate_endpoint"
+    ],
+    "inspect_call": [
+      "get_cdr",
+      "get_call_events",
+      "get_lead"
+    ],
+    "pause_agent": [
+      "get_agent",
+      "deactivate_agent"
+    ],
+    "set_call_feedback": [
+      "save_call_feedback",
+      "clear_call_feedback"
+    ],
+    "set_lead_reviewed": [
+      "mark_lead_reviewed",
+      "clear_lead_review"
+    ],
+    "update_agent_configuration": [
+      "update_agent"
+    ],
+    "update_faq": [
+      "delete_knowledge_chunk",
+      "create_knowledge_chunk"
+    ]
+  }
+}

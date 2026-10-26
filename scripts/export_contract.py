@@ -1,0 +1,191 @@
+"""Export the reviewed facade and reachable REST inputs from development OpenAPI.
+
+Requires the reference checkout and its installed development Python environment
+only while regenerating contracts. The distributed client needs neither.
+"""
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from copy import deepcopy
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, build_opener
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from _contract_reference import capture_workflows, read_calls, sha256_file
+
+from harmony_client.contracts.schema import Operation, build_bindings
+from harmony_client.contracts.validation import (
+    PREFLIGHT_OPERATIONS,
+    WORKFLOW_OPERATIONS,
+    reachable_operations,
+    tool_metadata,
+    validate_bundle,
+)
+from harmony_client.registry import PUBLIC_TOOLS
+
+
+def json_bytes(value: Any) -> bytes:
+    return (json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
+
+
+class _NoRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+def read_openapi(path: Path | None, url: str | None) -> bytes:
+    if path is not None:
+        return path.read_bytes()
+    if url is None:
+        raise ValueError("Supply an OpenAPI file or URL")
+    parsed = urlsplit(url)
+    if (
+        not parsed.hostname or parsed.username is not None or parsed.password is not None
+        or parsed.query or parsed.fragment
+        or parsed.scheme not in {"https", "http"}
+        or (parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"})
+    ):
+        raise ValueError("OpenAPI URLs require HTTPS or loopback HTTP, without credentials or query parameters")
+    with build_opener(_NoRedirects()).open(url, timeout=30) as response:
+        payload = response.read(16 * 1024 * 1024 + 1)
+    if len(payload) > 16 * 1024 * 1024:
+        raise ValueError("OpenAPI document exceeds 16 MiB")
+    return payload
+
+
+def build_export(
+    openapi_bytes: bytes, source_dir: Path, source_revision: str,
+    reference_python: Path, api_prefix: str = "/v1",
+) -> tuple[bytes, bytes]:
+    if not re.fullmatch(r"[0-9a-f]{40,64}", source_revision):
+        raise ValueError("Source revision must be a full Git object ID")
+    if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", api_prefix):
+        raise ValueError("Invalid API prefix")
+    document = json.loads(openapi_bytes)
+    if not isinstance(document, dict) or document.get("openapi") != "3.1.0":
+        raise ValueError("Expected the provisioning API's OpenAPI 3.1.0 document")
+    reference = source_dir / "src" / "mcp_server"
+    operation_calls = read_calls(reference / "catalog.py", "Operation")
+    operations = [Operation(*item["args"], **item["kwargs"]) for item in operation_calls]
+    by_name = {operation.name: operation for operation in operations}
+    if len(by_name) != len(operations):
+        raise ValueError("Duplicate operation names in the reference catalog")
+    names = reachable_operations()
+    if names - set(by_name):
+        raise ValueError("Reference catalog is missing reviewed workflow/preflight operations")
+    bindings = build_bindings(document, [by_name[name] for name in sorted(names)], api_prefix)
+    captured = capture_workflows(source_dir, reference_python)
+    workflows = captured["workflows"]
+    if set(workflows) != set(WORKFLOW_OPERATIONS):
+        raise ValueError("Reference workflow inventory changed; review dependencies before export")
+    facade_calls = read_calls(reference / "facade.py", "ToolSpec")
+    facade = {item["args"][0]: item for item in facade_calls}
+    if len(facade_calls) != 32 or set(facade) != {spec.name for spec in PUBLIC_TOOLS}:
+        raise ValueError("Reference public tool inventory differs from the reviewed 32 names")
+    tools = {}
+    for spec in PUBLIC_TOOLS:
+        if spec.operation is not None:
+            operation = by_name[spec.operation]
+            annotations = {
+                "readOnlyHint": operation.read_only, "destructiveHint": operation.destructive,
+                "idempotentHint": operation.idempotent, "openWorldHint": True,
+            }
+            schema = deepcopy(bindings[spec.operation].input_schema)
+            for hidden in spec.hidden_parameters:
+                if hidden in schema.get("required", []):
+                    raise ValueError("Cannot hide a required API parameter")
+                if hidden not in schema["properties"]:
+                    raise ValueError("A hidden API parameter is missing from the supplied OpenAPI document")
+                del schema["properties"][hidden]
+        else:
+            annotations = workflows[spec.workflow]["annotations"]
+            schema = deepcopy(workflows[spec.workflow]["input_schema"])
+        declaration = facade[spec.name]
+        args, kwargs = declaration["args"], declaration["kwargs"]
+        reference_metadata = {
+            "name": args[0], "description": args[1], "category": args[2], "required_permissions": list(args[3]),
+            "operation": kwargs.get("operation"), "workflow": kwargs.get("workflow"),
+            "hidden_parameters": list(kwargs.get("hidden_parameters", ())), "annotations": annotations,
+        }
+        if reference_metadata != tool_metadata(spec):
+            raise ValueError(f"Reference metadata changed for {spec.name}; review registry before export")
+        tools[spec.name] = {**reference_metadata, "input_schema": schema}
+    bundle = {
+        "format_version": 1,
+        "api_prefix": api_prefix,
+        "tools": tools,
+        "operations": {name: asdict(binding) for name, binding in bindings.items()},
+        "workflow_operations": {name: list(items) for name, items in WORKFLOW_OPERATIONS.items()},
+        "preflight_operations": list(PREFLIGHT_OPERATIONS),
+    }
+    payload = json_bytes(bundle)
+    source_files = captured["source_files"]
+    for name in ("catalog.py", "facade.py", "schema.py", "server.py", "workflows.py"):
+        relative = Path("src/mcp_server") / name
+        source_files[relative.as_posix()] = sha256_file(source_dir / relative)
+    provenance = {
+        "format_version": 1,
+        "source_revision": source_revision,
+        "source_files": source_files,
+        "openapi_sha256": hashlib.sha256(openapi_bytes).hexdigest(),
+        "workflow_schemas_sha256": hashlib.sha256(json_bytes(workflows)).hexdigest(),
+        "operations_sha256": hashlib.sha256(payload).hexdigest(),
+        "exported_operations": sorted(bindings),
+        "public_tools": sorted(tools),
+        "notes": [
+            "Source revision is caller-supplied; file hashes identify the captured working-tree sources.",
+            "OpenAPI bytes are supplied separately; their checksum identifies the exact document, not its deployment revision.",
+            "Custom Pydantic/backend validators are not reproduced by JSON Schema; server validation remains authoritative.",
+        ],
+    }
+    validate_bundle(json.loads(payload), provenance, payload)
+    return payload, json_bytes(provenance)
+
+
+def add_reference_arguments(parser: argparse.ArgumentParser, *, required: bool) -> None:
+    inputs = parser.add_mutually_exclusive_group(required=required)
+    inputs.add_argument("--openapi-file", type=Path, help="Saved development OpenAPI JSON document")
+    inputs.add_argument("--openapi-url", help="Development OpenAPI URL, e.g. http://localhost:8100/v1/openapi.json")
+    parser.add_argument("--source-dir", type=Path, required=required, help="Reference provisioning/provisioning_api directory")
+    parser.add_argument("--source-revision", required=required, help="Full revision of the reference checkout")
+    parser.add_argument("--reference-python", type=Path, help="Reference checkout's Python with its dependencies installed")
+
+
+def reference_python(source_dir: Path, supplied: Path | None) -> Path:
+    return supplied or source_dir / ".venv" / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    add_reference_arguments(parser, required=True)
+    parser.add_argument("--api-prefix", default="/v1")
+    parser.add_argument("--output", type=Path, default=PROJECT_ROOT / "src/harmony_client/contracts")
+    args = parser.parse_args()
+    try:
+        source = args.source_dir.resolve()
+        payload, provenance = build_export(
+            read_openapi(args.openapi_file, args.openapi_url), source, args.source_revision,
+            reference_python(source, args.reference_python), args.api_prefix,
+        )
+        args.output.mkdir(parents=True, exist_ok=True)
+        (args.output / "operations.json").write_bytes(payload)
+        (args.output / "provenance.json").write_bytes(provenance)
+    except ValueError as exc:
+        parser.exit(1, f"Contract export failed: {exc}\n")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        parser.exit(1, f"Contract export failed: {type(exc).__name__}. No valid export was completed.\n")
+    print(f"Exported 32 tool contracts to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
