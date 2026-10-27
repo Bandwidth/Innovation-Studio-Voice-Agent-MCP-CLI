@@ -3,8 +3,9 @@
 The functions below are available to internal Python callers in the local
 MCP/CLI package. Business CLI commands and MCP registration are separate
 adapters. All 18 directly dispatched tools and all 14 composed workflows are
-implemented under the existing 32 public names. The final shared-operation review
-and development acceptance remain separate checkpoints.
+implemented under the existing 32 public names. The shared-operation source and
+offline parity review is complete. Native/live acceptance and the interface
+adapters remain separate work.
 
 ## Implemented agent and skill operations
 
@@ -106,15 +107,15 @@ not import or modify the provisioning application.
 
 ## Implemented resource and lifecycle workflows
 
-| Function | Permission | Ordered private bindings | Behavior retained |
-| --- | --- | --- | --- |
-| `agents.find_agents` | `harmony:read` | `list_agents` or `search_agents` | List without tags; search all supplied tags; return one page |
-| `skills.find_skills` | `harmony:read` | `list_skills` or `search_skills` | Same search intent and pagination for skills |
-| `knowledge.find_knowledge_bases` | `harmony:read` | `list_knowledge_bases` or `search_knowledge_bases` | Same search intent and pagination for knowledge bases |
-| `agents.update_agent` | `harmony:read` and `harmony:write` | `update_agent` | One PATCH of supplied fields; backend checks ownership and merges current state |
-| `agents.go_live_agent` | `harmony:write` | `allocate_endpoint` | One allocation request; backend claims a number, creates the endpoint, and activates the agent |
-| `agents.pause_agent` | `harmony:read` and `harmony:write` | `get_agent`, then `deactivate_agent` per unique projected route | Validate the entire snapshot, preserve route order, stop on failure, and require later verification |
-| `agents.retire_agent` | `harmony:write` | Optional `release_endpoint`, then `delete_agent` | Request deletion only after release succeeds; retain accepted release if deletion fails |
+| Function | Workflow target | Permission | Ordered private bindings | Behavior retained |
+| --- | --- | --- | --- | --- |
+| `agents.find_agents` | `find_agents` | `harmony:read` | `list_agents` or `search_agents` | List without tags; search all supplied tags; return one page |
+| `skills.find_skills` | `find_skills` | `harmony:read` | `list_skills` or `search_skills` | Same search intent and pagination for skills |
+| `knowledge.find_knowledge_bases` | `find_knowledge_bases` | `harmony:read` | `list_knowledge_bases` or `search_knowledge_bases` | Same search intent and pagination for knowledge bases |
+| `agents.update_agent` | `update_agent_configuration` | `harmony:read` and `harmony:write` | `update_agent` | One PATCH of supplied fields; backend checks ownership and merges current state |
+| `agents.go_live_agent` | `go_live_agent` | `harmony:write` | `allocate_endpoint` | One allocation request; backend claims a number, creates the endpoint, and activates the agent |
+| `agents.pause_agent` | `pause_agent` | `harmony:read` and `harmony:write` | `get_agent`, then `deactivate_agent` per unique projected route | Validate the entire snapshot, preserve route order, stop on failure, and require later verification |
+| `agents.retire_agent` | `delete_agent_and_release_endpoint` | `harmony:write` | Optional `release_endpoint`, then `delete_agent` | Request deletion only after release succeeds; retain accepted release if deletion fails |
 
 Searches treat missing, null, and empty tags as listing intent. Nonempty tags
 select the corresponding read-only POST search; tags go in the body while
@@ -348,64 +349,80 @@ development acceptance work.
 
 ## Review evidence and checks
 
-The read-only comparison on 2026-10-27 used the voice-agent checkout at revision
-`119739d1f106179fee1f7203bd2b00ed115d8d12`. Following that repository's
-`tests/mcp/test_schema.py` pattern, the review built a FastAPI route collection
-without starting application lifespan, generated bindings with its schema
-builder, and compared every direct binding and public schema field with the
-bundle. Source inspection covered the complete facade → adapter → REST handler
-path, its request/response schemas, and the owning services/projections. The
-reference repository and authentication implementation were not modified.
+The source/offline review is complete for all 32 public names: 18 direct
+operations and 14 composed workflows. The tables above record each dispatch
+target, exact permission set, request path or step order, and retained behavior.
+The local adapter differences are explicit rather than inferred as byte-for-byte
+hosted-server response equivalence.
+
+The read-only review on 2026-10-27 used the voice-agent checkout at revision
+`119739d1f106179fee1f7203bd2b00ed115d8d12`. It followed that repository's
+`tests/mcp/test_schema.py` pattern to build a FastAPI route collection and its
+OpenAPI document **without starting application lifespan**. The existing
+`scripts/check_contract.py` source-comparison mode passed against those inputs,
+including selected schemas, facade metadata, parameter bindings, workflow
+annotations, and captured source fingerprints. All 32 public schemas and all
+45 reachable private bindings match current reference definitions.
+
+The execution review covered facade → adapter → REST handler → owning
+service/projection behavior. Forty-four fresh controlled scenarios ran against
+both the current reference runners and the local implementations. Request
+arguments/order, pending and partial-failure states, expected lead absence,
+consent URLs, and analytics sections matched. Error-body sanitization, request
+correlation, browser instruction wording, and deferred agent-field normalization
+retain the documented local-adapter differences. Older reference tests that
+expect greeting-copy reads are stale relative to the current single-PATCH runner.
+
+The full offline suite has **460 passing cases**. The final regression pass adds
+11 cases for cancellation, per-step permission changes, parallel dependency
+guards, and failure signals inside successful HTTP responses. It required no
+runtime changes. The reference and auth-server repositories remain unchanged.
 
 | Coverage | Owning offline tests |
 | --- | --- |
 | Eight agent/skill mappings, multiple Lead Qualification skills, PATCH omission/null/list semantics, async IDs, readiness | [test_agent_operations.py](../tests/unit/test_agent_operations.py) |
 | Seven knowledge/connection/route mappings, pagination, metadata, FAQ deletion, calendar refresh classification | [test_knowledge_connection_operations.py](../tests/unit/test_knowledge_connection_operations.py) |
 | Three call/lead mappings, filters, pagination, recording expiry/options and mixed results, read-only POST | [test_call_operations.py](../tests/unit/test_call_operations.py) |
-| Exact 18-function coverage, private/workflow rejection, session failures, unusable responses, domain errors, encoded-path rejection | [test_direct_operations.py](../tests/unit/test_direct_operations.py) |
+| Direct-function inventory, private/workflow rejection, session failures, unusable responses, domain errors, encoded-path rejection | [test_direct_operations.py](../tests/unit/test_direct_operations.py) |
 | Shared HTTP serialization, correlation, permission/validation failure sanitization, transport outcomes | [test_api_client.py](../tests/unit/test_api_client.py) |
-| Search/list routing, intent validation, PATCH semantics, permission checks and detached inputs | [test_resource_workflows.py](../tests/unit/test_resource_workflows.py) |
-| Allocation defaults/no retries, snapshot pause, partial/unknown outcomes, ordered retirement and permission changes | [test_lifecycle_workflows.py](../tests/unit/test_lifecycle_workflows.py) |
-| FAQ creation/replacement ordering and failure retention; calendar URL, permission, session/profile, and no-token behavior | [test_faq_calendar_workflows.py](../tests/unit/test_faq_calendar_workflows.py) |
-| Full 32-function inventory; owned-call gate, expected absence, parallel ordering, analytics defaults/partial results, and feedback/review intent | [test_call_workflows.py](../tests/unit/test_call_workflows.py) |
+| Search/list routing, PATCH intent, detached inputs, and rejecting a complete invalid parallel batch before any request starts | [test_resource_workflows.py](../tests/unit/test_resource_workflows.py) |
+| Allocation defaults/no retries, pause snapshot/partial results, ordered retirement, and body-reported release failures | [test_lifecycle_workflows.py](../tests/unit/test_lifecycle_workflows.py) |
+| FAQ replacement/failure retention and cancellation; calendar URL, permissions, profile/session checks, and no-token behavior | [test_faq_calendar_workflows.py](../tests/unit/test_faq_calendar_workflows.py) |
+| Exact 32-function inventory, owned-call gate, expected absence, parallel ordering/cancellation, analytics partial results, and feedback/review intent | [test_call_workflows.py](../tests/unit/test_call_workflows.py) |
 
-Run the operation review without an API account or reference checkout:
+Cancellation propagates to the caller and cancels outstanding read requests.
+Cancelling after an accepted write does not retry or undo it. No aggregate success
+is fabricated on cancellation. A call-ownership read that succeeds before a
+permission change is retained, while follow-up reads are denied on their current
+sessions. A body-reported failed release stops retirement even when HTTP is 200.
+Parallel batches validate every dependency before launching any request and
+cannot contain mutations or another workflow's private reads.
+
+Run the complete offline review without an API account or reference checkout:
 
 ```bash
-uv run --frozen --no-sync pytest tests/unit/test_agent_operations.py tests/unit/test_knowledge_connection_operations.py tests/unit/test_call_operations.py tests/unit/test_direct_operations.py
+uv run --frozen --no-sync pytest
 uv run --frozen --no-sync python scripts/check_contract.py
 ```
 
-Use the [standard quality checks](../README.md#local-quality-checks) for the full
-suite, lint/type checks, builds, and isolated wheel validation. The package check
-loads all 32 named operation functions and their workflow runners from the wheel
-independently of provisioning. Contract checks without explicit reference inputs validate bundle
-integrity; they do not repeat the source comparison. See
-[contract regeneration](../scripts/README.md) for optional source-drift checks.
+The [standard quality checks](../README.md#local-quality-checks) also run lint,
+formatting, type checks, builds, and isolated wheel validation. The package check
+loads exactly the 32 named operation functions and all 14 workflow runners from
+the wheel independently of provisioning. Default contract checks validate bundle
+integrity; they do not repeat the source comparison. For a fresh comparison,
+use the [existing reference/OpenAPI options](../scripts/README.md), for example:
 
-These are offline client checks and a source comparison. Real account
-permissions, ownership/projection behavior, native credential storage, recording
-signing, and provider refresh still require development acceptance. The operations
-are internal Python callables; business CLI/MCP adapters and complete-definition
-onboarding are not included in this checkpoint. No skill-deletion tool, private
-credential-management operation, automatic rollback, or raw-HTTP public escape
-hatch is added.
+```bash
+uv run --frozen --no-sync python scripts/check_contract.py \
+  --openapi-file "/path/to/development-openapi.json" \
+  --source-dir "/path/to/voice-agent/provisioning/provisioning_api" \
+  --source-revision "<full-reference-revision>"
+```
 
-The resource/lifecycle review also compared the seven workflow schemas, facade
-metadata/permissions/annotations, and twelve reachable REST bindings against the
-current router definitions. Twenty controlled scenarios executed against both
-sets of runners matched request order/arguments, pending/partial-failure state,
-and pause follow-up guidance. These include current single-PATCH update behavior;
-older reference tests that expect greeting-copy reads are not treated as the
-current execution contract. All reference files remain read-only.
-
-
-The remaining seven workflows add 89 offline cases, bringing the full suite to
-449 cases. Their 24 controlled comparisons against current reference runners
-matched request arguments/order, consent URLs, FAQ pending/partial outcomes,
-expected lead absence, and analytics sections. The complete current comparison
-also matched all 32 public schemas/metadata/annotations and all 45 reachable REST
-bindings. Calendar instruction text uses “this connection” so it applies to both
-local interfaces. Detailed error sanitization and browser-required status use
-the shared local result boundary described above. The final shared-operation
-review remains a separate checkpoint.
+These results establish source and offline client parity, not production or
+native-platform acceptance. Real account permissions/tenant isolation,
+projection, native credential storage/refresh, provider consent, and recording
+signing still require development acceptance. The operations are internal Python
+callables; business CLI commands, MCP serving, complete-definition onboarding,
+and release/plugin distribution follow separately. The catalog remains at 32:
+no skill deletion, private credential management, or raw-HTTP public operation.

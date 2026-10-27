@@ -399,3 +399,49 @@ async def test_call_workflows_require_their_exact_public_permissions(operation, 
     async with client:
         result = await operation(context, arguments)
     assert result.status_code == 403 and not result.ok and not result.outcome_unknown
+
+
+async def test_cancelling_analytics_cancels_all_started_reads_without_retry() -> None:
+    all_started = asyncio.Event()
+    never_complete = asyncio.Event()
+    active: set[str] = set()
+    requests: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        active.add(request.url.path)
+        if len(requests) == 7:
+            all_started.set()
+        try:
+            await never_complete.wait()
+            pytest.fail("Cancelled read completed.")
+        finally:
+            active.remove(request.url.path)
+
+    client, context, _ = make_context(handler)
+    async with client:
+        task = asyncio.create_task(calls.get_call_analytics(context))
+        await asyncio.wait_for(all_started.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert len(requests) == 7 and not active
+
+
+async def test_permissions_revoked_after_owned_call_read_block_all_related_requests() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        sessions.principal = replace(sessions.principal, permissions=frozenset())
+        return httpx.Response(200, json=CALL)
+
+    client, context, sessions = make_context(handler)
+    async with client:
+        result = await calls.inspect_call(context, {"call_sid": CALL_SID})
+    assert len(requests) == 1 and requests[0].url.path == f"/custom/v1/cdrs/{CALL_SID}"
+    assert result.status == ResultStatus.PARTIAL_FAILURE and result.status_code == 403 and not result.ok
+    assert result.pending is False and not result.outcome_unknown
+    assert isinstance(result.data, dict) and result.data["failed_steps"] == ["get_call_events", "get_lead"]
+    assert isinstance(result.data["data"], dict) and result.data["data"]["cdr"] == CALL
+    assert all(not step.expected_absence for step in result.steps)

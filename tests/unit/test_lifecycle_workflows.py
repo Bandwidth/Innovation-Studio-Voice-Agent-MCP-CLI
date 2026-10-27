@@ -289,3 +289,24 @@ async def test_pause_requires_both_grants_before_reading_the_snapshot(permission
     async with client:
         result = await agents.pause_agent(context, {"agent_id": AGENT_ID})
     assert result.status_code == 403 and result.pending is False
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"ok": False},
+        {"success": False},
+        {"error": "Rejected"},
+        {"error_code": "rejected"},
+        {"status": "partial_failure"},
+        {"provisioning_status": "denied"},
+    ],
+)
+async def test_successful_http_status_with_reported_release_failure_stops_retirement(body) -> None:
+    requests: list[httpx.Request] = []
+    client, context, _ = make_context(lambda request: requests.append(request) or httpx.Response(200, json=body))
+    async with client:
+        result = await agents.retire_agent(context, {"agent_id": AGENT_ID, "phone_number": PHONE})
+    assert len(requests) == 1 and requests[0].url.path == "/custom/v1/endpoints/release"
+    assert result.status == ResultStatus.FAILED and result.pending is False and not result.outcome_unknown
+    assert isinstance(result.data, dict) and result.data["accepted_steps"] == []

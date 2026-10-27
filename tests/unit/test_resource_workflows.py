@@ -8,10 +8,12 @@ import httpx
 import pytest
 
 from harmony_client.api.client import Invocation
+from harmony_client.contracts import load_contracts
 from harmony_client.operations import agents, knowledge, skills
+from harmony_client.operations.base import _Workflow
 from harmony_client.operations.workflows import _RUNNERS
 from harmony_client.registry import PUBLIC_TOOLS
-from harmony_client.results import ErrorCode, JsonValue, ResultStatus
+from harmony_client.results import ClientError, ErrorCode, JsonValue, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
 
@@ -236,3 +238,24 @@ async def test_search_still_requires_exact_read_permission() -> None:
     async with client:
         result = await agents.find_agents(context)
     assert result.status_code == 403 and result.pending is False
+
+
+@pytest.mark.parametrize(
+    "operation,arguments",
+    [
+        ("deactivate_agent", {"agent_id": AGENT_ID, "endpoint_id": "+15555550100"}),
+        ("get_skill", {"skill_id": SKILL_ID}),
+    ],
+)
+async def test_parallel_read_guard_validates_all_dependencies_before_starting_any_request(operation, arguments) -> None:
+    client, _, sessions = make_context(lambda request: pytest.fail("Forbidden batch reached HTTP."))
+    read_only = {name: binding["operation"]["read_only"] for name, binding in load_contracts()["operations"].items()}
+    flow = _Workflow(client, "pause_agent", Invocation(), read_only)
+    requests: list[tuple[str, str, dict[str, JsonValue]]] = [
+        ("valid_read", "get_agent", {"agent_id": AGENT_ID}),
+        ("invalid_dependency", operation, arguments),
+    ]
+    async with client:
+        with pytest.raises(ClientError) as failure:
+            await flow.read_steps(requests)
+    assert failure.value.code == ErrorCode.UNKNOWN_TOOL and sessions.calls == 0 and flow.steps == []

@@ -1,5 +1,6 @@
 """FAQ replacement ordering and browser-only calendar consent preparation."""
 
+import asyncio
 import json
 from dataclasses import replace
 from urllib.parse import parse_qs, urlsplit
@@ -247,3 +248,31 @@ async def test_calendar_unexpected_session_error_is_sanitized(monkeypatch) -> No
         result = await connections.connect_calendar(context, {"provider": "google"})
     assert result.status_code == 503 and not result.outcome_unknown
     assert "private-token" not in json.dumps(result.as_dict())
+
+
+async def test_cancelling_replacement_after_delete_acceptance_does_not_retry_or_restore_content() -> None:
+    create_started = asyncio.Event()
+    never_complete = asyncio.Event()
+    create_closed = asyncio.Event()
+    requests: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "DELETE":
+            return httpx.Response(202, json=DELETED)
+        create_started.set()
+        try:
+            await never_complete.wait()
+            pytest.fail("Cancelled request completed.")
+        finally:
+            create_closed.set()
+
+    client, context, _ = make_context(handler)
+    async with client:
+        task = asyncio.create_task(knowledge.replace_faq(context, {**FAQ, "chunk_id": OLD_CHUNK}))
+        await asyncio.wait_for(create_started.wait(), 1)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert create_closed.is_set() and [request.method for request in requests] == ["DELETE", "POST"]
+    assert requests[0].headers["X-Event-ID"] != requests[1].headers["X-Event-ID"]
