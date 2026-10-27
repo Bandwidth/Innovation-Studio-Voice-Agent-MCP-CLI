@@ -2,9 +2,9 @@
 
 The functions below are available to internal Python callers in the local
 MCP/CLI package. Business CLI commands and MCP registration are separate
-adapters. All 18 directly dispatched tools and seven composed workflows are
-implemented. Seven composed workflows remain; the public catalog retains the
-same 32 names.
+adapters. All 18 directly dispatched tools and all 14 composed workflows are
+implemented under the existing 32 public names. The final shared-operation review
+and development acceptance remain separate checkpoints.
 
 ## Implemented agent and skill operations
 
@@ -176,6 +176,77 @@ failure before sending is a known failure, unlike a lost consequential response.
 Only server-returned phone/resource/event IDs populate the outer result metadata;
 the requested agent/phone also remain explicit workflow input context in `data`.
 
+## Implemented FAQ, calendar, and call workflows
+
+| Function | Permission | Private workflow and requests | Behavior retained |
+| --- | --- | --- | --- |
+| `knowledge.add_faq` | `harmony:write` | `create_faq` → `create_knowledge_chunk` | Authored question/answer, empty chunk tags, `human_entered` strategy, pending chunk/event IDs |
+| `knowledge.replace_faq` | `harmony:write` | `update_faq` → `delete_knowledge_chunk`, then `create_knowledge_chunk` | Validate replacement first; stop on failed deletion; retain accepted deletion if creation fails |
+| `connections.connect_calendar` | `harmony:write` | `connect_calendar` → configured Harmony browser consent link | Check the shared session; return a browser-required result without creating provider credentials |
+| `calls.inspect_call` | `harmony:read` | `inspect_call` → `get_cdr`, then optional `get_call_events`/`get_lead` | Establish ownership before related reads; keep sections and expected lead absence |
+| `calls.get_call_analytics` | `harmony:read` | `get_cdr_analytics` → six reads plus optional `get_top_callers` | Parallel section reads, typed filters/defaults, and retained partial results |
+| `calls.set_call_feedback` | `harmony:write` | `set_call_feedback` → `save_call_feedback` or `clear_call_feedback` | Explicit up/down/null intent; category deduplication and trimmed comments; pending response |
+| `calls.set_lead_reviewed` | `harmony:write` | `set_lead_reviewed` → `mark_lead_reviewed` or `clear_lead_review` | Required boolean selects PUT/DELETE; retain asynchronous event response |
+
+FAQ creation forwards the user's question and answer unchanged with
+`chunk_tags: []` and `chunking_strategy: human_entered`. The backend owns indexing,
+chunk IDs, and address normalization. Replacement validates the entire new input
+before sending DELETE, then POSTs only after deletion succeeds. The two requests
+use distinct mutation event IDs. A rejected/uncertain deletion prevents creation;
+a later creation failure returns a partial failure with the deletion event and
+previous chunk context. Existing content is not recreated automatically.
+
+Calendar connection validates only the selected provider (`google` or `outlook`)
+and builds its URL from the selected profile's `web_url` origin:
+`/integrations/calendars/{provider}/oauth/start?return_to=%2Fskills%2Fcreate`.
+Caller-controlled redirects, URLs, OAuth state/codes, and tokens are rejected.
+The user opens that URL in a browser signed into the same Harmony account and
+completes the existing provider consent flow. The returned instructions explain
+how to use `list_calendars` after Harmony supplies the credential ID.
+
+This zero-request workflow still checks the existing session, profile binding,
+and exact write grant. `ProvisioningClient.check_session()` reuses the same
+session checks as outbound requests without returning credentials. It makes no
+provisioning/provider request, launches no browser, and creates no credential.
+The successful result status is `requires_browser_authorization` with
+`pending: false`: link preparation succeeded, while provider consent remains a
+user action. The existing Profile requires HTTPS except loopback HTTP; the
+calendar origin check also rejects malformed/backslash/control-character origins.
+
+Call inspection reads the tenant-owned CDR before requesting related data.
+A failed or unusable ownership response stops the workflow. Optional event and
+lead reads can run concurrently after that gate. A lead 404 is marked
+`expected_absence: true` in both the retained response and typed step, retains
+its original status/body, and supplies
+`lead: null` without failing an otherwise successful inspection. Other related
+read failures remain partial failures; call data and successful sections survive.
+Recording links remain the separate `get_call_recordings` operation.
+
+Analytics reads `get_cdr_stats`, `get_call_volume_stats`, `get_peak_call_times`,
+`get_sip_status_stats`, `get_termination_reason_stats`, and
+`get_call_feedback_stats`, plus optional `get_top_callers`. It retains the current
+UI result shape: `stats`, `volume`, `peakHours`, `peakDays`, `sipStatus`,
+`terminations`, `feedbackStats`, and `topCallers`. Failed sections return null
+while successful sections and every attempted response remain available.
+An intentionally skipped top-callers section returns `[]` and is listed in
+`skipped_sections`.
+
+Dates must be valid YYYY-MM-DD values with start no later than end. Caller
+filters are trimmed. Granularity defaults to `day`; top-callers limit defaults
+to 10 and is a strict integer from 1–100. Top callers default to included when
+no caller is selected, and skipped for a selected caller unless explicitly
+requested. All filters are validated before launching any reads. Parallel
+execution preserves requested section order in both the summary and typed steps,
+even when responses complete in another order; it is restricted to reviewed
+read-only dependencies.
+
+Lead review requires an explicit true/false value. Feedback requires an explicit
+rating: `up`, `down`, or null to clear. Supplied categories are deduplicated;
+comments are trimmed and blank comments become null. Categories are allowed only
+for down ratings. Clearing feedback rejects nonempty categories/comments before
+any write. Omitted optional fields stay omitted. Both review operations retain
+the backend's pending event response and do not retry an uncertain mutation.
+
 ## Validation and authorization
 
 `OperationContext` validates a detached copy of the arguments against the public
@@ -295,6 +366,8 @@ reference repository and authentication implementation were not modified.
 | Shared HTTP serialization, correlation, permission/validation failure sanitization, transport outcomes | [test_api_client.py](../tests/unit/test_api_client.py) |
 | Search/list routing, intent validation, PATCH semantics, permission checks and detached inputs | [test_resource_workflows.py](../tests/unit/test_resource_workflows.py) |
 | Allocation defaults/no retries, snapshot pause, partial/unknown outcomes, ordered retirement and permission changes | [test_lifecycle_workflows.py](../tests/unit/test_lifecycle_workflows.py) |
+| FAQ creation/replacement ordering and failure retention; calendar URL, permission, session/profile, and no-token behavior | [test_faq_calendar_workflows.py](../tests/unit/test_faq_calendar_workflows.py) |
+| Full 32-function inventory; owned-call gate, expected absence, parallel ordering, analytics defaults/partial results, and feedback/review intent | [test_call_workflows.py](../tests/unit/test_call_workflows.py) |
 
 Run the operation review without an API account or reference checkout:
 
@@ -305,7 +378,7 @@ uv run --frozen --no-sync python scripts/check_contract.py
 
 Use the [standard quality checks](../README.md#local-quality-checks) for the full
 suite, lint/type checks, builds, and isolated wheel validation. The package check
-loads all 25 named operation functions and their workflow runners from the wheel
+loads all 32 named operation functions and their workflow runners from the wheel
 independently of provisioning. Contract checks without explicit reference inputs validate bundle
 integrity; they do not repeat the source comparison. See
 [contract regeneration](../scripts/README.md) for optional source-drift checks.
@@ -313,8 +386,8 @@ integrity; they do not repeat the source comparison. See
 These are offline client checks and a source comparison. Real account
 permissions, ownership/projection behavior, native credential storage, recording
 signing, and provider refresh still require development acceptance. The operations
-are internal Python callables; business CLI/MCP adapters and the seven remaining
-composed workflows are not included in this checkpoint. No skill-deletion tool, private
+are internal Python callables; business CLI/MCP adapters and complete-definition
+onboarding are not included in this checkpoint. No skill-deletion tool, private
 credential-management operation, automatic rollback, or raw-HTTP public escape
 hatch is added.
 
@@ -325,3 +398,14 @@ sets of runners matched request order/arguments, pending/partial-failure state,
 and pause follow-up guidance. These include current single-PATCH update behavior;
 older reference tests that expect greeting-copy reads are not treated as the
 current execution contract. All reference files remain read-only.
+
+
+The remaining seven workflows add 89 offline cases, bringing the full suite to
+449 cases. Their 24 controlled comparisons against current reference runners
+matched request arguments/order, consent URLs, FAQ pending/partial outcomes,
+expected lead absence, and analytics sections. The complete current comparison
+also matched all 32 public schemas/metadata/annotations and all 45 reachable REST
+bindings. Calendar instruction text uses “this connection” so it applies to both
+local interfaces. Detailed error sanitization and browser-required status use
+the shared local result boundary described above. The final shared-operation
+review remains a separate checkpoint.

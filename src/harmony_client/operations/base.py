@@ -1,6 +1,7 @@
 """Public validation, permission-checked execution, and operation results."""
 
-from collections.abc import Mapping
+import asyncio
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
@@ -112,6 +113,7 @@ class _WorkflowStep:
     mutation: bool
     result: OperationResult
     details: dict[str, JsonValue] = field(default_factory=dict)
+    expected_absence: bool = False
 
     def envelope(self) -> dict[str, JsonValue]:
         return {
@@ -124,6 +126,7 @@ class _WorkflowStep:
             "request_event_id": self.result.request_event_id,
             "request_id": self.result.request_id,
             **self.details,
+            **({"expected_absence": True} if self.expected_absence else {}),
         }
 
 
@@ -140,6 +143,29 @@ class _Workflow:
         self._read_only = read_only
         self.steps: list[_WorkflowStep] = []
 
+    @property
+    def web_url(self) -> str:
+        return self._client.profile.web_url
+
+    async def authorize(self) -> None:
+        def check(principal: Principal) -> None:
+            require_tool_permissions(principal, self.name)
+
+        await self._client.check_session(check)
+
+    async def read_steps(self, requests: Sequence[tuple[str, str, Mapping[str, JsonValue]]]) -> list[_WorkflowStep]:
+        if any(operation not in self._allowed or not self._read_only[operation] for _, operation, _ in requests):
+            raise ClientError(
+                ErrorCode.UNKNOWN_TOOL, "Parallel steps must use this workflow's reviewed read operations."
+            )
+        start = len(self.steps)
+        steps = list(
+            await asyncio.gather(*(self.step(name, operation, arguments) for name, operation, arguments in requests))
+        )
+        # Completion order varies; reporting retains the requested section order.
+        self.steps[start:] = steps
+        return steps
+
     async def step(self, name: str, operation: str, arguments: Mapping[str, JsonValue]) -> _WorkflowStep:
         if operation not in self._allowed:
             raise ClientError(ErrorCode.UNKNOWN_TOOL, "Operation is outside this workflow's reviewed bindings.")
@@ -153,7 +179,8 @@ class _Workflow:
         failed = body.get("ok") is False or body.get("success") is False or body.get("error") or body.get("error_code")
         failed = failed or any(
             isinstance(body.get(key), str)
-            and str(body[key]).lower() in {"failed", "failure", "error", "rejected", "denied", "cancelled", "canceled"}
+            and str(body[key]).lower()
+            in {"failed", "failure", "error", "partial_failure", "rejected", "denied", "cancelled", "canceled"}
             for key in ("status", "provisioning_status")
         )
         if result.ok and failed:
@@ -174,10 +201,12 @@ class _Workflow:
         error: ClientError | None = None,
         status_code: int | None = None,
     ) -> OperationResult:
-        failed = [step for step in self.steps if not step.result.ok]
+        failed = [step for step in self.steps if not step.result.ok and not step.expected_absence]
         accepted = [step for step in self.steps if step.result.ok and (step.mutation or not self._mutation)]
         unknown = any(step.result.has_unknown_outcome for step in self.steps)
-        if failed or error is not None:
+        if error is not None and not self._mutation:
+            status = ResultStatus.FAILED
+        elif failed or error is not None:
             status = (
                 ResultStatus.PARTIAL_FAILURE
                 if accepted
@@ -250,6 +279,7 @@ class _Workflow:
                     step.result.event_ids,
                     outcome_unknown=step.result.has_unknown_outcome,
                     error=step.result.error,
+                    expected_absence=step.expected_absence,
                 )
                 for step in self.steps
             ),

@@ -27,3 +27,9 @@ async def list_call_routes(
     return await context.execute_direct(
         "list_call_routes", {} if arguments is None else arguments, invocation=invocation
     )
+
+
+async def connect_calendar(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("connect_calendar", arguments, invocation=invocation)

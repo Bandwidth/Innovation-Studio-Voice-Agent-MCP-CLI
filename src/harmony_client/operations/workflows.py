@@ -1,11 +1,21 @@
-"""Resource searches, agent configuration, and lifecycle request ordering."""
+"""Composed Harmony operations through reviewed REST bindings and browser consent."""
 
 import re
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
-from harmony_client.operations.base import _Workflow
-from harmony_client.results import ClientError, ErrorCode, JsonValue, OperationResult, ValidationIssue
+from harmony_client.operations.base import _Workflow, _WorkflowStep
+from harmony_client.results import (
+    ClientError,
+    ConfigurationError,
+    ErrorCode,
+    JsonValue,
+    OperationResult,
+    ResultStatus,
+    ValidationIssue,
+)
 
 _FIND_OPERATIONS = {
     "find_agents": ("list_agents", "search_agents"),
@@ -144,6 +154,198 @@ async def _pause_agent(flow: _Workflow, arguments: dict[str, JsonValue]) -> Oper
     return flow.finish(extra=extra)
 
 
+def _data(step: _WorkflowStep) -> dict[str, JsonValue]:
+    return step.result.data if step.result.ok and isinstance(step.result.data, dict) else {}
+
+
+def _faq_body(arguments: dict[str, JsonValue]) -> dict[str, JsonValue]:
+    return {
+        "knowledge_base_id": str(UUID(str(arguments["knowledge_base_id"]))),
+        "question": arguments["question"],
+        "answer": arguments["answer"],
+        "chunk_tags": [],
+        "chunking_strategy": "human_entered",
+    }
+
+
+async def _create_faq(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    body = _faq_body(arguments)
+    step = await flow.step("create_faq", "create_knowledge_chunk", body)
+    extra: dict[str, JsonValue] = {"knowledge_base_id": body["knowledge_base_id"]}
+    response = _data(step)
+    if "resource_id" in response:
+        extra["chunk_id"] = response["resource_id"]
+    if "event_id" in response:
+        extra["event_id"] = response["event_id"]
+    return flow.finish(extra=extra)
+
+
+async def _replace_faq(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    body = _faq_body(arguments)
+    chunk_id = str(arguments["chunk_id"]).strip()
+    extra: dict[str, JsonValue] = {"knowledge_base_id": body["knowledge_base_id"], "previous_chunk_id": chunk_id}
+    deleted = await flow.step(
+        "delete_faq", "delete_knowledge_chunk", {"knowledge_base_id": body["knowledge_base_id"], "chunk_id": chunk_id}
+    )
+    if deleted.result.ok:
+        created = await flow.step("create_faq", "create_knowledge_chunk", body)
+        if "resource_id" in _data(created):
+            extra["chunk_id"] = _data(created)["resource_id"]
+    return flow.finish(extra=extra)
+
+
+def _calendar_origin(web_url: str) -> str | None:
+    if re.search(r"[\x00-\x20\x7f\\]", web_url):
+        return None
+    try:
+        parsed = urlsplit(web_url)
+        if (
+            parsed.scheme not in {"http", "https"}
+            or not parsed.hostname
+            or parsed.username is not None
+            or parsed.password is not None
+            or parsed.path not in {"", "/"}
+            or parsed.query
+            or parsed.fragment
+        ):
+            return None
+        _ = parsed.port
+        return f"{parsed.scheme}://{parsed.netloc}"
+    except ValueError:
+        return None
+
+
+async def _connect_calendar(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    origin = _calendar_origin(flow.web_url)
+    if origin is None:
+        message = "Configure the profile web_url with the Harmony web application's HTTP(S) origin."
+        return flow.finish(
+            error=ConfigurationError(message),
+            status_code=409,
+            extra={"error": {"code": "web_app_url_not_configured", "message": message}},
+        )
+    await flow.authorize()
+    result = flow.finish(
+        extra={
+            "status": "requires_browser_authorization",
+            "provider": arguments["provider"],
+            "authorization_url": f"{origin}/integrations/calendars/{arguments['provider']}/oauth/start?{urlencode({'return_to': '/skills/create'})}",
+            "instructions": (
+                "Open authorization_url in a browser signed in to the same Harmony account used for this connection. "
+                "Complete the provider's consent flow. Harmony creates the browser transaction cookie and returns to "
+                "the scheduling capability form with the credential ID; then use list_calendars for that credential. "
+                "No calendar credential has been created by this tool."
+            ),
+        }
+    )
+    return replace(result, status=ResultStatus.REQUIRES_BROWSER_AUTHORIZATION, pending=False)
+
+
+async def _inspect_call(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    call_sid = str(arguments["call_sid"]).strip()
+    cdr = await flow.step("get_cdr", "get_cdr", {"call_sid": call_sid})
+    if not cdr.result.ok:
+        return flow.finish(extra={"call_sid": call_sid})
+    if not isinstance(cdr.result.data, dict):
+        message = "The call details response is incomplete. Read the call again before requesting related data."
+        return flow.finish(
+            error=ClientError(ErrorCode.INVALID_RESPONSE, message),
+            status_code=409,
+            extra={"call_sid": call_sid, "error": {"code": "call_details_unavailable", "message": message}},
+        )
+    requests: list[tuple[str, str, dict[str, JsonValue]]] = []
+    if arguments.get("include_events", True):
+        requests.append(("get_call_events", "get_call_events", {"object_id": call_sid}))
+    if arguments.get("include_lead", True):
+        requests.append(("get_lead", "get_lead", {"call_sid": call_sid}))
+    related = await flow.read_steps(requests)
+    data: dict[str, JsonValue] = {"cdr": cdr.result.data}
+    for step in related:
+        if step.operation == "get_lead" and step.result.status_code == 404:
+            step.expected_absence = True
+        data["events" if step.operation == "get_call_events" else "lead"] = step.result.data if step.result.ok else None
+    return flow.finish(extra={"call_sid": call_sid, "data": data})
+
+
+async def _call_analytics(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    for key in ("start_date", "end_date"):
+        value = arguments.get(key)
+        if value is not None and (
+            not isinstance(value, str) or re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value) is None
+        ):
+            raise _invalid(key, "date")
+    start, end = arguments.get("start_date"), arguments.get("end_date")
+    if isinstance(start, str) and isinstance(end, str) and start > end:
+        raise _invalid("end_date", "date_range")
+    limit = arguments.get("top_callers_limit", 10)
+    if type(limit) is not int:
+        raise _invalid("top_callers_limit", "integer")
+    filters = {key: arguments[key] for key in ("start_date", "end_date", "from_number") if key in arguments}
+    caller = filters.get("from_number")
+    if isinstance(caller, str):
+        caller = caller.strip()
+        if not caller:
+            raise _invalid("from_number", "minLength")
+        filters["from_number"] = caller
+    include_top = arguments.get("include_top_callers")
+    if include_top is None:
+        include_top = caller is None
+    requests: list[tuple[str, str, dict[str, JsonValue]]] = [
+        ("stats", "get_cdr_stats", dict(filters)),
+        ("volume", "get_call_volume_stats", {**filters, "granularity": arguments.get("granularity", "day")}),
+        ("peak_times", "get_peak_call_times", dict(filters)),
+        ("sip_status", "get_sip_status_stats", dict(filters)),
+        ("terminations", "get_termination_reason_stats", dict(filters)),
+        ("feedback_stats", "get_call_feedback_stats", dict(filters)),
+    ]
+    if include_top:
+        requests.append(("top_callers", "get_top_callers", {**filters, "limit": limit}))
+    steps = {step.name: step for step in await flow.read_steps(requests)}
+    data: dict[str, JsonValue] = {
+        "stats": _data(steps["stats"]).get("items"),
+        "volume": _data(steps["volume"]).get("items"),
+        "peakHours": _data(steps["peak_times"]).get("peak_hours"),
+        "peakDays": _data(steps["peak_times"]).get("peak_days"),
+        "sipStatus": _data(steps["sip_status"]).get("items"),
+        "terminations": _data(steps["terminations"]).get("items"),
+        "topCallers": _data(steps["top_callers"]).get("items") if include_top else [],
+        "feedbackStats": _data(steps["feedback_stats"]) if steps["feedback_stats"].result.ok else None,
+    }
+    extra: dict[str, JsonValue] = {"data": data}
+    if not include_top:
+        extra["skipped_sections"] = ["topCallers"]
+    return flow.finish(extra=extra)
+
+
+async def _set_lead_reviewed(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    operation = "mark_lead_reviewed" if arguments["reviewed"] else "clear_lead_review"
+    call_sid = str(arguments["call_sid"]).strip()
+    step = await flow.step(operation, operation, {"call_sid": call_sid})
+    return flow.finish(extra={"call_sid": call_sid, "reviewed": arguments["reviewed"], "data": step.result.data})
+
+
+async def _set_call_feedback(flow: _Workflow, arguments: dict[str, JsonValue]) -> OperationResult:
+    call_sid = str(arguments["call_sid"]).strip()
+    params = {**arguments, "call_sid": call_sid}
+    categories = params.get("categories", [])
+    if isinstance(categories, list):
+        categories = list(dict.fromkeys(str(value) for value in categories))
+        if "categories" in params:
+            params["categories"] = categories
+    comment = params.get("comment")
+    if isinstance(comment, str):
+        comment = comment.strip() or None
+        params["comment"] = comment
+    rating = params["rating"]
+    if rating is None and (categories or comment):
+        raise _invalid("rating", "clear_with_feedback")
+    if rating == "up" and categories:
+        raise _invalid("categories", "negative_feedback_only")
+    operation = "clear_call_feedback" if rating is None else "save_call_feedback"
+    step = await flow.step(operation, operation, {"call_sid": call_sid} if rating is None else params)
+    return flow.finish(extra={"call_sid": call_sid, "rating": rating, "data": step.result.data})
+
+
 _RUNNERS: dict[str, Callable[[_Workflow, dict[str, JsonValue]], Awaitable[OperationResult]]] = {
     "find_agents": _find_resources,
     "find_skills": _find_resources,
@@ -152,4 +354,11 @@ _RUNNERS: dict[str, Callable[[_Workflow, dict[str, JsonValue]], Awaitable[Operat
     "go_live_agent": _go_live,
     "pause_agent": _pause_agent,
     "delete_agent_and_release_endpoint": _retire_agent,
+    "create_faq": _create_faq,
+    "update_faq": _replace_faq,
+    "connect_calendar": _connect_calendar,
+    "inspect_call": _inspect_call,
+    "get_cdr_analytics": _call_analytics,
+    "set_lead_reviewed": _set_lead_reviewed,
+    "set_call_feedback": _set_call_feedback,
 }

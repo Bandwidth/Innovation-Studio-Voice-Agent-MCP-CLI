@@ -100,7 +100,11 @@ elif mode == "operations":
         calls.find_calls, calls.get_call_recordings, calls.find_leads,
         agents.find_agents, skills.find_skills, knowledge.find_knowledge_bases, agents.update_agent,
         agents.go_live_agent, agents.pause_agent, agents.retire_agent,
+        knowledge.add_faq, knowledge.replace_faq, connections.connect_calendar,
+        calls.inspect_call, calls.get_call_analytics, calls.set_call_feedback, calls.set_lead_reviewed,
     )
+    if len(functions) != 32 or {function.__name__ for function in functions} != set(PUBLIC_TOOLS_BY_NAME):
+        raise SystemExit("Packaged named operations must match the 32-tool public inventory")
     if not all(iscoroutinefunction(function) for function in functions):
         raise SystemExit("Packaged operation functions are missing")
     workflows = {PUBLIC_TOOLS_BY_NAME[function.__name__].workflow for function in functions}

@@ -209,14 +209,21 @@ def test_workflow_inventory_is_bounded_by_the_existing_public_catalog() -> None:
         "go_live_agent",
         "pause_agent",
         "retire_agent",
+        "add_faq",
+        "replace_faq",
+        "connect_calendar",
+        "inspect_call",
+        "get_call_analytics",
+        "set_call_feedback",
+        "set_lead_reviewed",
     }
-    assert len(_RUNNERS) == 7 and len(PUBLIC_TOOLS) == 32
+    assert len(_RUNNERS) == 14 and len(PUBLIC_TOOLS) == 32
 
 
 @pytest.mark.parametrize(
-    "name", ["allocate_endpoint", "release_endpoint", "get_agent", "create_faq", "add_faq", "unknown_tool"]
+    "name", ["allocate_endpoint", "release_endpoint", "get_agent", "create_faq", "raw_http", "unknown_tool"]
 )
-async def test_workflow_entry_point_rejects_private_direct_and_unimplemented_targets(name) -> None:
+async def test_workflow_entry_point_rejects_private_direct_and_unknown_targets(name) -> None:
     client, context, sessions = make_context(lambda request: pytest.fail("Unsupported workflow reached HTTP."))
     async with client:
         result = await context.execute_workflow(name, {})
