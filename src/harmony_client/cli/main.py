@@ -57,6 +57,18 @@ def _build_parser() -> _Parser:
     )
     status.add_argument("--verify", action="store_true", help="Also verify account-scoped API access")
     auth_commands.add_parser("logout", parents=[common], help="Remove the local session and attempt server revocation")
+    tools = commands.add_parser("tools", parents=[common], help="Inspect the offline public tool catalog")
+    tools.set_defaults(help_parser=tools)
+    tool_commands = tools.add_subparsers(dest="tool_command")
+    tool_list = tool_commands.add_parser(
+        "list", parents=[common], help="List all 32 tools, commands, and required permissions"
+    )
+    tool_list.set_defaults(discovery="tools list")
+    schema = commands.add_parser(
+        "schema", parents=[common], help="Print a bundled public input JSON Schema without signing in"
+    )
+    schema.add_argument("tool", metavar="TOOL", help="Public operation name, such as create_agent")
+    schema.set_defaults(discovery="schema")
     from harmony_client.cli.commands import CLI_COMMANDS
 
     schemas = load_contracts()["tools"]
@@ -157,19 +169,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if (
         not hasattr(args, "operation")
+        and not hasattr(args, "discovery")
         and args.command != "setup"
         and (args.command != "auth" or args.auth_command is None)
     ):
         args.help_parser.print_help()
         return 0
-    operation = getattr(args, "operation", None)
+    operation = getattr(args, "operation", None) or getattr(args, "discovery", None)
     if operation is None:
         operation = "setup" if args.command == "setup" else f"auth {args.auth_command}"
     spec = PUBLIC_TOOLS_BY_NAME.get(operation)
     may_write = spec is not None and not spec.annotations.read_only_hint
     try:
-        profile = load_profile(getattr(args, "profile", None))
-        result = asyncio.run(_run(args, profile))
+        if hasattr(args, "discovery"):
+            from harmony_client.cli.commands import DiscoveryCommands
+
+            result = DiscoveryCommands().run(args.discovery, tool=getattr(args, "tool", None))
+        else:
+            profile = load_profile(getattr(args, "profile", None))
+            result = asyncio.run(_run(args, profile))
     except KeyboardInterrupt:
         result = OperationResult(
             operation,

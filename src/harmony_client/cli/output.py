@@ -21,6 +21,19 @@ def progress(message: str) -> None:
 def render(result: OperationResult, *, json_output: bool = False) -> int:
     if json_output:
         print(json.dumps(result.as_dict(), ensure_ascii=True, allow_nan=False))
+    elif result.operation == "tools list" and isinstance(result.data, dict) and result.ok:
+        print(f"{'Tool':<30} {'CLI command':<36} Permissions")
+        tools = result.data.get("tools")
+        for tool in tools if isinstance(tools, list) else []:
+            if isinstance(tool, dict):
+                name = _terminal(str(tool["name"]))
+                path = tool.get("cli_command")
+                grants = tool.get("required_permissions")
+                command = _terminal(" ".join(str(part) for part in path)) if isinstance(path, list) else ""
+                permissions = _terminal(", ".join(str(part) for part in grants)) if isinstance(grants, list) else ""
+                print(f"{name:<30} {command:<36} {permissions}")
+    elif result.operation == "schema" and isinstance(result.data, dict) and result.ok:
+        print(json.dumps(result.data["input_schema"], ensure_ascii=True, allow_nan=False, indent=2))
     elif result.operation == "setup" or result.operation.startswith("auth "):
         labels = {
             "profile": "Profile",

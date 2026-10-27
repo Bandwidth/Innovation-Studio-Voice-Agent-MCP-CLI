@@ -6,6 +6,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import MappingProxyType
+from typing import cast
 
 import httpx
 
@@ -16,8 +17,9 @@ from harmony_client.auth.policy import has_tool_permission
 from harmony_client.auth.session import AccessTokenVerifier, UserSession, UserSessionProvider
 from harmony_client.auth.store import CredentialStore
 from harmony_client.config import Profile
+from harmony_client.contracts import load_contracts
 from harmony_client.operations import OperationContext, agents, calls, connections, knowledge, skills
-from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
+from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
 
 type OperationHandler = Callable[[OperationContext, Mapping[str, JsonValue]], Awaitable[OperationResult]]
@@ -64,6 +66,38 @@ CLI_COMMANDS = (
     CommandSpec(("leads", "find"), "find_leads"),
     CommandSpec(("leads", "reviewed", "set"), "set_lead_reviewed", "call_sid"),
 )
+
+
+class DiscoveryCommands:
+    def run(self, command: str, *, tool: str | None = None) -> OperationResult:
+        if command == "tools list":
+            paths = {spec.operation: ["harmony", *spec.path] for spec in CLI_COMMANDS}
+            tools = cast(
+                list[JsonValue],
+                [
+                    {
+                        "name": spec.name,
+                        "description": spec.description,
+                        "category": spec.category,
+                        "required_permissions": list(spec.required_permissions),
+                        "annotations": spec.annotations.as_dict(),
+                        "cli_command": paths[spec.name],
+                    }
+                    for spec in PUBLIC_TOOLS
+                ],
+            )
+            return OperationResult(command, ResultStatus.COMPLETE, data={"count": len(tools), "tools": tools})
+        if command == "schema" and tool in PUBLIC_TOOLS_BY_NAME:
+            return OperationResult(
+                command,
+                ResultStatus.COMPLETE,
+                data={"tool": tool, "input_schema": load_contracts()["tools"][tool]["input_schema"]},
+            )
+        return OperationResult(
+            command,
+            ResultStatus.FAILED,
+            error=ClientError(ErrorCode.UNKNOWN_TOOL, "Choose a public tool name from 'harmony tools list'."),
+        )
 
 
 _HANDLERS: Mapping[str, OperationHandler] = MappingProxyType(

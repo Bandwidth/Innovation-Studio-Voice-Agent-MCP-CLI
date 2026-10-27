@@ -29,6 +29,12 @@ and uncertain results in output and exit statuses. MCP serving, complete agent
 creation, and marketplace packages are not implemented yet. The selected MCP
 transport is local stdio with outbound HTTPS to Harmony.
 
+Discovery is available offline through `harmony tools list` and
+`harmony schema TOOL`. See the [CLI guide](docs/cli.md) for all command mappings,
+input examples, profiles, readiness, and failure semantics. The
+[manual live runners](tests/live-tests/README.md) exercise the same creation flow
+through shared Python operations and CLI commands.
+
 ## Business commands
 
 Run `harmony <group> --help` or `harmony <group> <command> --help` for syntax.

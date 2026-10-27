@@ -54,6 +54,12 @@ def check_package(directory: Path) -> None:
             "README.md",
             "docs/authentication.md",
             "docs/tool-parity.md",
+            "docs/cli.md",
+            "tests/live-tests/test_shared_interface.py",
+            "tests/live-tests/test_cli_interface.py",
+            "tests/live-tests/_agent_creation.py",
+            "tests/live-tests/fixtures/air-experts.json",
+            "tests/live-tests/README.md",
             "pyproject.toml",
             "uv.lock",
             "scripts/check_contract.py",
@@ -126,6 +132,10 @@ else:
             "setup --help",
             "auth --help",
             "auth status --help",
+            "tools list --json",
+            "schema create_agent --json",
+            "agents create-basic --help",
+            "calls feedback set --help",
         ):
             result = subprocess.run(
                 [sys.executable, "-I", "-S", "-B", "-c", code, str(wheel.resolve()), json.dumps(dependencies), mode],
