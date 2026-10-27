@@ -3,21 +3,17 @@
 import asyncio
 import json
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
 import pytest
-from labs_auth import Principal
 
-from harmony_client.api.client import Invocation, ProvisioningClient
-from harmony_client.auth.session import UserSession, VerifiedSession
-from harmony_client.config import Profile
-from harmony_client.operations import OperationContext, agents, skills
+from harmony_client.api.client import Invocation
+from harmony_client.operations import agents, skills
 from harmony_client.registry import PUBLIC_TOOLS
-from harmony_client.results import ClientError, ErrorCode, ResultStatus
+from harmony_client.results import ErrorCode, ResultStatus
 
-from .helpers import AGENT_ID, SKILL_ID
+from .helpers import AGENT_ID, SKILL_ID, make_context
 
 OTHER_SKILL_ID = "00000000-0000-4000-8000-000000000003"
 SKILL_EVENT_ID = "00000000-0000-4000-8000-000000000004"
@@ -43,37 +39,6 @@ ADD_SKILL = {
         },
     },
 }
-
-
-class UserSessions:
-    def __init__(self, profile: Profile) -> None:
-        self.profile = profile
-        self.calls = 0
-        self.principal = Principal(
-            subject="user-1", subject_type="user", permissions=frozenset({"harmony:read", "harmony:write"})
-        )
-        self.token = "controlled-user-token"
-        self.error: ClientError | None = None
-        self.entered: asyncio.Event | None = None
-        self.release: asyncio.Event | None = None
-
-    async def get_session(self, profile: Profile) -> UserSession:
-        self.calls += 1
-        assert profile == self.profile
-        if self.entered is not None:
-            self.entered.set()
-        if self.release is not None:
-            await self.release.wait()
-        if self.error is not None:
-            raise self.error
-        return VerifiedSession(profile, self.token, self.principal, datetime.now(UTC) + timedelta(hours=1))
-
-
-def make_context(handler):
-    profile = Profile(name="unit", api_url="https://provisioning.unit.test", api_prefix="/custom/v1")
-    sessions = UserSessions(profile)
-    client = ProvisioningClient(profile, sessions, transport=httpx.MockTransport(handler))
-    return client, OperationContext(client), sessions
 
 
 @pytest.mark.parametrize(

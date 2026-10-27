@@ -20,10 +20,47 @@ profile's prefix and API origin.
 | `skills.add_agent_skill` | `harmony:write` | `POST /v1/agents/{agent_id}/skills` | One backend create-and-attach request; preserve skill and agent IDs and both event IDs |
 | `skills.update_skill` | `harmony:write` | `PATCH /v1/skills/{skill_id}` | Forward supplied fields only; preserve backend integration-config merge and nonempty tag-list replacement semantics |
 
+## Implemented knowledge and connection operations
+
+| Function | Permission | Existing REST request | Behavior retained |
+| --- | --- | --- | --- |
+| `knowledge.create_knowledge_base` | `harmony:write` | `POST /v1/knowledgeBases` | Submit the supplied name/tags once; preserve resource/event IDs and pending status |
+| `knowledge.get_knowledge_base` | `harmony:read` | `GET /v1/knowledgeBases/{knowledge_base_id}` | Preserve projected metadata, readiness status, and last event |
+| `knowledge.list_faqs` | `harmony:read` | `GET /v1/knowledgeBases/{knowledge_base_id}/faqs` | Preserve FAQ text, answers, chunk IDs/tags, and cursor pagination |
+| `knowledge.remove_faq` | `harmony:write` | `DELETE /v1/knowledgeBases/{knowledge_base_id}/chunks/{chunk_id}` | Preserve non-UUID chunk IDs and asynchronous deletion acceptance; never retry or infer projection completion |
+| `connections.list_connections` | `harmony:read` | `GET /v1/credentials` | Return the backend's metadata-only credential page; no credential-management or secret-read request |
+| `connections.list_calendars` | `harmony:read` | `GET /v1/integrations/calendars/{credential_id}/list` | Preserve provider calendar metadata; backend owns credential resolution, refresh, and persistence |
+| `connections.list_call_routes` | `harmony:read` | `GET /v1/endpoints` | Preserve phone/SIP route metadata and cursor pagination without allocating, activating, or releasing routes |
+
+Pagination is explicit: forward `cursor` and `limit` when supplied and return
+`items`/`next_cursor` unchanged. Omitted limits retain backend defaults; null
+cursors are omitted, and empty strings are forwarded. The client does not decode
+cursors, follow pages, or impose stricter domain limits than the bundled schema.
+
+Connection metadata is selected by the backend's tenant-scoped projection query
+and `CredentialListItem` response model (ID, name, tags, timestamps). The local
+wrapper preserves this response; it does not decrypt credentials or add a
+parallel secret store. Calendar listing similarly returns `CalendarListResponse`
+metadata, while provider tokens remain in the backend.
+
+Calendar listing requires `harmony:read` but is not classified as read-only or
+idempotent in the private binding: its GET can refresh and persist credentials.
+It consumes a mutation event ID, is excluded from projection polling, is never
+automatically retried, and returns `outcome_unknown` on an ambiguous transport
+failure. This preserves the reference catalog's distinction between permissions
+and side effects.
+
+FAQ deletion checks knowledge-base/chunk ownership in the backend, removes the
+vector entry, then publishes an asynchronous deletion event. A 202 retains the
+chunk `resource_id`, backend `event_id`, message, and pending status. Projection
+may still list the FAQ afterward; the wrapper does not add a polling loop,
+rollback, retry, or speculative success. An uncertain response requires inspection
+before another write, even though the existing binding has an idempotent hint.
+
 The function names, targets, permissions, hidden fields, HTTP methods, route
 templates, parameter locations, and response IDs were compared against the
 reference facade, catalog, adapter/server dispatch, REST handlers, and schemas.
-The eight bundled operation metadata entries match the reference catalog.
+The fifteen implemented tools' bundled operation metadata entries match the reference catalog.
 Runtime uses bundled contracts and the existing `ProvisioningClient`; it does
 not import or modify the provisioning application.
 
@@ -92,8 +129,9 @@ reads preserve the first mutation's event ID; subsequent mutations receive
 distinct UUIDv7 IDs. Operations do not implicitly poll, allocate phone numbers,
 or perform complete-definition onboarding.
 
-Offline tests use controlled user sessions and HTTPX responses to check all eight
+Offline tests use controlled user sessions and HTTPX responses to check all fifteen
 request mappings, omitted/null/empty values, hidden-field rejection, permission
-changes, two Lead Qualification additions, async IDs, readiness preservation,
-uncertain outcomes, and correlation. Real resource writes and projection remain
+changes, two Lead Qualification additions, pagination, metadata preservation, async
+IDs, readiness preservation, uncertain outcomes, calendar polling exclusion, and
+correlation. Real resource writes, provider refresh, and projection remain
 development acceptance work.
