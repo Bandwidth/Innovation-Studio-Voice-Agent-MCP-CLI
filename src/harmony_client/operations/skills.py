@@ -1,0 +1,31 @@
+"""Skill inspection, configuration discovery, attachment, and updates."""
+
+from collections.abc import Mapping
+
+from harmony_client.api.client import Invocation
+from harmony_client.operations.base import OperationContext
+from harmony_client.results import JsonValue, OperationResult
+
+
+async def get_skill(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_direct("get_skill", arguments, invocation=invocation)
+
+
+async def describe_skill_configuration(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_direct("describe_skill_configuration", arguments, invocation=invocation)
+
+
+async def add_agent_skill(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_direct("add_agent_skill", arguments, invocation=invocation)
+
+
+async def update_skill(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_direct("update_skill", arguments, invocation=invocation)

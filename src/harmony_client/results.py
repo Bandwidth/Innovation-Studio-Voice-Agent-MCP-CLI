@@ -142,6 +142,7 @@ class OperationResult:
     resource_id: str | None = None
     event_ids: tuple[str, ...] = ()
     request_id: str | None = None
+    request_event_id: str | None = None
     steps: tuple[OperationStep, ...] = ()
     resources: dict[str, JsonValue] = field(default_factory=dict)
     unattempted: dict[str, tuple[int, ...]] = field(default_factory=dict)
@@ -177,7 +178,7 @@ class OperationResult:
             "pending": self.pending,
             "outcome_unknown": self.has_unknown_outcome,
         }
-        for key in ("status_code", "resource_id", "request_id", "configuration_submitted"):
+        for key in ("status_code", "resource_id", "request_id", "request_event_id", "configuration_submitted"):
             value = getattr(self, key)
             if value is not None:
                 result[key] = value

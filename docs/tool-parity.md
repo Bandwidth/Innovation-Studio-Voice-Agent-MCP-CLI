@@ -1,0 +1,99 @@
+# Shared operation parity
+
+The functions below are available to internal Python callers in the local
+MCP/CLI package. Business CLI commands and MCP registration are separate
+adapters. The public catalog remains the same 32 names.
+
+## Implemented agent and skill operations
+
+Paths below use the default `/v1` prefix; the shared client applies the selected
+profile's prefix and API origin.
+
+| Function | Permission | Existing REST request | Behavior retained |
+| --- | --- | --- | --- |
+| `agents.describe_agent_types` | `harmony:read` | `GET /v1/agents/types` | Return supported types and their configuration metadata |
+| `agents.get_agent` | `harmony:read` | `GET /v1/agents/{agent_id}` | Preserve configuration, multiple skill IDs, routes, readiness, blockers, and projection state |
+| `agents.create_agent` | `harmony:write` | `POST /v1/agents` | Submit primitive agent fields once; preserve resource/event IDs and pending status |
+| `agents.route_calls_to_agent` | `harmony:write` | `POST /v1/agents/{agent_id}/activate` | Send the selected existing endpoint; processing configuration remains backend-owned |
+| `skills.get_skill` | `harmony:read` | `GET /v1/skills/{skill_id}` | Preserve integration settings, type, tags, projection status, and last event |
+| `skills.describe_skill_configuration` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Return the backend's current skill configuration metadata |
+| `skills.add_agent_skill` | `harmony:write` | `POST /v1/agents/{agent_id}/skills` | One backend create-and-attach request; preserve skill and agent IDs and both event IDs |
+| `skills.update_skill` | `harmony:write` | `PATCH /v1/skills/{skill_id}` | Forward supplied fields only; preserve backend integration-config merge and nonempty tag-list replacement semantics |
+
+The function names, targets, permissions, hidden fields, HTTP methods, route
+templates, parameter locations, and response IDs were compared against the
+reference facade, catalog, adapter/server dispatch, REST handlers, and schemas.
+The eight bundled operation metadata entries match the reference catalog.
+Runtime uses bundled contracts and the existing `ProvisioningClient`; it does
+not import or modify the provisioning application.
+
+## Validation and authorization
+
+`OperationContext` validates a detached copy of the arguments against the public
+tool schema before credential access. The shared HTTP client also validates the
+private REST binding and handles path/query/body serialization. Unknown fields,
+including `processing_config_id`, tenant overrides, arbitrary URLs, and an
+immutable `skill_type` on updates, are rejected at the public boundary.
+
+The reference server checks its request-bound principal before schema
+validation. The standalone package retains its existing validation-before-
+credential-access behavior and checks tool permissions on the actual session
+returned for the outbound request. The optional authorization callback in the
+shared client runs after session acquisition and before sending or consuming a
+mutation event ID. It does not launch login or change backend authorization.
+
+There is no local integration-config merge, skill deduplication by type,
+processing-config lookup, or read/patch substitute for create-and-attach.
+Detailed skill configuration, ownership, combined greeting constraints, and
+other domain rules remain server-authoritative.
+
+## Results and asynchronous behavior
+
+Each function returns `OperationResult`, retaining the shared client's HTTP
+status and API data. Server-returned IDs populate `resource_id`, `resources`,
+and `event_ids` when present. `request_event_id` is request correlation (reserved
+if rejected before sending) and remains separate from backend event IDs.
+
+A 202 response is `accepted` with `pending: true`; it does not prove projection
+or provisioning has finished. A successful GET is `complete` because the read
+finished, while its data retains the resource's readiness/status. A read of a
+pending resource also retains `pending: true`. Read success does not imply that
+an agent is ready for calls or that a failed resource has recovered.
+
+Skill creation/attachment preserves both backend event IDs. When adding several
+skills to an agent, follow the existing tool guidance: serialize additions and
+wait for the relevant skill/agent projections before the next dependent change.
+Multiple Lead Qualification skills are forwarded independently.
+
+Timeouts and ambiguous mutation failures return `outcome_unknown`, preserve
+known IDs, and never trigger retries or rollback. Known API rejections retain
+their status and safe validation details. No resource or backend event ID is
+invented from caller input or the request header.
+
+## Internal use
+
+```python
+from harmony_client.api.client import ProvisioningClient
+from harmony_client.auth.manager import SessionManager
+from harmony_client.config import load_profile
+from harmony_client.operations import OperationContext, agents
+
+
+async def inspect_types():
+    profile = load_profile()
+    async with ProvisioningClient(profile, SessionManager(profile)) as client:
+        context = OperationContext(client)
+        return await agents.describe_agent_types(context)
+```
+
+Use one client/context per application lifecycle. Pass the same `Invocation`
+through dependent operations when they belong to one logical action. Prerequisite
+reads preserve the first mutation's event ID; subsequent mutations receive
+distinct UUIDv7 IDs. Operations do not implicitly poll, allocate phone numbers,
+or perform complete-definition onboarding.
+
+Offline tests use controlled user sessions and HTTPX responses to check all eight
+request mappings, omitted/null/empty values, hidden-field rejection, permission
+changes, two Lead Qualification additions, async IDs, readiness preservation,
+uncertain outcomes, and correlation. Real resource writes and projection remain
+development acceptance work.
