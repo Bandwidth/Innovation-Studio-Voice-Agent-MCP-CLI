@@ -16,8 +16,9 @@ shared sessions, refresh, and read-only API verification. See
 [Authentication](docs/authentication.md) for configuration and development acceptance.
 
 The shared HTTP adapter includes request correlation, safe result/error mapping,
-and bounded projection polling. Eight internal agent/skill operations now use
-the public schemas and permission policy through that client. See
+and bounded projection polling. All 18 direct agent, skill, knowledge, connection,
+call, and lead operations use the public schemas and permission policy through
+that client. See
 [Shared operation parity](docs/tool-parity.md) for the mappings and result behavior.
 Business CLI commands, MCP serving, complete agent creation, and marketplace
 packages are not implemented yet. The selected transport design is local stdio
