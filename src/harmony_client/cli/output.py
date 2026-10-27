@@ -3,7 +3,7 @@
 import json
 import sys
 
-from harmony_client.results import ErrorCode, JsonValue, OperationResult
+from harmony_client.results import ErrorCode, JsonValue, OperationResult, ResultStatus
 
 _ERROR_EXITS = {
     ErrorCode.CONFIGURATION_ERROR: 2,
@@ -15,13 +15,13 @@ _ERROR_EXITS = {
 
 
 def progress(message: str) -> None:
-    print(message, file=sys.stderr)
+    print(_terminal(message), file=sys.stderr)
 
 
 def render(result: OperationResult, *, json_output: bool = False) -> int:
     if json_output:
         print(json.dumps(result.as_dict(), ensure_ascii=True, allow_nan=False))
-    elif isinstance(result.data, dict):
+    elif result.operation == "setup" or result.operation.startswith("auth "):
         labels = {
             "profile": "Profile",
             "authenticated": "Signed in",
@@ -34,9 +34,26 @@ def render(result: OperationResult, *, json_output: bool = False) -> int:
             "session_saved": "Session saved",
         }
         for key, label in labels.items():
-            if key in result.data:
+            if isinstance(result.data, dict) and key in result.data:
                 value = result.data[key]
                 print(f"{label}: {_terminal(_text(value))}")
+    else:
+        for key, value in result.as_dict().items():
+            label = key.replace("_", " ").capitalize()
+            if isinstance(value, (dict, list)):
+                print(f"{label}:\n{json.dumps(value, ensure_ascii=True, allow_nan=False, indent=2)}")
+            else:
+                print(f"{label}: {_terminal(_text(value))}")
+    if result.has_unknown_outcome:
+        progress("Mutation outcome is unknown. Inspect resource/event IDs and current state before another write.")
+    elif result.status == ResultStatus.PARTIAL_FAILURE:
+        progress("Operation partially completed. Inspect retained results before continuing.")
+    elif result.status in {ResultStatus.INCOMPLETE, ResultStatus.UNATTEMPTED}:
+        progress("Operation did not finish. Inspect retained progress before continuing.")
+    elif result.pending:
+        progress("Backend processing is pending. Read the resource to confirm readiness.")
+    elif result.status == ResultStatus.REQUIRES_BROWSER_AUTHORIZATION:
+        progress("Complete the browser authorization using the URL in the result.")
     if isinstance(result.data, dict) and result.data.get("revocation") == "failed":
         progress("The local session was removed, but server revocation could not be confirmed.")
     if result.error is not None:
@@ -45,6 +62,17 @@ def render(result: OperationResult, *, json_output: bool = False) -> int:
             for issue in result.error.issues:
                 location = ".".join(str(part) for part in issue.path) or "configuration"
                 progress(f"{_terminal(location)}: {_terminal(issue.rule)}")
+    return exit_status(result)
+
+
+def exit_status(result: OperationResult) -> int:
+    if result.has_unknown_outcome or result.status in {ResultStatus.INCOMPLETE, ResultStatus.UNATTEMPTED}:
+        return 7
+    if result.status == ResultStatus.PARTIAL_FAILURE:
+        return 6
+    if result.error is not None:
+        if result.error.code in {ErrorCode.OUTCOME_UNKNOWN, ErrorCode.PROVISIONING_TIMEOUT}:
+            return 7
         return _ERROR_EXITS.get(result.error.code, 5)
     return 0 if result.ok else 5
 

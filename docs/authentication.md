@@ -153,16 +153,21 @@ HTTP tracing that records authorization headers or token-exchange bodies.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Successful command |
+| 0 | Successful read, browser-authorization link, or accepted writes; backend processing may still be pending |
 | 2 | Invalid invocation or configuration |
 | 3 | Missing/unusable session or unsuccessful login |
 | 4 | Missing Harmony permission or API access denied |
-| 5 | Metadata, credential-store, API, or transport failure |
+| 5 | Metadata, credential-store, API, or transport failure without retained successful workflow work |
+| 6 | Partial workflow failure; inspect retained step results |
+| 7 | Incomplete operation, deadline, or unknown mutation outcome; inspect state before another write |
 | 130 | User interruption |
 
 Argument-parser errors use stderr and exit 2, including in JSON mode. Parsed
 commands return structured errors in JSON mode. Raw exception messages and
-rejected command arguments are not echoed.
+rejected command arguments are not echoed. Unknown outcomes take precedence over
+partial failures, and partial failures take precedence over a later step's
+permission or validation error. JSON envelopes retain resource/event IDs and
+step progress. An accepted/pending result does not imply call readiness.
 
 ## Development acceptance
 

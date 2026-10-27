@@ -1,10 +1,11 @@
-"""Authentication commands using the shared session and provisioning clients."""
+"""CLI dispatch through shared authentication and domain operations."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from types import MappingProxyType
 
 import httpx
 
@@ -12,10 +13,81 @@ from harmony_client.api.client import ProvisioningClient
 from harmony_client.auth.manager import SessionManager, SessionStatus
 from harmony_client.auth.oauth_client import OAuthClient
 from harmony_client.auth.policy import has_tool_permission
-from harmony_client.auth.session import AccessTokenVerifier, UserSession
+from harmony_client.auth.session import AccessTokenVerifier, UserSession, UserSessionProvider
 from harmony_client.auth.store import CredentialStore
 from harmony_client.config import Profile
+from harmony_client.operations import OperationContext, agents, calls, connections, knowledge, skills
+from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
+
+type OperationHandler = Callable[[OperationContext, Mapping[str, JsonValue]], Awaitable[OperationResult]]
+
+_HANDLERS: Mapping[str, OperationHandler] = MappingProxyType(
+    {
+        handler.__name__: handler
+        for handler in (
+            agents.describe_agent_types,
+            agents.get_agent,
+            agents.create_agent,
+            agents.route_calls_to_agent,
+            agents.find_agents,
+            agents.update_agent,
+            agents.go_live_agent,
+            agents.pause_agent,
+            agents.retire_agent,
+            skills.get_skill,
+            skills.describe_skill_configuration,
+            skills.add_agent_skill,
+            skills.update_skill,
+            skills.find_skills,
+            knowledge.create_knowledge_base,
+            knowledge.get_knowledge_base,
+            knowledge.list_faqs,
+            knowledge.remove_faq,
+            knowledge.find_knowledge_bases,
+            knowledge.add_faq,
+            knowledge.replace_faq,
+            connections.list_connections,
+            connections.list_calendars,
+            connections.list_call_routes,
+            connections.connect_calendar,
+            calls.find_calls,
+            calls.get_call_recordings,
+            calls.find_leads,
+            calls.inspect_call,
+            calls.get_call_analytics,
+            calls.set_call_feedback,
+            calls.set_lead_reviewed,
+        )
+    }
+)
+
+
+class OperationCommands:
+    def __init__(
+        self,
+        profile: Profile,
+        *,
+        sessions: UserSessionProvider | None = None,
+        api_transport: httpx.AsyncBaseTransport | None = None,
+        progress: Callable[[str], None] = lambda message: None,
+    ) -> None:
+        self._profile = profile
+        self._sessions = sessions
+        self._transport = api_transport
+        self._progress = progress
+
+    async def run(self, operation: str, arguments: Mapping[str, JsonValue]) -> OperationResult:
+        if operation not in PUBLIC_TOOLS_BY_NAME or operation not in _HANDLERS:
+            return OperationResult(
+                "unknown",
+                ResultStatus.FAILED,
+                error=ClientError(ErrorCode.UNKNOWN_TOOL, "Unknown Harmony operation."),
+            )
+        sessions = self._sessions if self._sessions is not None else SessionManager(self._profile)
+        self._progress(f"Running Harmony operation: {operation}")
+        async with ProvisioningClient(self._profile, sessions, transport=self._transport) as client:
+            return await _HANDLERS[operation](OperationContext(client), arguments)
 
 
 @dataclass(frozen=True, slots=True)

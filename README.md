@@ -23,8 +23,10 @@ lifecycle changes, FAQs, calendar consent links, call inspection/analytics, and
 feedback/review with retained step results. See
 [Shared operation parity](docs/tool-parity.md) for the completed source/offline
 review, operation mappings, result behavior, and development acceptance limits.
-Business CLI commands, MCP serving, complete agent creation, and marketplace
-packages are not implemented yet. The selected transport design is local stdio
+The CLI dispatch and structured-I/O foundation now reuses those named operations
+and the saved session, accepts JSON argument files or explicit stdin, and preserves
+partial/uncertain results in output and exit statuses. Named business commands,
+MCP serving, complete agent creation, and marketplace packages are not implemented yet. The selected transport design is local stdio
 with outbound HTTPS to Harmony.
 
 ## Development setup

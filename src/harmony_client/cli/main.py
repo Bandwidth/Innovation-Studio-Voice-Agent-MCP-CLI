@@ -8,6 +8,7 @@ from importlib.metadata import version
 
 from harmony_client.cli.output import progress, render
 from harmony_client.config import Profile, load_profile
+from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, OperationResult, ResultStatus
 
 
@@ -23,7 +24,7 @@ def _timeout(value: str) -> float:
     return seconds
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _build_parser() -> _Parser:
     common = _Parser(add_help=False)
     common.add_argument("--profile", default=argparse.SUPPRESS, help="Saved environment profile")
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print a structured JSON result")
@@ -43,6 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--timeout", type=_timeout, default=180, help="Browser sign-in timeout in seconds (default: 180)"
     )
     auth = commands.add_parser("auth", parents=[common], help="Manage the local Harmony session")
+    auth.set_defaults(help_parser=auth)
     auth_commands = auth.add_subparsers(dest="auth_command")
     login = auth_commands.add_parser("login", parents=[common], help="Sign in and verify API access")
     login.add_argument(
@@ -53,22 +55,41 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     status.add_argument("--verify", action="store_true", help="Also verify account-scoped API access")
     auth_commands.add_parser("logout", parents=[common], help="Remove the local session and attempt server revocation")
+    return parser
+
+
+def add_operation_arguments(parser: argparse.ArgumentParser, operation: str) -> None:
+    if operation not in PUBLIC_TOOLS_BY_NAME:
+        raise ValueError("Only public Harmony operations can be registered.")
+    parser.set_defaults(operation=operation)
+    parser.add_argument("--file", metavar="PATH", help="JSON operation arguments; use '-' to read stdin")
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
     args = parser.parse_args(argv)
     if args.command is None:
         parser.print_help()
         return 0
     if args.command == "auth" and args.auth_command is None:
-        auth.print_help()
+        args.help_parser.print_help()
         return 0
-    operation = "setup" if args.command == "setup" else f"auth {args.auth_command}"
+    operation = getattr(args, "operation", None)
+    if operation is None:
+        operation = "setup" if args.command == "setup" else f"auth {args.auth_command}"
+    spec = PUBLIC_TOOLS_BY_NAME.get(operation)
+    may_write = spec is not None and not spec.annotations.read_only_hint
     try:
         profile = load_profile(getattr(args, "profile", None))
         result = asyncio.run(_run(args, profile))
     except KeyboardInterrupt:
         result = OperationResult(
             operation,
-            ResultStatus.FAILED,
-            error=ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Authentication command cancelled."),
+            ResultStatus.OUTCOME_UNKNOWN if may_write else ResultStatus.FAILED,
+            outcome_unknown=may_write,
+            error=ClientError(
+                ErrorCode.PROVISIONING_ERROR, "Command interrupted. Inspect current state before repeating a write."
+            ),
         )
         render(result, json_output=getattr(args, "json", False))
         return 130
@@ -77,17 +98,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Exception:
         result = OperationResult(
             operation,
-            ResultStatus.FAILED,
+            ResultStatus.OUTCOME_UNKNOWN if may_write else ResultStatus.FAILED,
+            outcome_unknown=may_write,
             error=ClientError(
                 ErrorCode.PROVISIONING_ERROR,
-                "The authentication command could not complete. Check your configuration and try again.",
+                "The command could not complete. Inspect current state before repeating a write.",
             ),
         )
     return render(result, json_output=getattr(args, "json", False))
 
 
 async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
-    from harmony_client.cli.commands import AuthCommands
+    from harmony_client.cli.commands import AuthCommands, OperationCommands
+
+    if hasattr(args, "operation"):
+        from harmony_client.cli.input import load_arguments
+
+        arguments = load_arguments(getattr(args, "file", None))
+        return await OperationCommands(profile, progress=progress).run(args.operation, arguments)
 
     command = "setup" if args.command == "setup" else args.auth_command
     return await AuthCommands(profile, progress=progress).run(
