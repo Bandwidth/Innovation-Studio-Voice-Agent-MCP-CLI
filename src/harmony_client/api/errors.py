@@ -176,6 +176,7 @@ def response_result(
                 "chunk_id",
                 "call_sid",
                 "endpoint_id",
+                "phone_number",
             ):
                 if isinstance(data.get(key), str):
                     identifiers[key] = data[key]

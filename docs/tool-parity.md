@@ -2,8 +2,9 @@
 
 The functions below are available to internal Python callers in the local
 MCP/CLI package. Business CLI commands and MCP registration are separate
-adapters. All 18 directly dispatched tools are implemented. The 14 composed
-workflows remain separate work; the public catalog remains the same 32 names.
+adapters. All 18 directly dispatched tools and seven composed workflows are
+implemented. Seven composed workflows remain; the public catalog retains the
+same 32 names.
 
 ## Implemented agent and skill operations
 
@@ -103,6 +104,78 @@ facade targets, permissions, descriptions, and annotations also match.
 Runtime uses bundled contracts and the existing `ProvisioningClient`; it does
 not import or modify the provisioning application.
 
+## Implemented resource and lifecycle workflows
+
+| Function | Permission | Ordered private bindings | Behavior retained |
+| --- | --- | --- | --- |
+| `agents.find_agents` | `harmony:read` | `list_agents` or `search_agents` | List without tags; search all supplied tags; return one page |
+| `skills.find_skills` | `harmony:read` | `list_skills` or `search_skills` | Same search intent and pagination for skills |
+| `knowledge.find_knowledge_bases` | `harmony:read` | `list_knowledge_bases` or `search_knowledge_bases` | Same search intent and pagination for knowledge bases |
+| `agents.update_agent` | `harmony:read` and `harmony:write` | `update_agent` | One PATCH of supplied fields; backend checks ownership and merges current state |
+| `agents.go_live_agent` | `harmony:write` | `allocate_endpoint` | One allocation request; backend claims a number, creates the endpoint, and activates the agent |
+| `agents.pause_agent` | `harmony:read` and `harmony:write` | `get_agent`, then `deactivate_agent` per unique projected route | Validate the entire snapshot, preserve route order, stop on failure, and require later verification |
+| `agents.retire_agent` | `harmony:write` | Optional `release_endpoint`, then `delete_agent` | Request deletion only after release succeeds; retain accepted release if deletion fails |
+
+Searches treat missing, null, and empty tags as listing intent. Nonempty tags
+select the corresponding read-only POST search; tags go in the body while
+cursor/limit go in the query. Null query values are omitted, cursors are trimmed,
+and the workflow's strict integer limit is 1–100. Pages and backend ordering are
+retained; each invocation fetches one page.
+
+Agent updates require at least one supplied configuration field and preserve
+omission, explicit null, false, and replacement arrays. The **current reference
+runner sends a single PATCH**; older reference tests and earlier planning text
+still describe a read/copy-greeting sequence. Provisioning itself checks tenant
+ownership from persisted state and validates combined greeting segments. The
+local helper follows the current runner's request sequence and leaves field
+normalization/domain validation in the existing REST handler. Variables merge
+by key; supplied skill lists replace the selection. The backend treats empty or
+null tags as no replacement, even though a nonempty supplied tag list replaces
+the current list. Explicit null clears are preserved for the fields the backend
+supports, including notification email, time zone, and fallback destination.
+
+Go-live supplies `endpoint_channel: VOICE`, `is_test_mode: false`,
+`passthrough: false`, and `passthrough_destination: null`. It forwards optional
+area code and retains the returned phone number/event ID. Allocation and
+activation already happen inside the backend allocation operation. Its 202 is
+pending acceptance, and a lost response requires inspecting current state before
+another allocation. The client adds neither a second activation nor a retry.
+
+Pause uses one projected agent read. It validates every endpoint ID before
+requesting any deactivation, removes duplicates while keeping order, and sends
+deactivations sequentially. Missing/malformed snapshots return
+`agent_endpoints_unavailable`. An empty snapshot is a no-op that still requires
+verification: recently activated routes may not have projected. Results retain
+`verification_required`, follow-up guidance, the snapshot, requested routes, and
+unattempted routes. Successful deactivations remain pending after a later
+failure. Pause preserves the phone numbers and does not run a release operation.
+
+Retirement with an omitted/null phone number requests agent deletion directly.
+With a number, release is requested first and deletion follows accepted release
+without waiting for projection, matching the reference. Rejected, uncertain, or
+body-reported release failure stops deletion. A later deletion failure retains
+the release response and event. This is ordered orchestration, not an atomic
+transaction; there is no client rollback or automatic retry.
+
+`OperationContext.execute_workflow` selects only implemented public workflow
+names. Its private execution helper restricts steps to the existing reviewed
+dependency list and rechecks **all of the public tool's permissions on each
+outbound session**, including before pause's initial read. Refresh/revocation
+between steps therefore cannot silently bypass permissions. Validation uses a
+detached argument snapshot, shared bundled schemas, and workflow-only intent
+checks rather than a second backend validation model.
+
+Composed calls return the shared `OperationResult`. Its `data` retains the
+reference workflow summary and full attempted response envelopes; a single-step
+search/update response is under `data.data`. Typed `steps`, known resource and
+event IDs, and request correlation are also available in the outer result.
+Accepted mutations produce `pending`; failure after an accepted mutation produces
+`partial_failure` with `pending: true`. Uncertain writes set `outcome_unknown`.
+An ownership/snapshot read is never counted as an accepted mutation. Session
+failure before sending is a known failure, unlike a lost consequential response.
+Only server-returned phone/resource/event IDs populate the outer result metadata;
+the requested agent/phone also remain explicit workflow input context in `data`.
+
 ## Validation and authorization
 
 `OperationContext` validates a detached copy of the arguments against the public
@@ -139,6 +212,8 @@ remain a backend rejection rather than triggering a client-side read/merge/write
 | Result envelope | API status/data | `OperationResult` adds completion, pending/unknown outcome, resources, and separate request correlation; successful API data is retained |
 | Error output | Structured API data, with FastAPI validation-list sanitization | Normalized safe auth/error messages; 5xx responses retain known IDs rather than raw details; ambiguous consequential requests are unknown outcomes |
 | Domain validation | `detail.errors` includes field/rule information and explanatory messages | Preserve string `path` and `code` only; FastAPI lists preserve `loc`/`type`; unstructured validation messages are omitted |
+| Agent-update normalization | Workflow validates/normalizes fields before its single PATCH; the REST schema validates again | Workflow checks schema and supplied-change intent; the existing REST schema owns email/time-zone/phone/greeting normalization and domain rejection |
+| Unknown outcomes | Workflow summary conservatively treats failed mutation steps with 5xx as uncertain | Use the shared client's sent-request classification; session/permission failure before send remains known |
 | Path handling | Validate literal identifiers before ASGI dispatch | Also validate repeatedly decoded forms because remote gateways can add URL-decoding hops |
 
 These changes reuse the shared client/result boundary. They do not change server
@@ -188,8 +263,8 @@ async def inspect_types():
 Use one client/context per application lifecycle. Pass the same `Invocation`
 through dependent operations when they belong to one logical action. Prerequisite
 reads preserve the first mutation's event ID; subsequent mutations receive
-distinct UUIDv7 IDs. Operations do not implicitly poll, allocate phone numbers,
-or perform complete-definition onboarding.
+distinct UUIDv7 IDs. Workflows return without projection polling. Number allocation
+is explicit through `go_live_agent`; complete-definition onboarding remains planned.
 
 Offline tests use controlled user sessions and HTTPX responses to check all eighteen
 request mappings, omitted/null/empty values, hidden-field rejection, permission
@@ -218,6 +293,8 @@ reference repository and authentication implementation were not modified.
 | Three call/lead mappings, filters, pagination, recording expiry/options and mixed results, read-only POST | [test_call_operations.py](../tests/unit/test_call_operations.py) |
 | Exact 18-function coverage, private/workflow rejection, session failures, unusable responses, domain errors, encoded-path rejection | [test_direct_operations.py](../tests/unit/test_direct_operations.py) |
 | Shared HTTP serialization, correlation, permission/validation failure sanitization, transport outcomes | [test_api_client.py](../tests/unit/test_api_client.py) |
+| Search/list routing, intent validation, PATCH semantics, permission checks and detached inputs | [test_resource_workflows.py](../tests/unit/test_resource_workflows.py) |
+| Allocation defaults/no retries, snapshot pause, partial/unknown outcomes, ordered retirement and permission changes | [test_lifecycle_workflows.py](../tests/unit/test_lifecycle_workflows.py) |
 
 Run the operation review without an API account or reference checkout:
 
@@ -228,15 +305,23 @@ uv run --frozen --no-sync python scripts/check_contract.py
 
 Use the [standard quality checks](../README.md#local-quality-checks) for the full
 suite, lint/type checks, builds, and isolated wheel validation. The package check
-loads all eighteen named operation functions from the wheel independently of
-provisioning. Contract checks without explicit reference inputs validate bundle
+loads all 25 named operation functions and their workflow runners from the wheel
+independently of provisioning. Contract checks without explicit reference inputs validate bundle
 integrity; they do not repeat the source comparison. See
 [contract regeneration](../scripts/README.md) for optional source-drift checks.
 
 These are offline client checks and a source comparison. Real account
 permissions, ownership/projection behavior, native credential storage, recording
 signing, and provider refresh still require development acceptance. The operations
-are internal Python callables; business CLI/MCP adapters and the fourteen composed
-workflows are not included in this checkpoint. No skill-deletion tool, private
+are internal Python callables; business CLI/MCP adapters and the seven remaining
+composed workflows are not included in this checkpoint. No skill-deletion tool, private
 credential-management operation, automatic rollback, or raw-HTTP public escape
 hatch is added.
+
+The resource/lifecycle review also compared the seven workflow schemas, facade
+metadata/permissions/annotations, and twelve reachable REST bindings against the
+current router definitions. Twenty controlled scenarios executed against both
+sets of runners matched request order/arguments, pending/partial-failure state,
+and pause follow-up guidance. These include current single-PATCH update behavior;
+older reference tests that expect greeting-copy reads are not treated as the
+current execution contract. All reference files remain read-only.
