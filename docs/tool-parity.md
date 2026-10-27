@@ -1,11 +1,11 @@
 # Shared operation parity
 
-The functions below are available to internal Python callers in the local
-MCP/CLI package. Business CLI commands and MCP registration are separate
-adapters. All 18 directly dispatched tools and all 14 composed workflows are
+The functions below are available to Python callers and the 32 named business
+CLI commands in the local MCP/CLI package. CLI dispatch calls these same
+functions; MCP registration remains separate work. All 18 directly dispatched tools and all 14 composed workflows are
 implemented under the existing 32 public names. The shared-operation source and
-offline parity review is complete. Native/live acceptance and the interface
-adapters remain separate work.
+offline parity review is complete. Broader native/live acceptance and the MCP
+adapter remain separate work.
 
 ## Implemented agent and skill operations
 
@@ -422,7 +422,7 @@ uv run --frozen --no-sync python scripts/check_contract.py \
 These results establish source and offline client parity, not production or
 native-platform acceptance. Real account permissions/tenant isolation,
 projection, native credential storage/refresh, provider consent, and recording
-signing still require development acceptance. The operations are internal Python
-callables; business CLI commands, MCP serving, complete-definition onboarding,
-and release/plugin distribution follow separately. The catalog remains at 32:
+signing still require development acceptance. The operations are Python
+callables exposed through the named CLI commands; MCP serving, complete-definition
+onboarding, and release/plugin distribution follow separately. The catalog remains at 32:
 no skill deletion, private credential management, or raw-HTTP public operation.

@@ -23,11 +23,53 @@ lifecycle changes, FAQs, calendar consent links, call inspection/analytics, and
 feedback/review with retained step results. See
 [Shared operation parity](docs/tool-parity.md) for the completed source/offline
 review, operation mappings, result behavior, and development acceptance limits.
-The CLI dispatch and structured-I/O foundation now reuses those named operations
-and the saved session, accepts JSON argument files or explicit stdin, and preserves
-partial/uncertain results in output and exit statuses. Named business commands,
-MCP serving, complete agent creation, and marketplace packages are not implemented yet. The selected transport design is local stdio
-with outbound HTTPS to Harmony.
+The CLI exposes all 32 operations through named commands using the same saved
+session. It accepts JSON argument files or explicit stdin and preserves partial
+and uncertain results in output and exit statuses. MCP serving, complete agent
+creation, and marketplace packages are not implemented yet. The selected MCP
+transport is local stdio with outbound HTTPS to Harmony.
+
+## Business commands
+
+Run `harmony <group> --help` or `harmony <group> <command> --help` for syntax.
+`--profile` and `--json` work before or after command groups and leaf commands.
+
+| Group | Commands |
+| --- | --- |
+| `agents` | `types`, `get`, `create-basic`, `find`, `update`, `route`, `go-live`, `pause`, `retire`, `skills add` |
+| `skills` | `get`, `schema`, `find`, `update` |
+| `knowledge` | `create`, `get`, `find` |
+| `faqs` | `list`, `add`, `replace`, `remove` |
+| `connections` | `list` |
+| `calendars` | `list`, `connect` |
+| `routes` | `list` |
+| `calls` | `find`, `recordings`, `inspect`, `analytics`, `feedback set` |
+| `leads` | `find`, `reviewed set` |
+
+```bash
+harmony agents find --limit 10 --json
+harmony agents get "<agent-id>" --json
+harmony skills schema LEAD_QUALIFICATION --json
+harmony agents create-basic --file agent.json --json
+harmony agents skills add --agent-id "<agent-id>" --file skill.json --json
+harmony faqs add --knowledge-base-id "<knowledge-base-id>" --file faq.json --json
+```
+
+Files contain the existing public operation's JSON argument object. Use `--file -`
+to read stdin. Combine file fields with positional IDs or flags only when the
+fields are distinct; duplicates are rejected before dispatch. Primary identifiers
+shown in help can also be supplied through their field flag or JSON. Field flags
+replace underscores with hyphens, such as `agent_id` becoming `--agent-id`.
+
+Boolean flags have positive and negative forms, such as `--reviewed` and
+`--no-reviewed`. Array/object flags take JSON, such as `--skill-ids '[]'`.
+Use JSON files for explicit nulls; feedback also supports `--rating null` to
+clear a rating. Omitted fields stay omitted rather than inheriting parser defaults.
+
+Creation returns accepted work; number allocation is the separate explicit
+`agents go-live` command. `agents create-basic` takes the primitive agent fields;
+complete-definition `agents create` is not available yet. Commands do not
+initiate a login automatically: use `harmony setup` first.
 
 ## Development setup
 

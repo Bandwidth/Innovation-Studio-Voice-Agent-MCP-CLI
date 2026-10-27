@@ -5,11 +5,13 @@ import asyncio
 import math
 from collections.abc import Sequence
 from importlib.metadata import version
+from typing import Any
 
 from harmony_client.cli.output import progress, render
 from harmony_client.config import Profile, load_profile
+from harmony_client.contracts import load_contracts
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
-from harmony_client.results import ClientError, ErrorCode, OperationResult, ResultStatus
+from harmony_client.results import ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
 
 
 class _Parser(argparse.ArgumentParser):
@@ -55,14 +57,96 @@ def _build_parser() -> _Parser:
     )
     status.add_argument("--verify", action="store_true", help="Also verify account-scoped API access")
     auth_commands.add_parser("logout", parents=[common], help="Remove the local session and attempt server revocation")
+    from harmony_client.cli.commands import CLI_COMMANDS
+
+    schemas = load_contracts()["tools"]
+    branches: dict[tuple[str, ...], Any] = {(): commands}
+    for spec in CLI_COMMANDS:
+        for index, name in enumerate(spec.path):
+            prefix = spec.path[: index + 1]
+            if prefix in branches:
+                continue
+            leaf = index == len(spec.path) - 1
+            description = (
+                PUBLIC_TOOLS_BY_NAME[spec.operation].description if leaf else f"Harmony {' '.join(prefix)} commands"
+            )
+            child = branches[prefix[:-1]].add_parser(name, parents=[common], help=description, description=description)
+            child.set_defaults(help_parser=child)
+            if leaf:
+                add_operation_arguments(
+                    child, spec.operation, positional=spec.positional, schema=schemas[spec.operation]["input_schema"]
+                )
+            else:
+                branches[prefix] = child.add_subparsers(dest=f"subcommand_{len(prefix)}")
     return parser
 
 
-def add_operation_arguments(parser: argparse.ArgumentParser, operation: str) -> None:
+def add_operation_arguments(
+    parser: argparse.ArgumentParser,
+    operation: str,
+    *,
+    positional: str | None = None,
+    schema: dict[str, Any] | None = None,
+) -> None:
     if operation not in PUBLIC_TOOLS_BY_NAME:
         raise ValueError("Only public Harmony operations can be registered.")
     parser.set_defaults(operation=operation)
     parser.add_argument("--file", metavar="PATH", help="JSON operation arguments; use '-' to read stdin")
+    input_schema: dict[str, Any] = (
+        schema if schema is not None else load_contracts()["tools"][operation]["input_schema"]
+    )
+    properties = input_schema.get("properties", {})
+    parser.set_defaults(operation_fields=tuple(properties), positional_field=positional)
+    if positional is not None:
+        parser.add_argument(
+            f"positional_{positional}",
+            metavar=positional.upper(),
+            nargs="?",
+            default=argparse.SUPPRESS,
+            help=f"Optional {positional.replace('_', ' ')}; may instead be supplied by flag or JSON",
+        )
+    for name, field in properties.items():
+        field = _field_schema(field, input_schema)
+        flag = "--" + name.replace("_", "-")
+        options: dict[str, Any] = {
+            "dest": f"argument_{name}",
+            "default": argparse.SUPPRESS,
+            "help": field.get("description", name.replace("_", " ")),
+        }
+        kind = field.get("type", "string")
+        if kind != "boolean":
+            options["metavar"] = name.upper()
+        if kind == "boolean":
+            options["action"] = argparse.BooleanOptionalAction
+        elif kind == "integer":
+            options["type"] = int
+        elif kind in {"array", "object"}:
+            options.update(type=_json_argument, metavar="JSON")
+            options["help"] += f" (JSON {kind})"
+        elif "enum" in field and any(branch.get("type") == "null" for branch in properties[name].get("anyOf", [])):
+            options.update(type=_nullable_choice, metavar="VALUE|null")
+        parser.add_argument(flag, **options)
+
+
+def _field_schema(field: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    if "anyOf" in field:
+        field = next(branch for branch in field["anyOf"] if branch.get("type") != "null")
+    if "$ref" in field:
+        field = schema["$defs"][field["$ref"].rsplit("/", 1)[-1]]
+    return field
+
+
+def _json_argument(document: str) -> JsonValue:
+    from harmony_client.cli.input import parse_json
+
+    try:
+        return parse_json(document)
+    except ClientError:
+        raise argparse.ArgumentTypeError("Use a valid JSON value.") from None
+
+
+def _nullable_choice(value: str) -> str | None:
+    return None if value == "null" else value
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -71,7 +155,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command is None:
         parser.print_help()
         return 0
-    if args.command == "auth" and args.auth_command is None:
+    if (
+        not hasattr(args, "operation")
+        and args.command != "setup"
+        and (args.command != "auth" or args.auth_command is None)
+    ):
         args.help_parser.print_help()
         return 0
     operation = getattr(args, "operation", None)
@@ -112,9 +200,18 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
     from harmony_client.cli.commands import AuthCommands, OperationCommands
 
     if hasattr(args, "operation"):
-        from harmony_client.cli.input import load_arguments
+        from harmony_client.cli.input import load_arguments, merge_arguments
 
         arguments = load_arguments(getattr(args, "file", None))
+        supplied = [
+            (name, getattr(args, f"argument_{name}"))
+            for name in args.operation_fields
+            if hasattr(args, f"argument_{name}")
+        ]
+        positional = getattr(args, "positional_field", None)
+        if positional is not None and hasattr(args, f"positional_{positional}"):
+            supplied.append((positional, getattr(args, f"positional_{positional}")))
+        arguments = merge_arguments(arguments, supplied)
         return await OperationCommands(profile, progress=progress).run(args.operation, arguments)
 
     command = "setup" if args.command == "setup" else args.auth_command

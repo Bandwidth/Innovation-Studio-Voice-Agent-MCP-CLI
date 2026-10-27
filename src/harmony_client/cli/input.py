@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from typing import cast
 
-from harmony_client.results import ClientError, ErrorCode, JsonValue
+from harmony_client.results import ClientError, ErrorCode, JsonValue, ValidationIssue
 
 
 def _reject_constant(value: str) -> None:
@@ -37,9 +37,7 @@ def load_arguments(file: str | None) -> dict[str, JsonValue]:
             document = sys.stdin.read()
         else:
             document = Path(file).read_text(encoding="utf-8")
-        value = json.loads(
-            document, parse_constant=_reject_constant, parse_float=_finite_number, object_pairs_hook=_unique_object
-        )
+        value = parse_json(document)
         if not isinstance(value, dict):
             raise ValueError("JSON object required")
         return cast(dict[str, JsonValue], value)
@@ -48,3 +46,28 @@ def load_arguments(file: str | None) -> dict[str, JsonValue]:
             ErrorCode.INVALID_ARGUMENTS,
             "Could not read input. Use a UTF-8 JSON object with unique keys and finite numbers; '--file -' reads stdin.",
         ) from None
+
+
+def parse_json(document: str) -> JsonValue:
+    try:
+        return cast(
+            JsonValue,
+            json.loads(
+                document, parse_constant=_reject_constant, parse_float=_finite_number, object_pairs_hook=_unique_object
+            ),
+        )
+    except (ValueError, RecursionError):
+        raise ClientError(ErrorCode.INVALID_ARGUMENTS, "Use valid JSON with unique keys and finite numbers.") from None
+
+
+def merge_arguments(arguments: dict[str, JsonValue], supplied: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    result = dict(arguments)
+    for name, value in supplied:
+        if name in result:
+            raise ClientError(
+                ErrorCode.INVALID_ARGUMENTS,
+                "Supply each argument only once across JSON, flags, and positional arguments.",
+                issues=(ValidationIssue((name,), "duplicate_input"),),
+            )
+        result[name] = value
+    return result

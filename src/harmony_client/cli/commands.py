@@ -22,6 +22,50 @@ from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue,
 
 type OperationHandler = Callable[[OperationContext, Mapping[str, JsonValue]], Awaitable[OperationResult]]
 
+
+@dataclass(frozen=True, slots=True)
+class CommandSpec:
+    path: tuple[str, ...]
+    operation: str
+    positional: str | None = None
+
+
+CLI_COMMANDS = (
+    CommandSpec(("agents", "types"), "describe_agent_types"),
+    CommandSpec(("agents", "get"), "get_agent", "agent_id"),
+    CommandSpec(("agents", "create-basic"), "create_agent"),
+    CommandSpec(("agents", "route"), "route_calls_to_agent", "agent_id"),
+    CommandSpec(("agents", "skills", "add"), "add_agent_skill", "agent_id"),
+    CommandSpec(("agents", "find"), "find_agents"),
+    CommandSpec(("agents", "update"), "update_agent", "agent_id"),
+    CommandSpec(("agents", "go-live"), "go_live_agent", "agent_id"),
+    CommandSpec(("agents", "pause"), "pause_agent", "agent_id"),
+    CommandSpec(("agents", "retire"), "retire_agent", "agent_id"),
+    CommandSpec(("skills", "get"), "get_skill", "skill_id"),
+    CommandSpec(("skills", "schema"), "describe_skill_configuration", "skill_type"),
+    CommandSpec(("skills", "update"), "update_skill", "skill_id"),
+    CommandSpec(("skills", "find"), "find_skills"),
+    CommandSpec(("knowledge", "create"), "create_knowledge_base"),
+    CommandSpec(("knowledge", "get"), "get_knowledge_base", "knowledge_base_id"),
+    CommandSpec(("knowledge", "find"), "find_knowledge_bases"),
+    CommandSpec(("faqs", "list"), "list_faqs", "knowledge_base_id"),
+    CommandSpec(("faqs", "remove"), "remove_faq", "chunk_id"),
+    CommandSpec(("faqs", "add"), "add_faq", "knowledge_base_id"),
+    CommandSpec(("faqs", "replace"), "replace_faq", "chunk_id"),
+    CommandSpec(("connections", "list"), "list_connections"),
+    CommandSpec(("calendars", "list"), "list_calendars", "credential_id"),
+    CommandSpec(("calendars", "connect"), "connect_calendar", "provider"),
+    CommandSpec(("routes", "list"), "list_call_routes"),
+    CommandSpec(("calls", "find"), "find_calls"),
+    CommandSpec(("calls", "recordings"), "get_call_recordings"),
+    CommandSpec(("calls", "inspect"), "inspect_call", "call_sid"),
+    CommandSpec(("calls", "analytics"), "get_call_analytics"),
+    CommandSpec(("calls", "feedback", "set"), "set_call_feedback", "call_sid"),
+    CommandSpec(("leads", "find"), "find_leads"),
+    CommandSpec(("leads", "reviewed", "set"), "set_lead_reviewed", "call_sid"),
+)
+
+
 _HANDLERS: Mapping[str, OperationHandler] = MappingProxyType(
     {
         handler.__name__: handler
