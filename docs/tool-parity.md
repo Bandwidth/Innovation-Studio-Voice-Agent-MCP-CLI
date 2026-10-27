@@ -57,10 +57,45 @@ may still list the FAQ afterward; the wrapper does not add a polling loop,
 rollback, retry, or speculative success. An uncertain response requires inspection
 before another write, even though the existing binding has an idempotent hint.
 
+## Implemented call and lead reads
+
+| Function | Permission | Existing REST request | Behavior retained |
+| --- | --- | --- | --- |
+| `calls.find_calls` | `harmony:read` | `GET /v1/cdrs` | Forward caller/direction filters and cursor pagination; preserve call metadata, feedback ratings, and backend order |
+| `calls.get_call_recordings` | `harmony:read` | `POST /v1/cdrs/recordings` | Forward call IDs, optional expiry/verification; return temporary signed links and per-call `not_found` results |
+| `calls.find_leads` | `harmony:read` | `GET /v1/api/calls/leads` | Forward inclusive date and agent filters plus pagination; preserve completed-result metadata, review state, and typed response previews |
+
+Unfiltered call/lead reads accept omitted arguments. Supplied query fields are
+forwarded without inventing defaults; null filters/cursors are omitted and
+non-null strings are preserved. Pagination remains explicit. The backend owns
+cursor decoding, date-order checks, domain limits, filtering, and newest-first
+selection. The wrapper does not sort, deduplicate, or combine results. In
+particular, lead listing retains the backend's newest valid completed result
+per tenant-owned call; it does not expand the response to one entry per skill.
+
+The recording request is a read-only, idempotent POST. It requires the existing
+public tool's `harmony:read` permission, does not consume a mutation event ID,
+and is not eligible for the GET-only projection poller. Timeouts are failed reads
+without `outcome_unknown` or automatic retries. The underlying CDR list/recording
+REST routes require an authenticated principal; the local operations retain the
+reference MCP facade's additional exact read-permission check.
+
+Recording input preserves the supplied call ID order and optional fields. The
+backend applies its default 900-second expiry and `verify: false` when omitted;
+the bundled schema enforces the existing 60–3600-second expiry range and nonempty
+call-ID array. The configured batch-size limit and tenant ownership checks remain
+backend-owned. No S3 access, recording download, URL rewriting, or caching is added.
+
+A successful recording response can contain both `items` and `not_found`. The
+operation returns the completed read with both collections unchanged, including
+signed URLs, `expires_in`, filenames, content types, and missing-recording reasons.
+Completion does not imply that every requested recording exists or that a link
+will remain valid. A caller can request fresh links using the same operation.
+
 The function names, targets, permissions, hidden fields, HTTP methods, route
 templates, parameter locations, and response IDs were compared against the
 reference facade, catalog, adapter/server dispatch, REST handlers, and schemas.
-The fifteen implemented tools' bundled operation metadata entries match the reference catalog.
+All eighteen direct tools' bundled operation metadata entries match the reference catalog.
 Runtime uses bundled contracts and the existing `ProvisioningClient`; it does
 not import or modify the provisioning application.
 
@@ -129,9 +164,11 @@ reads preserve the first mutation's event ID; subsequent mutations receive
 distinct UUIDv7 IDs. Operations do not implicitly poll, allocate phone numbers,
 or perform complete-definition onboarding.
 
-Offline tests use controlled user sessions and HTTPX responses to check all fifteen
+Offline tests use controlled user sessions and HTTPX responses to check all eighteen
 request mappings, omitted/null/empty values, hidden-field rejection, permission
 changes, two Lead Qualification additions, pagination, metadata preservation, async
-IDs, readiness preservation, uncertain outcomes, calendar polling exclusion, and
-correlation. Real resource writes, provider refresh, and projection remain
+IDs, readiness preservation, uncertain outcomes, calendar polling exclusion,
+call/lead filters, temporary recording links, mixed recording results, read-only
+POST behavior, and correlation.
+Real resource writes, provider refresh, recording signing, and projection remain
 development acceptance work.

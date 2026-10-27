@@ -89,12 +89,13 @@ if mode == "contracts":
     print("Wheel contracts load independently of the provisioning application.")
 elif mode == "operations":
     from inspect import iscoroutinefunction
-    from harmony_client.operations import OperationContext, agents, connections, knowledge, skills
+    from harmony_client.operations import OperationContext, agents, calls, connections, knowledge, skills
     functions = (
         agents.describe_agent_types, agents.get_agent, agents.create_agent, agents.route_calls_to_agent,
         skills.get_skill, skills.describe_skill_configuration, skills.add_agent_skill, skills.update_skill,
         knowledge.create_knowledge_base, knowledge.get_knowledge_base, knowledge.list_faqs, knowledge.remove_faq,
         connections.list_connections, connections.list_calendars, connections.list_call_routes,
+        calls.find_calls, calls.get_call_recordings, calls.find_leads,
     )
     if not all(iscoroutinefunction(function) for function in functions):
         raise SystemExit("Packaged direct operations are missing")
