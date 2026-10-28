@@ -159,6 +159,20 @@ dependent writes. `agents types` supplies current type/variable metadata.
 `create-basic` accepts primitive agent fields; complete-definition `agents create`
 is not implemented yet.
 
+Complete-definition validation is available separately:
+
+```bash
+harmony schema agent-definition
+harmony agents validate --file examples/jenny.json --json
+harmony agents validate --file examples/jenny.json --online --profile production --json
+```
+
+The first two commands work offline without a session or profile configuration.
+`--online` explicitly performs non-mutating API checks with the saved session;
+it requires both read and write permissions for the intended complete creation.
+It does not submit the configuration. Use `--file -` to validate JSON from stdin.
+See [Agent definitions](agent-definition.md) for supported fields and preflight limits.
+
 A minimal `skill.json` for the existing create-and-attach operation:
 
 ```json

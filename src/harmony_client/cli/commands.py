@@ -17,6 +17,7 @@ from harmony_client.auth.session import AccessTokenVerifier, UserSession, UserSe
 from harmony_client.auth.store import CredentialStore
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
+from harmony_client.contracts.agent_definition import load_agent_definition_schema, validate_agent_definition
 from harmony_client.operations import OPERATION_HANDLERS as _HANDLERS
 from harmony_client.operations import OperationContext
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
@@ -85,6 +86,10 @@ class DiscoveryCommands:
                 ],
             )
             return OperationResult(command, ResultStatus.COMPLETE, data={"count": len(tools), "tools": tools})
+        if command == "schema" and tool == "agent-definition":
+            return OperationResult(
+                command, ResultStatus.COMPLETE, data={"tool": tool, "input_schema": load_agent_definition_schema()}
+            )
         if command == "schema" and tool in PUBLIC_TOOLS_BY_NAME:
             return OperationResult(
                 command,
@@ -96,6 +101,37 @@ class DiscoveryCommands:
             ResultStatus.FAILED,
             error=ClientError(ErrorCode.UNKNOWN_TOOL, "Choose a public tool name from 'harmony tools list'."),
         )
+
+
+class DefinitionCommands:
+    @staticmethod
+    def validate(document: object) -> OperationResult:
+        from harmony_client.operations.onboarding import definition_summary
+
+        definition = validate_agent_definition(document)
+        return OperationResult(
+            "agents validate",
+            ResultStatus.COMPLETE,
+            data={"valid": True, "online": False, "summary": definition_summary(definition)},
+            configuration_submitted=False,
+        )
+
+    def __init__(
+        self,
+        profile: Profile,
+        *,
+        sessions: UserSessionProvider | None = None,
+        api_transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._profile = profile
+        self._sessions = sessions
+        self._transport = api_transport
+
+    async def preflight(self, document: object) -> OperationResult:
+        definition = validate_agent_definition(document)
+        sessions = self._sessions if self._sessions is not None else SessionManager(self._profile)
+        async with ProvisioningClient(self._profile, sessions, transport=self._transport) as client:
+            return await OperationContext(client).preflight_agent_definition(definition)
 
 
 class OperationCommands:

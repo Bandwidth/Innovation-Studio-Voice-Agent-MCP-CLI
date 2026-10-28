@@ -50,6 +50,13 @@ class OperationContext:
             raise ClientError(ErrorCode.INVALID_ARGUMENTS, "Invalid Harmony operation arguments.", issues=issues)
         return supplied
 
+    async def preflight_agent_definition(
+        self, document: object, *, invocation: Invocation | None = None
+    ) -> OperationResult:
+        from harmony_client.operations.onboarding import preflight_definition
+
+        return await preflight_definition(self._client, document, invocation=invocation)
+
     async def execute_direct(
         self,
         name: str,

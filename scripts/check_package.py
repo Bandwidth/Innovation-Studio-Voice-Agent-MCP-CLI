@@ -16,6 +16,7 @@ from zipfile import ZipFile
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from harmony_client.contracts.agent_definition import check_agent_definition_schema, validate_agent_definition
 from harmony_client.contracts.validation import validate_bundle
 
 _WHEEL_CONTRACTS = "harmony_client/contracts/"
@@ -39,6 +40,9 @@ def check_package(directory: Path) -> None:
         payload = archive.read(_WHEEL_CONTRACTS + "operations.json")
         provenance = json.loads(archive.read(_WHEEL_CONTRACTS + "provenance.json"))
         validate_bundle(json.loads(payload), provenance, payload)
+        check_agent_definition_schema(
+            json.loads(archive.read(_WHEEL_CONTRACTS + "agent-definition.schema.json")), json.loads(payload)
+        )
         if (
             archive.read(_WHEEL_CONTRACTS + "__init__.py")
             != (PROJECT_ROOT / "src/harmony_client/contracts/__init__.py").read_bytes()
@@ -56,6 +60,7 @@ def check_package(directory: Path) -> None:
             "docs/tool-parity.md",
             "docs/cli.md",
             "docs/mcp.md",
+            "docs/agent-definition.md",
             "src/harmony_client/mcp/__init__.py",
             "src/harmony_client/mcp/server.py",
             "src/harmony_client/mcp/tools.py",
@@ -71,11 +76,21 @@ def check_package(directory: Path) -> None:
             "scripts/check_package.py",
             "src/harmony_client/contracts/operations.json",
             "src/harmony_client/contracts/provenance.json",
+            "src/harmony_client/contracts/agent-definition.schema.json",
+            "src/harmony_client/contracts/agent_definition.py",
+            "src/harmony_client/operations/onboarding.py",
+            "examples/jenny.json",
+            "examples/reuse-existing-resources.json",
             "src/harmony_client/cli/commands.py",
             "src/harmony_client/cli/output.py",
         }
         if not {prefix + name for name in required} <= members:
             raise ValueError("Source archive is missing package/development inputs")
+        for example in ("examples/jenny.json", "examples/reuse-existing-resources.json"):
+            member = archive.extractfile(prefix + example)
+            if member is None:
+                raise ValueError("Source archive is missing a definition example")
+            validate_agent_definition(json.loads(member.read()))
         if any(name.startswith((prefix + "markdown/", prefix + ".venv/")) for name in members):
             raise ValueError("Source archive contains local planning or environment files")
 
@@ -92,9 +107,14 @@ if not harmony_client.__file__.startswith(wheel + "/"):
     raise SystemExit("Package check imported the source checkout instead of the wheel")
 if mode == "contracts":
     from harmony_client.contracts import load_contracts
+    from harmony_client.contracts.agent_definition import load_agent_definition_schema, parse_create_agent_input
     bundle = load_contracts()
     if len(bundle["tools"]) != 32:
         raise SystemExit("Packaged catalog must have 32 tools")
+    if load_agent_definition_schema()["properties"]["schema_version"]["const"] != 1:
+        raise SystemExit("Packaged agent definition version differs")
+    if parse_create_agent_input({"name": "Sample", "voice": "bw/jane.wav", "greeting": "Hello."}).mode != "primitive":
+        raise SystemExit("Packaged primitive creation is incompatible")
     if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
         raise SystemExit("Loading client contracts imported provisioning runtime modules")
     print("Wheel contracts load independently of the provisioning application.")
@@ -167,6 +187,8 @@ else:
             "auth status --help",
             "tools list --json",
             "schema create_agent --json",
+            "schema agent-definition --json",
+            "agents validate --help",
             "agents create-basic --help",
             "calls feedback set --help",
             "mcp serve --help",

@@ -1,0 +1,336 @@
+{
+  "$defs": {
+    "AgentVoice": {
+      "description": "Supported voice identifiers accepted by provisioning APIs.",
+      "enum": [
+        "bw/jerry.wav",
+        "bw/lexy_professional.wav",
+        "bw/jane.wav",
+        "bw/luke.wav",
+        "bw/eugene.wav",
+        "bw/elaine.wav"
+      ],
+      "title": "AgentVoice",
+      "type": "string"
+    },
+    "Tag": {
+      "description": "Tag model for flexible resource organization.",
+      "properties": {
+        "key": {
+          "description": "Tag key (e.g., 'tenant_id', 'environment')",
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Key",
+          "type": "string"
+        },
+        "value": {
+          "description": "Tag value (e.g., 'customer-123', 'production')",
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Value",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "value"
+      ],
+      "title": "Tag",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Configuration submission only; phone allocation and activation are separate actions.",
+  "properties": {
+    "agent": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_type": {
+          "default": "SCHEDULING",
+          "description": "Agent type",
+          "enum": [
+            "SCHEDULING",
+            "FAQ"
+          ],
+          "title": "Agent Type",
+          "type": "string"
+        },
+        "goodbye": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Goodbye message",
+          "title": "Goodbye"
+        },
+        "greeting": {
+          "description": "User-authored text spoken before the fixed call disclosure. The before and after segments are limited to 500 characters in total, and at least one segment is required.",
+          "maxLength": 500,
+          "title": "Greeting",
+          "type": "string"
+        },
+        "greeting_after_disclosure": {
+          "default": "",
+          "description": "User-authored text spoken after the fixed call disclosure",
+          "maxLength": 500,
+          "title": "Greeting After Disclosure",
+          "type": "string"
+        },
+        "interruptable_greeting": {
+          "default": true,
+          "description": "Whether greeting can be interrupted",
+          "title": "Interruptable Greeting",
+          "type": "boolean"
+        },
+        "name": {
+          "description": "Agent name",
+          "maxLength": 255,
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "notification_email": {
+          "anyOf": [
+            {
+              "maxLength": 320,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Post-call summary email recipient. Null or blank disables notifications.",
+          "title": "Notification Email"
+        },
+        "recording_enabled": {
+          "default": true,
+          "description": "Whether calls should be recorded",
+          "title": "Recording Enabled",
+          "type": "boolean"
+        },
+        "system_fallback_destination": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "System-level fallback transfer destination",
+          "title": "System Fallback Destination"
+        },
+        "tags": {
+          "description": "Resource tags",
+          "items": {
+            "$ref": "#/$defs/Tag"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "timezone": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "IANA time zone used to show call times (e.g. in the summary email). Null means UTC.",
+          "title": "Timezone"
+        },
+        "variables": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Custom variables for agent behavior",
+          "title": "Variables",
+          "type": "object"
+        },
+        "voice": {
+          "$ref": "#/$defs/AgentVoice",
+          "description": "Voice selection for agent"
+        }
+      },
+      "required": [
+        "name",
+        "voice",
+        "greeting"
+      ],
+      "type": "object"
+    },
+    "knowledge_base": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "create": {
+              "additionalProperties": false,
+              "properties": {
+                "faqs": {
+                  "default": [],
+                  "items": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "answer": {
+                        "maxLength": 8000,
+                        "minLength": 1,
+                        "title": "Answer",
+                        "type": "string"
+                      },
+                      "question": {
+                        "maxLength": 2000,
+                        "minLength": 1,
+                        "title": "Question",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "question",
+                      "answer"
+                    ],
+                    "title": "CreateFaqArguments",
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "name": {
+                  "description": "Knowledge base name",
+                  "maxLength": 255,
+                  "minLength": 1,
+                  "title": "Name",
+                  "type": "string"
+                },
+                "tags": {
+                  "description": "Resource tags for organization",
+                  "items": {
+                    "$ref": "#/$defs/Tag"
+                  },
+                  "title": "Tags",
+                  "type": "array"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "create"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "existing_id": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          "required": [
+            "existing_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "schema_version": {
+      "const": 1,
+      "type": "integer"
+    },
+    "skills": {
+      "default": [],
+      "items": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "create": {
+                "additionalProperties": false,
+                "properties": {
+                  "description": {
+                    "description": "Skill description",
+                    "maxLength": 1000,
+                    "minLength": 1,
+                    "title": "Description",
+                    "type": "string"
+                  },
+                  "integration_config": {
+                    "additionalProperties": true,
+                    "description": "JSON configuration for third-party integrations",
+                    "title": "Integration Config",
+                    "type": "object"
+                  },
+                  "skill_name": {
+                    "description": "Skill name",
+                    "maxLength": 255,
+                    "minLength": 1,
+                    "title": "Skill Name",
+                    "type": "string"
+                  },
+                  "skill_type": {
+                    "description": "Type of skill",
+                    "enum": [
+                      "SCHEDULING",
+                      "CALL_TRANSFER",
+                      "LEAD_QUALIFICATION"
+                    ],
+                    "title": "Skill Type",
+                    "type": "string"
+                  },
+                  "tags": {
+                    "description": "Tags for organization and filtering",
+                    "items": {
+                      "$ref": "#/$defs/Tag"
+                    },
+                    "title": "Tags",
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "skill_name",
+                  "description",
+                  "skill_type"
+                ],
+                "type": "object"
+              }
+            },
+            "required": [
+              "create"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "existing_id": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "required": [
+              "existing_id"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "type": "array"
+    }
+  },
+  "required": [
+    "schema_version",
+    "agent"
+  ],
+  "title": "Harmony agent definition",
+  "type": "object"
+}

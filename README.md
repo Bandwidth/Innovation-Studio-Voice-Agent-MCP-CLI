@@ -30,6 +30,10 @@ the same 32 operations over local stdio, with permission-filtered discovery and
 structured results. Complete-definition creation and marketplace packages remain
 planned. Outbound API traffic uses HTTPS to Harmony.
 
+Complete-agent documents can be checked with `harmony agents validate --file`
+and optional `--online` preflight. The [definition guide](docs/agent-definition.md)
+documents new/existing resources, examples, permissions, and the submission boundary.
+
 Discovery is available offline through `harmony tools list` and
 `harmony schema TOOL`. See the [CLI guide](docs/cli.md) for all command mappings,
 input examples, profiles, readiness, and failure semantics. The

@@ -18,6 +18,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from _contract_reference import capture_workflows, read_calls, sha256_file
 
+from harmony_client.contracts.agent_definition import build_agent_definition_schema
 from harmony_client.contracts.schema import Operation, build_bindings
 from harmony_client.contracts.validation import (
     PREFLIGHT_OPERATIONS,
@@ -195,6 +196,9 @@ def main() -> int:
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / "operations.json").write_bytes(payload)
         (args.output / "provenance.json").write_bytes(provenance)
+        (args.output / "agent-definition.schema.json").write_bytes(
+            json_bytes(build_agent_definition_schema(json.loads(payload)))
+        )
     except ValueError as exc:
         parser.exit(1, f"Contract export failed: {exc}\n")
     except (OSError, subprocess.TimeoutExpired) as exc:

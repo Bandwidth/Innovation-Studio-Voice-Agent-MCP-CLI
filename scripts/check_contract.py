@@ -11,6 +11,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from export_contract import add_reference_arguments, build_export, read_openapi, reference_python
 
+from harmony_client.contracts.agent_definition import check_agent_definition_schema
 from harmony_client.contracts.validation import validate_bundle
 
 
@@ -31,6 +32,9 @@ def main() -> int:
         bundle = json.loads(payload)
         provenance = json.loads((args.directory / "provenance.json").read_bytes())
         validate_bundle(bundle, provenance, payload)
+        check_agent_definition_schema(
+            json.loads((args.directory / "agent-definition.schema.json").read_bytes()), bundle
+        )
         if compare:
             if args.source_dir is None or args.source_revision is None:
                 parser.error("Source comparison requires --source-dir and --source-revision")
