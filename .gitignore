@@ -237,3 +237,5 @@ __marimo__/
 
 # Local design notes
 /markdown/
+AGENTS.md
+.DS_Store
