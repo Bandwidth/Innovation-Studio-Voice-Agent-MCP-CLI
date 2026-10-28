@@ -37,7 +37,7 @@ def unexpected_request(request):
     pytest.fail("Initialization and ping must not contact the provisioning API.")
 
 
-def test_server_construction_is_lazy_and_does_not_advertise_unregistered_tools(monkeypatch) -> None:
+def test_server_construction_is_lazy_and_advertises_tools_without_authentication(monkeypatch) -> None:
     def unexpected(*args, **kwargs):
         pytest.fail("Constructing the server must not initialize sessions or HTTP resources.")
 
@@ -45,7 +45,7 @@ def test_server_construction_is_lazy_and_does_not_advertise_unregistered_tools(m
     monkeypatch.setattr(mcp_server, "ProvisioningClient", unexpected)
     server = create_server(Profile(name="unit"))
     assert server.name == "Harmony" and server.version == version("innovation-studio-voice-agent-mcp-cli")
-    assert server.get_capabilities().tools is None
+    assert server.get_capabilities().tools is not None
 
 
 async def test_lifespan_reuses_one_client_and_session_provider_then_closes() -> None:
@@ -122,7 +122,7 @@ async def test_sdk_client_initializes_and_pings_without_loading_a_session(monkey
     server = create_server(profile, api_transport=transport)
     async with Client(server, mode="legacy") as client:
         assert client.server_info is not None and client.server_info.name == "Harmony"
-        assert client.server_capabilities is not None and client.server_capabilities.tools is None
+        assert client.server_capabilities is not None and client.server_capabilities.tools is not None
         await client.session.send_request(types.PingRequest(), types.EmptyResult)
         assert sessions.calls == 0 and transport.closes == 0
     assert transport.closes == 1 and sessions.calls == 0
@@ -252,7 +252,7 @@ async def test_actual_stdio_wire_initialization_ping_and_eof(noise) -> None:
         await process.stdin.drain()
         first = json.loads(await asyncio.wait_for(process.stdout.readline(), 5))
         assert first["id"] == 1 and first["result"]["serverInfo"]["name"] == "Harmony"
-        assert "tools" not in first["result"]["capabilities"]
+        assert "tools" in first["result"]["capabilities"]
         process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         process.stdin.write(b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n')
         await process.stdin.drain()

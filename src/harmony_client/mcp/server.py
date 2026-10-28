@@ -14,6 +14,7 @@ from harmony_client.api.client import ProvisioningClient
 from harmony_client.auth.manager import SessionManager
 from harmony_client.auth.session import UserSessionProvider
 from harmony_client.config import Profile
+from harmony_client.mcp.tools import MCPTools
 from harmony_client.operations import OperationContext
 
 
@@ -42,7 +43,14 @@ def create_server(
             with anyio.CancelScope(shield=True):
                 await resources.aclose()
 
-    return Server("Harmony", version=version("innovation-studio-voice-agent-mcp-cli"), lifespan=lifespan)
+    tools = MCPTools()
+    return Server(
+        "Harmony",
+        version=version("innovation-studio-voice-agent-mcp-cli"),
+        lifespan=lifespan,
+        on_list_tools=tools.list_tools,
+        on_call_tool=tools.call_tool,
+    )
 
 
 async def serve(

@@ -1,0 +1,154 @@
+"""Curated MCP schemas, current-session visibility, and shared-operation dispatch."""
+
+from __future__ import annotations
+
+import json
+from copy import deepcopy
+from typing import TYPE_CHECKING, Any
+
+from mcp import MCPError, types
+from mcp.server.context import ServerRequestContext
+
+from harmony_client.api.client import Invocation
+from harmony_client.api.errors import client_error_result
+from harmony_client.auth.policy import permitted_tools
+from harmony_client.contracts import load_contracts
+from harmony_client.operations import OPERATION_HANDLERS
+from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
+from harmony_client.results import ClientError, ErrorCode, OperationResult, ResultStatus
+
+if TYPE_CHECKING:
+    from harmony_client.mcp.server import MCPRuntime
+
+_OUTPUT_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "operation": {"type": "string"},
+        "ok": {"type": "boolean"},
+        "status": {"type": "string", "enum": [status.value for status in ResultStatus]},
+        "data": {},
+        "pending": {"type": ["boolean", "null"]},
+        "outcome_unknown": {"type": "boolean"},
+    },
+    "required": ["operation", "ok", "status", "data", "pending", "outcome_unknown"],
+    "additionalProperties": True,
+}
+
+
+def tool_result(result: OperationResult) -> types.CallToolResult:
+    envelope = result.as_dict()
+    summary = f"{result.operation}: {result.status.value.replace('_', ' ')}."
+    if result.resource_id is not None:
+        summary += f" Resource ID: {json.dumps(result.resource_id, ensure_ascii=True)}."
+    if result.has_unknown_outcome:
+        summary += " Inspect current state before another write; the mutation may have been accepted."
+    elif result.status == ResultStatus.PARTIAL_FAILURE:
+        summary += " Inspect retained steps and resource IDs before continuing."
+    elif result.status in {ResultStatus.INCOMPLETE, ResultStatus.UNATTEMPTED}:
+        summary += " Inspect retained progress; submission is incomplete."
+    elif result.pending:
+        summary += " Backend processing is pending; read the resource to confirm readiness."
+    elif result.status == ResultStatus.REQUIRES_BROWSER_AUTHORIZATION:
+        summary += " Open the authorization URL in the result and complete browser consent."
+    if result.error is not None:
+        summary += " " + result.error.message
+    return types.CallToolResult(
+        content=[
+            types.TextContent(type="text", text=summary),
+            types.TextContent(type="text", text=json.dumps(envelope, ensure_ascii=True, allow_nan=False)),
+        ],
+        structured_content=envelope,
+        is_error=not result.ok,
+    )
+
+
+class MCPTools:
+    def __init__(self) -> None:
+        schemas = load_contracts()["tools"]
+        self._tools = {
+            spec.name: types.Tool(
+                name=spec.name,
+                description=spec.description,
+                input_schema=deepcopy(schemas[spec.name]["input_schema"]),
+                output_schema=deepcopy(_OUTPUT_SCHEMA),
+                annotations=types.ToolAnnotations.model_validate(spec.annotations.as_dict()),
+                _meta={
+                    "harmony/category": spec.category,
+                    "harmony/requiredPermissions": list(spec.required_permissions),
+                },
+            )
+            for spec in PUBLIC_TOOLS
+        }
+
+    async def list_tools(
+        self, context: ServerRequestContext[MCPRuntime], params: types.PaginatedRequestParams | None
+    ) -> types.ListToolsResult:
+        if params is not None and params.cursor is not None:
+            raise MCPError(-32602, "The Harmony tool catalog is returned in one page; omit cursor.")
+        runtime = context.lifespan_context
+        try:
+            session = await runtime.sessions.get_session(runtime.profile)
+            if session.profile != runtime.profile:
+                raise ClientError(
+                    ErrorCode.AUTHENTICATION_REQUIRED, "The available session belongs to another profile."
+                )
+        except ClientError as error:
+            if error.code == ErrorCode.AUTHENTICATION_REQUIRED:
+                raise MCPError(
+                    -32001,
+                    "Run 'harmony setup' for the selected profile, then refresh tools or reconnect.",
+                    data=error.as_dict(),
+                ) from None
+            raise MCPError(-32002, error.message, data=error.as_dict()) from None
+        except Exception:
+            raise MCPError(
+                -32002,
+                "Harmony session verification is unavailable. Try again later.",
+                data={"code": ErrorCode.AUTHENTICATION_UNAVAILABLE.value},
+            ) from None
+        return types.ListToolsResult(
+            tools=[self._tools[spec.name].model_copy(deep=True) for spec in permitted_tools(session.principal)]
+        )
+
+    async def call_tool(
+        self, context: ServerRequestContext[MCPRuntime], params: types.CallToolRequestParams
+    ) -> types.CallToolResult:
+        spec = PUBLIC_TOOLS_BY_NAME.get(params.name)
+        if spec is None:
+            return tool_result(
+                OperationResult(
+                    "unknown",
+                    ResultStatus.FAILED,
+                    status_code=404,
+                    error=ClientError(ErrorCode.UNKNOWN_TOOL, "Unknown Harmony tool. Use a name from tools/list."),
+                )
+            )
+        invocation = Invocation()
+        try:
+            result = await OPERATION_HANDLERS[spec.name](
+                context.lifespan_context.operations, params.arguments or {}, invocation=invocation
+            )
+        except ClientError as error:
+            response = client_error_result(error, event_id=str(invocation.event_id), request_id=None)
+            result = OperationResult(
+                spec.name,
+                ResultStatus.FAILED,
+                data=response.data,
+                status_code=response.status_code,
+                request_event_id=response.request_event_id,
+                error=error,
+            )
+        except Exception:
+            may_write = not spec.annotations.read_only_hint
+            result = OperationResult(
+                spec.name,
+                ResultStatus.OUTCOME_UNKNOWN if may_write else ResultStatus.FAILED,
+                status_code=500,
+                outcome_unknown=may_write,
+                request_event_id=str(invocation.event_id),
+                error=ClientError(
+                    ErrorCode.OUTCOME_UNKNOWN if may_write else ErrorCode.PROVISIONING_ERROR,
+                    "The tool could not complete. Inspect current state before another write.",
+                ),
+            )
+        return tool_result(result)

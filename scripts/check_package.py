@@ -58,6 +58,7 @@ def check_package(directory: Path) -> None:
             "docs/mcp.md",
             "src/harmony_client/mcp/__init__.py",
             "src/harmony_client/mcp/server.py",
+            "src/harmony_client/mcp/tools.py",
             "tests/live-tests/test_shared_interface.py",
             "tests/live-tests/test_cli_interface.py",
             "tests/live-tests/_agent_creation.py",
@@ -122,6 +123,23 @@ elif mode == "operations":
     if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
         raise SystemExit("Loading client operations imported provisioning runtime modules")
     print("Wheel direct operations and workflow runners load independently of provisioning.")
+elif mode == "mcp-tools":
+    from harmony_client.contracts import load_contracts
+    from harmony_client.mcp.tools import MCPTools
+    from harmony_client.operations import OPERATION_HANDLERS
+    from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
+    from harmony_client.cli.commands import _HANDLERS
+    tools = MCPTools()._tools
+    if len(tools) != 32 or set(tools) != set(PUBLIC_TOOLS_BY_NAME) or set(tools) != set(OPERATION_HANDLERS):
+        raise SystemExit("Packaged MCP catalog and shared handlers must match the 32 public names")
+    if _HANDLERS is not OPERATION_HANDLERS:
+        raise SystemExit("Packaged CLI and MCP must share the operation dispatch table")
+    for name, tool in tools.items():
+        if tool.input_schema != load_contracts()["tools"][name]["input_schema"]:
+            raise SystemExit("Packaged MCP schema differs from the bundled contract")
+        if tool.output_schema is None or tool.annotations is None:
+            raise SystemExit("Packaged MCP tools must declare result schemas and annotations")
+    print("Wheel MCP schemas and dispatch load without credentials or API access.")
 elif mode == "mcp-stdio":
     from pathlib import Path
     import harmony_client.config as configuration
@@ -146,6 +164,7 @@ else:
             "agents create-basic --help",
             "calls feedback set --help",
             "mcp serve --help",
+            "mcp-tools",
             "mcp-stdio",
         ):
             result = subprocess.run(

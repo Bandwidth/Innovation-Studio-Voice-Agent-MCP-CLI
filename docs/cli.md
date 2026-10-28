@@ -37,8 +37,9 @@ harmony --profile production mcp serve
 
 This entry point reserves stdout for the MCP protocol and exits when its host
 closes stdin. It does not print a CLI result; --json is rejected. Initialization
-needs no login and starts no browser/API request. The current lifecycle does
-not yet advertise tools. See [MCP lifecycle](mcp.md) for scope and checks.
+needs no login and starts no browser/API request. After explicit setup, the
+server lists permitted tools and dispatches the same 32 operations as the CLI.
+See [Local MCP server](mcp.md) for discovery, authorization, and result behavior.
 
 ## Offline discovery
 
