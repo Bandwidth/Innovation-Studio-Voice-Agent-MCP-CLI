@@ -12,7 +12,9 @@ from mcp.server.context import ServerRequestContext
 from harmony_client.api.client import Invocation
 from harmony_client.api.errors import client_error_result
 from harmony_client.auth.policy import permitted_tools
+from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
+from harmony_client.mcp.instructions import login_required_message
 from harmony_client.operations import OPERATION_HANDLERS
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, OperationResult, ResultStatus
@@ -35,7 +37,7 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
 }
 
 
-def tool_result(result: OperationResult) -> types.CallToolResult:
+def tool_result(result: OperationResult, *, profile: Profile | None = None) -> types.CallToolResult:
     envelope = result.as_dict()
     summary = f"{result.operation}: {result.status.value.replace('_', ' ')}."
     if result.resource_id is not None:
@@ -51,7 +53,11 @@ def tool_result(result: OperationResult) -> types.CallToolResult:
     elif result.status == ResultStatus.REQUIRES_BROWSER_AUTHORIZATION:
         summary += " Open the authorization URL in the result and complete browser consent."
     if result.error is not None:
-        summary += " " + result.error.message
+        summary += " " + (
+            login_required_message(profile)
+            if profile is not None and result.error.code == ErrorCode.AUTHENTICATION_REQUIRED
+            else result.error.message
+        )
     return types.CallToolResult(
         content=[
             types.TextContent(type="text", text=summary),
@@ -96,7 +102,7 @@ class MCPTools:
             if error.code == ErrorCode.AUTHENTICATION_REQUIRED:
                 raise MCPError(
                     -32001,
-                    "Run 'harmony setup' for the selected profile, then refresh tools or reconnect.",
+                    login_required_message(runtime.profile),
                     data=error.as_dict(),
                 ) from None
             raise MCPError(-32002, error.message, data=error.as_dict()) from None
@@ -151,4 +157,4 @@ class MCPTools:
                     "The tool could not complete. Inspect current state before another write.",
                 ),
             )
-        return tool_result(result)
+        return tool_result(result, profile=context.lifespan_context.profile)

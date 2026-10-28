@@ -137,7 +137,7 @@ async def test_list_errors_are_actionable_without_leaking_or_returning_an_empty_
             await MCPTools().list_tools(context, None)
     assert caught.value.code == (-32001 if kind in {"missing", "other_profile"} else -32002)
     if kind in {"missing", "other_profile"}:
-        assert "harmony setup" in caught.value.message
+        assert "harmony --profile unit setup" in caught.value.message
     assert "private-bearer-token" not in str(caught.value) + json.dumps(caught.value.data)
 
 
@@ -365,7 +365,7 @@ async def test_sdk_list_missing_login_returns_protocol_error_not_empty_catalog()
     async with Client(server, mode="legacy", cache=None) as connection:
         with pytest.raises(MCPError) as caught:
             await connection.list_tools()
-        assert caught.value.code == -32001 and "harmony setup" in caught.value.message
+        assert caught.value.code == -32001 and "harmony --profile unit setup" in caught.value.message
 
 
 _STDIO_BOOTSTRAP = """
@@ -450,7 +450,7 @@ async def test_actual_stdio_catalog_and_dispatch_without_user_credentials(signed
             assert called["result"]["structuredContent"]["data"]["name"] == "Wire Example"
             assert json.loads(called["result"]["content"][1]["text"]) == called["result"]["structuredContent"]
         else:
-            assert catalog["error"]["code"] == -32001 and "harmony setup" in catalog["error"]["message"]
+            assert catalog["error"]["code"] == -32001 and "harmony --profile unit setup" in catalog["error"]["message"]
             assert called["result"]["isError"] is True
             assert called["result"]["structuredContent"]["error"]["code"] == "authentication_required"
         rejected = await request(4, "tools/call", {"name": "allocate_endpoint", "arguments": {}})

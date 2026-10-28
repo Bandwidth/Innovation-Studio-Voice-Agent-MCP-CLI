@@ -41,6 +41,12 @@ needs no login and starts no browser/API request. After explicit setup, the
 server lists permitted tools and dispatches the same 32 operations as the CLI.
 See [Local MCP server](mcp.md) for discovery, authorization, and result behavior.
 
+Use the same `--profile` for setup and the host command. After setup completes,
+refresh the host's tools or reconnect. CLI logout affects subsequent MCP calls
+using that profile. The [development command example](mcp.md#configure-a-local-host-during-development)
+generates an absolute interpreter path, so the host does not depend on shell
+activation or a `harmony` executable on its PATH.
+
 ## Offline discovery
 
 ```bash

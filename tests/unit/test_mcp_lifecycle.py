@@ -253,6 +253,7 @@ async def test_actual_stdio_wire_initialization_ping_and_eof(noise) -> None:
         first = json.loads(await asyncio.wait_for(process.stdout.readline(), 5))
         assert first["id"] == 1 and first["result"]["serverInfo"]["name"] == "Harmony"
         assert "tools" in first["result"]["capabilities"]
+        assert "harmony --profile unit setup" in first["result"]["instructions"]
         process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         process.stdin.write(b'{"jsonrpc":"2.0","id":2,"method":"ping"}\n')
         await process.stdin.drain()

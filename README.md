@@ -48,6 +48,11 @@ with current-session permission checks. Startup does not read credentials, open
 a browser, or call the API. Stdout carries only MCP messages; diagnostics go to
 stderr. See [Local MCP server](docs/mcp.md) for schemas, results, and checks.
 
+Initialization includes profile-specific setup instructions. After CLI setup,
+refresh the host's tools or reconnect; subsequent requests use the shared saved
+session. The [development host configuration](docs/mcp.md#configure-a-local-host-during-development)
+example generates an absolute command path for this checkout.
+
 ## Business commands
 
 Run `harmony <group> --help` or `harmony <group> <command> --help` for syntax.
