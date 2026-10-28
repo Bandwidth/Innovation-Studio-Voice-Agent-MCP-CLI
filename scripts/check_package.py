@@ -1,0 +1,125 @@
+"""Check the built wheel, bundled resources, CLI entry point, and source archive."""
+
+import argparse
+import configparser
+import json
+import subprocess
+import sys
+import sysconfig
+import tarfile
+import tempfile
+import tomllib
+from email.parser import BytesParser
+from pathlib import Path
+from zipfile import ZipFile
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from harmony_client.contracts.validation import validate_bundle
+
+_WHEEL_CONTRACTS = "harmony_client/contracts/"
+
+
+def check_package(directory: Path) -> None:
+    project = tomllib.loads((PROJECT_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    normalized_name = project["name"].replace("-", "_")
+    version = project["version"]
+    wheel = directory / f"{normalized_name}-{version}-py3-none-any.whl"
+    source = directory / f"{normalized_name}-{version}.tar.gz"
+    metadata_root = f"{normalized_name}-{version}.dist-info/"
+    with ZipFile(wheel) as archive:
+        metadata = BytesParser().parsebytes(archive.read(metadata_root + "METADATA"))
+        if metadata["Name"] != project["name"] or metadata["Version"] != version:
+            raise ValueError("Wheel metadata does not match the project name/version")
+        entries = configparser.ConfigParser()
+        entries.read_string(archive.read(metadata_root + "entry_points.txt").decode("utf-8"))
+        if entries.get("console_scripts", "harmony") != "harmony_client.cli.main:main":
+            raise ValueError("Wheel is missing the expected harmony console entry point")
+        payload = archive.read(_WHEEL_CONTRACTS + "operations.json")
+        provenance = json.loads(archive.read(_WHEEL_CONTRACTS + "provenance.json"))
+        validate_bundle(json.loads(payload), provenance, payload)
+        if (
+            archive.read(_WHEEL_CONTRACTS + "__init__.py")
+            != (PROJECT_ROOT / "src/harmony_client/contracts/__init__.py").read_bytes()
+        ):
+            raise ValueError("Wheel contract loader differs from the current source")
+        if any(name.startswith(("markdown/", ".venv/")) for name in archive.namelist()):
+            raise ValueError("Wheel contains local planning or environment files")
+
+    # Inspect the source archive without extracting or executing its contents.
+    prefix = f"{normalized_name}-{version}/"
+    with tarfile.open(source, "r:gz") as archive:
+        members = set(archive.getnames())
+        required = {
+            "README.md",
+            "pyproject.toml",
+            "uv.lock",
+            "scripts/check_contract.py",
+            "scripts/check_package.py",
+            "src/harmony_client/contracts/operations.json",
+            "src/harmony_client/contracts/provenance.json",
+        }
+        if not {prefix + name for name in required} <= members:
+            raise ValueError("Source archive is missing package/development inputs")
+        if any(name.startswith((prefix + "markdown/", prefix + ".venv/")) for name in members):
+            raise ValueError("Source archive contains local planning or environment files")
+
+    # -I -S disables cwd/PYTHONPATH and editable .pth startup. Put the wheel
+    # first, then the current environment's locked dependency directories.
+    dependencies = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
+    code = r"""
+import json
+import runpy
+import sys
+wheel, dependency_paths, mode = sys.argv[1:]
+sys.path[:0] = [wheel, *json.loads(dependency_paths)]
+import harmony_client
+if not harmony_client.__file__.startswith(wheel + "/"):
+    raise SystemExit("Package check imported the source checkout instead of the wheel")
+if mode == "contracts":
+    from harmony_client.contracts import load_contracts
+    bundle = load_contracts()
+    if len(bundle["tools"]) != 32:
+        raise SystemExit("Packaged catalog must have 32 tools")
+    if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
+        raise SystemExit("Loading client contracts imported provisioning runtime modules")
+    print("Wheel contracts load independently of the provisioning application.")
+else:
+    sys.argv = ["harmony", mode]
+    runpy.run_module("harmony_client", run_name="__main__")
+"""
+    with tempfile.TemporaryDirectory(prefix="harmony-package-") as workdir:
+        for mode in ("contracts", "--help", "--version"):
+            result = subprocess.run(
+                [sys.executable, "-I", "-S", "-B", "-c", code, str(wheel.resolve()), json.dumps(dependencies), mode],
+                cwd=workdir,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+            )
+            if result.returncode:
+                raise ValueError(
+                    f"Wheel invocation failed for {mode}: {result.stderr.strip() or result.stdout.strip()}"
+                )
+            if mode == "--version" and result.stdout.strip() != f"harmony {version}":
+                raise ValueError("Packaged CLI version does not match project metadata")
+            if mode == "--help" and "usage: harmony" not in result.stdout:
+                raise ValueError("Packaged CLI help is missing")
+    print("Wheel metadata, 32-tool contracts, CLI help/version, and source archive are valid.")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, default=PROJECT_ROOT / "dist")
+    args = parser.parse_args()
+    try:
+        check_package(args.directory)
+    except (OSError, ValueError, KeyError, configparser.Error, tarfile.TarError, subprocess.TimeoutExpired) as exc:
+        parser.exit(1, f"Package check failed: {exc}\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

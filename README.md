@@ -1,0 +1,132 @@
+# Harmony voice-agent MCP and CLI
+
+A local MCP server and CLI for managing Harmony voice agents through the
+existing provisioning API. Both interfaces will share the same operations and
+user session.
+
+## Current implementation
+
+Phase 1 provides the Python package, `harmony --help` / `--version`, typed
+profiles/results/session interfaces, and bundled contracts for the existing
+**32 public tools**. The 45 private REST bindings support those tools and
+read-only onboarding preflight; they are not additional public tools.
+
+Interactive login, live API operations, MCP serving, complete agent creation,
+and marketplace packages arrive in subsequent phases. The selected design uses
+stdio between the harness and local process, HTTPS to Harmony, and one explicit
+browser login shared by MCP and CLI.
+
+## Development setup
+
+Prerequisites: Python 3.13, uv, and the organization's existing read access to
+the configured Artifactory Python index. Use the approved registry credential
+setup; credentials belong outside source files.
+
+From the project root:
+
+```bash
+uv sync --frozen --all-groups
+source .venv/bin/activate
+harmony --help
+harmony --version
+python -m harmony_client --version
+```
+
+`uv sync` creates or updates the root `.venv` and installs the project plus
+locked development tools. On Windows, activate with
+`.venv\Scripts\Activate.ps1`, or run commands through `uv run` without activating.
+If your approved credential setup exposes the UV index environment variables,
+this index is named `pypi`: `UV_INDEX_PYPI_USERNAME` and `UV_INDEX_PYPI_PASSWORD`.
+
+The package version is declared once in `pyproject.toml`; CLI output reads
+installed package metadata. Runtime dependencies will be added by their owning
+phases. Ruff and Pyright are development dependencies pinned to the versions
+already resolved in the provisioning API's lockfile.
+
+## Local quality checks
+
+After syncing:
+
+```bash
+uv run --frozen --no-sync ruff check .
+uv run --frozen --no-sync ruff format --check .
+uv run --frozen --no-sync pyright
+uv run --frozen --no-sync python scripts/check_contract.py
+uv build
+uv run --frozen --no-sync python scripts/check_package.py
+```
+
+For intentional formatting changes, run `uv run --frozen --no-sync ruff format .`.
+Update `uv.lock` with `uv lock` whenever declared dependencies change, then sync
+again. Generated `dist/`, `.venv/`, and local `markdown/` plans are gitignored.
+
+The contract check is offline by default. The package check inspects the wheel
+and source archive, then loads the wheel from an isolated working directory to
+check bundled contracts and CLI help/version. It uses locked dependencies from
+the current environment and disables editable-package startup; the imported
+client must come from the wheel. These Phase 1 checks require no API stack,
+browser login, reference checkout, or account mutations.
+
+Build outputs are a Python wheel and source archive in `dist/`. Self-contained
+downloadable executables belong to the later packaging phase.
+
+## Profiles and contracts
+
+Profile selection is defined as explicit name, then `HARMONY_PROFILE`, then the
+saved default, then `production`. An unknown selected profile fails rather than
+silently selecting production. Profile files contain public endpoints and OAuth
+application metadata; the session-provider interface reserves credentials for
+the later secure session implementation.
+
+Nonsecret configuration locations:
+
+| OS | Location |
+| --- | --- |
+| macOS | `~/Library/Application Support/Harmony/config.json` |
+| Windows | `%LOCALAPPDATA%\Harmony\config.json` |
+| Linux | `$XDG_CONFIG_HOME/harmony/config.json`, otherwise `~/.config/harmony/config.json` |
+
+Configuration types exist now; CLI profile editing and setup commands are added
+with their implementation phases.
+
+See [scripts/README.md](scripts/README.md) for contract regeneration and optional
+source-drift comparison. The installed client loads `operations.json` and
+`provenance.json` from its own package; it does not fetch OpenAPI at runtime.
+
+## CI and reference conventions
+
+`.github/workflows/quality.yml` runs on PR updates against any base branch,
+pushes to `main`, and manual dispatch. It syncs the lockfile, checks lint/format/
+types/contracts, builds and checks the package, and uploads short-lived GitHub
+review artifacts. It performs no package-registry publication or deployment.
+
+The workflow follows the validation sequence in Gizmo Shed's
+`.github/workflows/reusable-python-publish.yml`, with the existing voice-agent
+workflows as a reference for repository-owned CI and artifact uploads. The
+following fields/commands were compared when adapting it:
+
+| Concern | Existing reference | This repository |
+| --- | --- | --- |
+| Runner | `BW_RUNNER_GLORG_EKS_PROD_UBUNTU_2404_AMD64_XS` | Same organization runner variable |
+| Checkout | `actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0` | Same action pin |
+| Python | `actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405`, Python 3.13 | Same pin/version |
+| uv | `astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39`, Python 3.13 | Same pin/configuration |
+| Registry access | `Bandwidth/vault-provider-action@v1`, `identity-source: repo`, `readers` | Same action and inputs; same UV index credential variables |
+| Permissions | `contents: read`, `id-token: write` | Same effective job permissions; ID-token permission scoped to the quality job |
+| Sync | `uv sync --frozen --all-packages --all-groups` from `packages/python` | `uv sync --frozen --all-groups` from the root of this single package |
+| Lint/format | `uv run ruff check .`, `uv run ruff format --check .` | Same tools with `--frozen --no-sync` after the explicit sync |
+| Types | Reference workflow uses an isolated Pyright invocation; provisioning locks Pyright 1.1.414 | Run the locally locked Pyright 1.1.414 through uv so developer and CI tooling match |
+| Build | `uv build` with reader credentials and a runner temporary output path | Same build mechanism/credential variables; use ignored `dist/` for identical local and CI commands |
+| Artifacts | Existing voice-agent workflows use `actions/upload-artifact@v4` | Same action family for seven-day wheel/source review artifacts |
+
+Intentional adaptations: this is a single-package quality workflow, PRs can
+target earlier stacked branches, and superseded quality runs can be canceled.
+The reference's package publication jobs are not invoked. Ruff uses the
+provisioning rules/120-character setting, retaining the existing long-string
+exception; import-position exceptions apply only to developer scripts that
+bootstrap `src/`. Pyright uses the provisioning baseline `basic` mode and checks
+both `src/` and `scripts/` without suppressing missing imports.
+
+The organization runner variable and the repository's Vault reader identity
+must be available for a hosted CI run. This implementation introduces no runner
+infrastructure, registry credentials, IAM resources, or release pipeline.
