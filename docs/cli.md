@@ -29,6 +29,17 @@ harmony agents --profile local get '<agent-id>' --json
 harmony agents get '<agent-id>' --profile local --json
 ```
 
+## MCP stdio lifecycle
+
+```bash
+harmony --profile production mcp serve
+```
+
+This entry point reserves stdout for the MCP protocol and exits when its host
+closes stdin. It does not print a CLI result; --json is rejected. Initialization
+needs no login and starts no browser/API request. The current lifecycle does
+not yet advertise tools. See [MCP lifecycle](mcp.md) for scope and checks.
+
 ## Offline discovery
 
 ```bash

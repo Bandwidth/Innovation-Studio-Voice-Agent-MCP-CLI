@@ -55,6 +55,9 @@ def check_package(directory: Path) -> None:
             "docs/authentication.md",
             "docs/tool-parity.md",
             "docs/cli.md",
+            "docs/mcp.md",
+            "src/harmony_client/mcp/__init__.py",
+            "src/harmony_client/mcp/server.py",
             "tests/live-tests/test_shared_interface.py",
             "tests/live-tests/test_cli_interface.py",
             "tests/live-tests/_agent_creation.py",
@@ -119,6 +122,12 @@ elif mode == "operations":
     if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
         raise SystemExit("Loading client operations imported provisioning runtime modules")
     print("Wheel direct operations and workflow runners load independently of provisioning.")
+elif mode == "mcp-stdio":
+    from pathlib import Path
+    import harmony_client.config as configuration
+    configuration.config_path = lambda: Path("absent-harmony-config.json")
+    sys.argv = ["harmony", "--profile", "production", "mcp", "serve"]
+    runpy.run_module("harmony_client", run_name="__main__")
 else:
     sys.argv = ["harmony", *mode.split()]
     runpy.run_module("harmony_client", run_name="__main__")
@@ -136,11 +145,14 @@ else:
             "schema create_agent --json",
             "agents create-basic --help",
             "calls feedback set --help",
+            "mcp serve --help",
+            "mcp-stdio",
         ):
             result = subprocess.run(
                 [sys.executable, "-I", "-S", "-B", "-c", code, str(wheel.resolve()), json.dumps(dependencies), mode],
                 cwd=workdir,
                 capture_output=True,
+                input="",
                 text=True,
                 timeout=30,
                 check=False,
@@ -155,7 +167,9 @@ else:
                 raise ValueError("Packaged CLI help is missing")
             if mode == "auth status --help" and "--verify" not in result.stdout:
                 raise ValueError("Packaged auth status help is missing API verification")
-    print("Wheel metadata, 32-tool contracts, operation modules, CLI help/version, and source archive are valid.")
+            if mode == "mcp-stdio" and result.stdout:
+                raise ValueError("Packaged MCP EOF shutdown wrote non-protocol output to stdout")
+    print("Wheel metadata, 32-tool contracts, operation modules, CLI/MCP entry points, and source archive are valid.")
 
 
 def main() -> int:

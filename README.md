@@ -25,15 +25,29 @@ feedback/review with retained step results. See
 review, operation mappings, result behavior, and development acceptance limits.
 The CLI exposes all 32 operations through named commands using the same saved
 session. It accepts JSON argument files or explicit stdin and preserves partial
-and uncertain results in output and exit statuses. MCP serving, complete agent
-creation, and marketplace packages are not implemented yet. The selected MCP
-transport is local stdio with outbound HTTPS to Harmony.
+and uncertain results in output and exit statuses. The local MCP stdio lifecycle
+is available through `harmony mcp serve`; tool registration and dispatch are
+still pending. Complete agent creation and marketplace packages are not implemented yet. The MCP transport is local stdio
+with outbound HTTPS to Harmony.
 
 Discovery is available offline through `harmony tools list` and
 `harmony schema TOOL`. See the [CLI guide](docs/cli.md) for all command mappings,
 input examples, profiles, readiness, and failure semantics. The
 [manual live runners](tests/live-tests/README.md) exercise the same creation flow
 through shared Python operations and CLI commands.
+
+## MCP stdio lifecycle
+
+```bash
+harmony --profile production mcp serve
+```
+
+A host connects to this process over stdin/stdout. The current server supports
+protocol startup and shutdown but does not advertise tools yet. Startup creates
+the shared session/client objects without reading credentials, opening a browser,
+or calling the API. Stdout carries only MCP protocol traffic; diagnostics go to
+stderr. See
+[MCP lifecycle](docs/mcp.md) for the current boundary and checks.
 
 ## Business commands
 
