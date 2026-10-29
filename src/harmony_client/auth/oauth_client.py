@@ -271,7 +271,7 @@ class OAuthClient:
             ) from None
 
     async def revoke(self, refresh_token: str) -> bool:
-        """Attempt public-client revocation after local deletion; never retry."""
+        """Attempt public-client refresh-token revocation; never retry."""
         if not self._profile.client_id:
             return False
         async with self.http_client() as http:

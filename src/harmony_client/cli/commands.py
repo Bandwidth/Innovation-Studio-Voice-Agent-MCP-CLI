@@ -1,6 +1,8 @@
 """Authentication commands using the shared session and provisioning clients."""
 
+import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -87,7 +89,15 @@ class AuthCommands:
                     )
                 data["api_verified"] = True
             if login is not None:
-                await self._sessions.save_login(login)
+                try:
+                    await self._sessions.save_login(login)
+                except Exception:
+                    # Revoke the unsaved login without touching an older stored session.
+                    if login.refresh_token is not None:
+                        with suppress(Exception):
+                            async with asyncio.timeout(30):
+                                await self._oauth.revoke(login.refresh_token)
+                    raise
                 data["session_saved"] = True
             return OperationResult(_operation(command), ResultStatus.COMPLETE, data=data)
         except ClientError as error:

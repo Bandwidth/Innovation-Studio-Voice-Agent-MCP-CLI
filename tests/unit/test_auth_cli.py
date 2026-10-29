@@ -1,6 +1,7 @@
 """Authentication commands, account-scoped API checks, and safe CLI output."""
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
 from pathlib import Path
@@ -88,6 +89,54 @@ async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_pa
     assert status.ok and len(requests) == 1 and oauth.logins == 1
     assert (await second.run("status", verify=True)).ok
     assert len(requests) == 2 and oauth.logins == 1
+
+
+@pytest.mark.parametrize("command", ["setup", "login"])
+@pytest.mark.parametrize("cleanup", ["succeeded", "unsupported", "failed", "no_refresh_token"])
+async def test_failed_credential_save_revokes_only_new_login_and_preserves_original_error(
+    key: RSAKey, tmp_path: Path, command: str, cleanup: str, monkeypatch
+) -> None:
+    env, verifier, store, oauth = dependencies(key, tmp_path)
+    previous = StoredCredentials(
+        env.access_token(), "old-refresh-token", "user-1", datetime.now(UTC) + timedelta(hours=1), env.profile.scopes
+    )
+    store.write(env.profile, previous)
+    login = replace(await oauth.login(), refresh_token=None if cleanup == "no_refresh_token" else "new-refresh-token")
+    failure = ClientError(ErrorCode.AUTHENTICATION_UNAVAILABLE, "Could not store Harmony credentials.")
+    revoked = []
+
+    async def sign_in(*, timeout=180):
+        return login
+
+    def fail_write(*args):
+        raise failure
+
+    async def revoke(token):
+        revoked.append(token)
+        if cleanup == "failed":
+            raise RuntimeError("private-revocation-detail")
+        return cleanup == "succeeded"
+
+    monkeypatch.setattr(oauth, "login", sign_in)
+    monkeypatch.setattr(oauth, "revoke", revoke)
+    monkeypatch.setattr(store, "write", fail_write)
+    commands = AuthCommands(
+        env.profile,
+        store=store,
+        verifier=verifier,
+        oauth_client=oauth,
+        api_transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"items": [], "next_cursor": None})),
+    )
+    result = await commands.run(command)
+    assert not result.ok and result.error is failure
+    assert (
+        isinstance(result.data, dict) and result.data["session_saved"] is False and result.data["api_verified"] is True
+    )
+    assert revoked == ([] if cleanup == "no_refresh_token" else ["new-refresh-token"])
+    assert store.read(env.profile) == previous
+    assert "new-refresh-token" not in json.dumps(result.as_dict()) and "private-revocation-detail" not in json.dumps(
+        result.as_dict()
+    )
 
 
 @pytest.mark.parametrize(
