@@ -320,6 +320,8 @@ class _Workflow:
                     outcome_unknown=step.result.has_unknown_outcome,
                     error=step.result.error,
                     expected_absence=step.expected_absence,
+                    request_event_id=step.result.request_event_id,
+                    request_id=step.result.request_id,
                 )
                 for step in self.steps
             ),

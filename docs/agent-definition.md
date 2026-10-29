@@ -131,8 +131,14 @@ The result includes:
 - `resources`: known agent/knowledge IDs and ordered skill/FAQ IDs with their
   zero-based input indexes. Each skill also records whether creation was requested
   or an existing skill was reused; step outcomes remain authoritative.
+- FAQ IDs are opaque strings preserved exactly as returned by the API. Use the
+  returned ID directly for removal or replacement; do not convert it to a UUID.
 - `steps`, `event_ids`, and request correlation; accepted, pending, failed, and
   unattempted step names, plus unattempted FAQ/skill input indexes.
+- Each attempted step retains its available outbound `request_event_id` and
+  `request_id`, including a write interrupted by the workflow deadline. The
+  aggregate request event ID remains the first invocation ID; backend event IDs
+  remain separate. Use the uncertain step's correlation when investigating it.
 - A bounded final agent projection summary and ordinary follow-up tool names.
   Submitted configurations, validation echoes, and credentials are not returned.
 

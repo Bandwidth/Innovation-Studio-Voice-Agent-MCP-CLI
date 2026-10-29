@@ -4,6 +4,13 @@ Sign in explicitly through the normal Harmony browser flow. The local CLI and
 MCP process share the resulting session through the OS credential store. Users
 do not create API keys, copy tokens, or provide credentials to the model.
 
+A fresh production installation can run `harmony setup` immediately. It includes
+the existing public client registration `16241ecd-041b-4dd2-8526-9896c555e7fb`,
+the `openid` and `profile` scopes, production endpoints, and the registered
+`http://127.0.0.1:8765/callback` redirect. These are public application settings,
+not user credentials or a client secret. Existing explicit profile settings
+continue to override these defaults without rewriting the configuration file.
+
 ## Commands
 
 Run these from the repository root with `uv run --frozen harmony`, or use
@@ -57,9 +64,9 @@ user's Harmony service roles and the client's permission restrictions/mappings.
 
 ## Developer configuration
 
-The current source defaults contain the production URLs but no guessed client
-ID or scope set. Configure the registered application in the OS-specific
-nonsecret configuration file:
+Production users do not need a configuration file for the bundled registration.
+For another environment or an explicitly approved registration/scope override,
+use the OS-specific nonsecret configuration file:
 
 | OS | File |
 | --- | --- |
@@ -67,24 +74,25 @@ nonsecret configuration file:
 | Windows | `%LOCALAPPDATA%\Harmony\config.json` |
 | Linux | `$XDG_CONFIG_HOME/harmony/config.json`, defaulting to `~/.config/harmony/config.json` |
 
-Create the parent directory if needed. For production:
+Create the parent directory if needed. An explicit production override is:
 
 ```json
 {
   "default_profile": "production",
   "profiles": {
     "production": {
-      "client_id": "<registered-public-client-id>",
-      "scopes": ["openid", "profile", "offline_access"],
+      "client_id": "16241ecd-041b-4dd2-8526-9896c555e7fb",
+      "scopes": ["openid", "profile"],
       "callback_url": "http://127.0.0.1:8765/callback"
     }
   }
 }
 ```
 
-Only include scopes approved for that client. If refresh access is not enabled,
-use `openid` and `profile` without `offline_access`; another login is needed after the access
-token expires.
+Only include scopes approved for that client. Add `offline_access` only when
+approved and needed by the existing service's refresh policy. The default scope
+set matches the existing working production profile; refresh remains conditional
+on credentials actually issued by the service.
 
 For an auth-enabled local REST stack, add a `local` entry under `profiles`:
 
@@ -124,12 +132,29 @@ Only after verification succeeds is the new session saved. A failed sign-in or
 API check leaves an existing saved session unchanged. If secure storage fails,
 the command fails rather than saving credentials to a file.
 
+Failures after a verified login but before persistence attempt bounded,
+best-effort revocation of the new refresh credential. The session manager owns
+cleanup once persistence begins, so a cancelled caller does not revoke a
+successfully saved credential. A failed save after successful refresh similarly
+attempts to revoke the newly rotated credential and never replays the old one.
+Cleanup failures preserve the original operation error. Refresh revocation does
+not guarantee immediate invalidation of an already issued access JWT.
+
 ## Session and output behavior
 
 Native storage uses macOS Keychain, Windows Credential Manager, or Linux Secret
 Service. OS access may require approval or unlocking. Credentials are bound to
 the complete profile, so changes to endpoints, client ID, scopes, or callback
 select a different saved session.
+
+On macOS, replacement uses `SecItemUpdate` and inserts only when the item is
+absent. This preserves an existing item when an update fails, instead of deleting
+it first. Reads/deletes still use the selected native keyring backend. Windows
+transactions additionally hold a service-wide cross-process lock because its
+keyring backend migrates a shared service slot across profile usernames. The
+stored service/username format is unchanged, so existing saved sessions need no
+migration. A concurrently running older Windows client does not take the new
+service lock; close older CLI/MCP processes before using the updated Windows build.
 
 CLI and MCP requests reread the shared session. Refresh starts near access-token
 expiry when a refresh token exists. Cross-process locks protect rotation and

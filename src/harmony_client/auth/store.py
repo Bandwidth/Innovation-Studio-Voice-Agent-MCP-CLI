@@ -5,11 +5,12 @@ import importlib
 import json
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from ctypes import c_long, c_void_p
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 from filelock import AsyncFileLock, Timeout
 
@@ -25,6 +26,57 @@ class PasswordBackend(Protocol):
     def get_password(self, service: str, username: str) -> str | None: ...
     def set_password(self, service: str, username: str, password: str) -> None: ...
     def delete_password(self, service: str, username: str) -> None: ...
+
+
+class _MacOSKeyring:
+    """Keep the native keyring reader/deleter, replacing destructive writes."""
+
+    def __init__(self, backend: PasswordBackend, api: Any) -> None:
+        self._backend = backend
+        self._api = api
+        self._update = api._sec.SecItemUpdate
+        self._update.argtypes = (c_void_p, c_void_p)
+        self._update.restype = api.OS_status
+        self._release = api._found.CFRelease
+        self._release.argtypes = (c_void_p,)
+        self._release.restype = None
+        self._data_create = api._found.CFDataCreate
+        self._data_create.argtypes = (c_void_p, c_void_p, c_long)
+        self._data_create.restype = c_void_p
+
+    def get_password(self, service: str, username: str) -> str | None:
+        return self._backend.get_password(service, username)
+
+    def delete_password(self, service: str, username: str) -> None:
+        self._backend.delete_password(service, username)
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        api = self._api
+        attributes = {
+            "kSecClass": api.k_("kSecClassGenericPassword"),
+            "kSecAttrService": service,
+            "kSecAttrAccount": username,
+        }
+        encoded = password.encode("utf-8")
+        payload = c_void_p(self._data_create(None, encoded, len(encoded)))
+        if not payload:
+            raise RuntimeError("Could not prepare the keychain value.")
+        queries = []
+        try:
+            query = api.create_query(**attributes)
+            queries.append(query)
+            changes = api.create_query(kSecValueData=payload)
+            queries.append(changes)
+            status = self._update(query, changes)
+            if status == api.error.item_not_found:
+                insertion = api.create_query(**attributes, kSecValueData=payload)
+                queries.append(insertion)
+                status = api.SecItemAdd(insertion, None)
+            api.Error.raise_for_status(status)
+        finally:
+            for query in reversed(queries):
+                self._release(query)
+            self._release(payload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +121,8 @@ class CredentialStore:
             backend = getattr(importlib.import_module(module), name)()
             if backend.priority <= 0:
                 raise RuntimeError("Native credential storage is unavailable.")
+            if sys.platform == "darwin":
+                backend = _MacOSKeyring(backend, importlib.import_module("keyring.backends.macOS.api"))
             self._backend = backend
         return self._backend
 
@@ -138,10 +192,13 @@ class CredentialStore:
         try:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Use a fresh lock per task; retain its inode for waiting processes.
-            lock = AsyncFileLock(
-                str(directory / f"{profile_key(profile)}.lock"), timeout=40, mode=0o600, fallback_to_soft=False
-            )
-            async with lock:
+            async with AsyncExitStack() as locks:
+                # WinVault migrates a shared service slot even for different usernames.
+                names = ([_SERVICE + ".lock"] if sys.platform == "win32" else []) + [f"{profile_key(profile)}.lock"]
+                for name in names:
+                    await locks.enter_async_context(
+                        AsyncFileLock(str(directory / name), timeout=40, mode=0o600, fallback_to_soft=False)
+                    )
                 yield
         except Timeout:
             raise ClientError(

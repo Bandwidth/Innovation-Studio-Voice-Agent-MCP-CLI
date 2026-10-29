@@ -189,6 +189,11 @@ Nonsecret configuration locations:
 Configure profiles in this file, then run `harmony --profile NAME setup`.
 The CLI selects profiles without rewriting the configuration file.
 
+Fresh production installs already include the approved public client ID,
+`openid`/`profile` scopes, and loopback callback. Run `harmony setup` directly;
+profile files are needed for overrides or other environments. User credentials
+remain in the OS credential store.
+
 See [scripts/README.md](scripts/README.md) for contract regeneration and optional
 source-drift comparison. The installed client loads `operations.json` and
 `provenance.json` from its own package; it does not fetch OpenAPI at runtime.

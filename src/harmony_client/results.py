@@ -116,10 +116,12 @@ class OperationStep:
     outcome_unknown: bool = False
     error: ClientError | None = None
     expected_absence: bool = False
+    request_event_id: str | None = None
+    request_id: str | None = None
 
     def as_dict(self) -> dict[str, JsonValue]:
         result: dict[str, JsonValue] = {"name": self.name, "status": self.status.value}
-        for key in ("status_code", "resource_id", "input_index"):
+        for key in ("status_code", "resource_id", "input_index", "request_event_id", "request_id"):
             value = getattr(self, key)
             if value is not None:
                 result[key] = value

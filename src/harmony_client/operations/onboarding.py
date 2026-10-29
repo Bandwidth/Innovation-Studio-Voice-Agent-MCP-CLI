@@ -238,6 +238,7 @@ class _Creation:
         self.writes: set[str] = set()
         self.resources: dict[str, JsonValue] = {"skills": [], "faqs": []}
         self.current: str | None = None
+        self.request_start = invocation.request_count
         self.in_flight_write = False
         self.agent_id: str | None = None
         self.knowledge_id: str | None = None
@@ -269,6 +270,7 @@ class _Creation:
 
     async def start(self, name: str) -> None:
         self.current = name
+        self.request_start = self.invocation.request_count
         if self.invocation.progress is not None:
             # A disconnected progress listener must not alter accepted writes.
             with suppress(Exception):
@@ -289,6 +291,8 @@ class _Creation:
             self.steps[name].input_index,
             result.has_unknown_outcome,
             result.error,
+            request_event_id=result.request_event_id,
+            request_id=result.request_id,
         )
         if not result.ok:
             # Even a failed/uncertain response can identify resources already created.
@@ -301,7 +305,8 @@ class _Creation:
                     self.resources["knowledge_base_id"] = self.knowledge_id
                 elif operation in {"create_knowledge_chunk", "create_and_attach_skill"}:
                     field = "chunk_id" if operation == "create_knowledge_chunk" else "skill_id"
-                    identifier = self.identifier(result, field, "resource_id", "id")
+                    extract = self.chunk_identifier if field == "chunk_id" else self.identifier
+                    identifier = extract(result, field, "resource_id", "id")
                     resource: dict[str, JsonValue] = {"input_index": self.steps[name].input_index, field: identifier}
                     if field == "skill_id":
                         resource["created"] = True
@@ -343,6 +348,8 @@ class _Creation:
             resource_id=identifier,
             status_code=observation.last_result.status_code if observation.last_result is not None else None,
             error=error,
+            request_event_id=observation.last_result.request_event_id if observation.last_result is not None else None,
+            request_id=observation.last_result.request_id if observation.last_result is not None else None,
         )
         if observation.ready and operation == "get_agent" and observation.last_result is not None:
             resource = cast(dict[str, JsonValue], observation.last_result.data)
@@ -352,6 +359,18 @@ class _Creation:
                 if key in resource
             }
         return observation.ready
+
+    @staticmethod
+    def chunk_identifier(result: OperationResult, *fields: str) -> str:
+        body = result.data if isinstance(result.data, dict) else {}
+        for field in fields:
+            value = body.get(field)
+            if isinstance(value, str) and value.strip():
+                return value
+        raise ClientError(
+            ErrorCode.OUTCOME_UNKNOWN,
+            "Creation did not return a usable FAQ ID. Inspect current state before another write.",
+        )
 
     @staticmethod
     def identifier(result: OperationResult, *fields: str) -> str:
@@ -425,7 +444,7 @@ class _Creation:
                 )
                 if not created.ok:
                     return self.finish()
-                chunk_id = self.identifier(created, "chunk_id", "resource_id", "id")
+                chunk_id = self.chunk_identifier(created, "chunk_id", "resource_id", "id")
                 cast(list[JsonValue], self.resources["faqs"]).append({"input_index": index, "chunk_id": chunk_id})
 
         for index, item in enumerate(self.skills):
@@ -592,6 +611,10 @@ async def create_definition(
                 flow.steps[flow.current],
                 status=ResultStatus.OUTCOME_UNKNOWN if flow.in_flight_write else ResultStatus.PENDING,
                 outcome_unknown=flow.in_flight_write,
+                request_event_id=invocation.last_request_event_id
+                if invocation.request_count > flow.request_start
+                else None,
+                request_id=invocation.request_id,
                 error=ClientError(
                     ErrorCode.OUTCOME_UNKNOWN,
                     "The deadline expired during a write. Inspect current state before another write.",
@@ -616,6 +639,10 @@ async def create_definition(
                 flow.steps[flow.current],
                 status=ResultStatus.OUTCOME_UNKNOWN if flow.in_flight_write else ResultStatus.FAILED,
                 outcome_unknown=flow.in_flight_write,
+                request_event_id=invocation.last_request_event_id
+                if invocation.request_count > flow.request_start
+                else None,
+                request_id=invocation.request_id,
             )
         return flow.finish(
             ClientError(
