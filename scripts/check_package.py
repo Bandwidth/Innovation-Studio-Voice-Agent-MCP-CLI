@@ -148,6 +148,7 @@ elif mode == "mcp-tools":
     from harmony_client.contracts import load_contracts
     from harmony_client.mcp.tools import MCPTools
     from harmony_client.operations import OPERATION_HANDLERS
+    from harmony_client.contracts.agent_definition import public_input_schema
     from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
     from harmony_client.cli.commands import _HANDLERS
     from harmony_client.config import Profile
@@ -161,7 +162,7 @@ elif mode == "mcp-tools":
     if not instructions or "harmony --profile production setup" not in instructions:
         raise SystemExit("Packaged MCP server is missing selected-profile setup instructions")
     for name, tool in tools.items():
-        if tool.input_schema != load_contracts()["tools"][name]["input_schema"]:
+        if tool.input_schema != public_input_schema(name):
             raise SystemExit("Packaged MCP schema differs from the bundled contract")
         if tool.output_schema is None or tool.annotations is None:
             raise SystemExit("Packaged MCP tools must declare result schemas and annotations")
@@ -190,6 +191,7 @@ else:
             "schema agent-definition --json",
             "agents validate --help",
             "agents create-basic --help",
+            "agents create --help",
             "calls feedback set --help",
             "mcp serve --help",
             "mcp-tools",

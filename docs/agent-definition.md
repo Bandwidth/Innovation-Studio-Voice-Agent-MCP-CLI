@@ -1,9 +1,9 @@
-# Complete-agent definition and preflight
+# Complete-agent creation
 
 A versioned JSON document describes base agent settings, ordered skills, and
-an optional knowledge base. Local validation and explicit online preflight are
-available. Complete submission/orchestration is not exposed yet; `create_agent`
-and `agents create-basic` retain their existing primitive behavior.
+an optional knowledge base. The CLI and MCP submit it through the same sequential
+workflow. `agents create-basic` and flat MCP `create_agent` arguments retain their
+primitive behavior and write-only permission requirement.
 
 ## Commands
 
@@ -11,6 +11,7 @@ and `agents create-basic` retain their existing primitive behavior.
 harmony schema agent-definition
 harmony agents validate --file examples/jenny.json --json
 harmony agents validate --file examples/jenny.json --online --profile production --json
+harmony agents create --file examples/jenny.json --profile production --json
 ```
 
 Local validation needs no login, profile configuration, or network access. Use
@@ -21,7 +22,12 @@ complete creation workflow. It creates no account resources.
 Successful validation and returned preflight results include
 `configuration_submitted: false`. A successful online
 result means the performed checks passed at that moment; it does not reserve
-resources, guarantee submission, or allocate a phone number.
+resources, guarantee submission, or allocate a phone number. Creation repeats
+preflight before its first write; a separate validation command is optional.
+
+For MCP, call the existing `create_agent` tool with `{"definition": DOCUMENT}`.
+Supply only that property; do not mix it with primitive agent fields. The CLI
+creation file contains DOCUMENT directly, without the `definition` wrapper.
 
 ## Document
 
@@ -84,6 +90,63 @@ that policy, prove live calendar/provider access, or reproduce every custom
 agent validator. Those remain authoritative during submission. Referenced
 resources may also change after preflight.
 
+## Submission and progress
+
+```mermaid
+flowchart TD
+    INPUT["CLI file or MCP definition"] --> PREFLIGHT["Validate and preflight"]
+    PREFLIGHT --> AGENT["Create agent and observe projection"]
+    AGENT --> KB["Create or reuse knowledge base; attach and observe"]
+    KB --> FAQ["Add new FAQs sequentially"]
+    FAQ --> SKILLS["Create or attach skills sequentially; observe each attachment"]
+    SKILLS --> FINAL["Read final agent; return retained progress"]
+    FINAL --> ACTIVATE["Optional separate go-live action"]
+```
+
+Knowledge and skills are optional. Reusing knowledge leaves its FAQ contents
+unchanged. Each attachment waits for the requested IDs to appear in the agent
+projection; a preexisting `ready` status alone does not confirm the change.
+Existing skill attachment uses a replacement list retaining the preceding observed
+attachments. These are sequential requests, not an atomic transaction across
+resources; concurrent external edits can still race a replacement list.
+
+The workflow uses the existing REST bindings, permission checks, Invocation,
+workflow step handling, and projection poller. It requires read and write before
+preflight and rechecks both on every subsequent write and projection read. It
+uses the normal shared session; no new login path or backend route is involved.
+
+CLI step progress goes to stderr; MCP progress uses request progress notifications
+when requested by the host. The workflow has a five-minute total deadline,
+including preflight and requests; each prerequisite poll is bounded to 30 seconds.
+Host cancellation can end the request sooner. Cancellation is not a rollback;
+inspect resources before repeating writes.
+
+The result includes:
+
+- `configuration_submitted`: every planned configuration write was accepted.
+  This can be true while projection/indexing is pending or final verification fails.
+- `resources`: known agent/knowledge IDs and ordered skill/FAQ IDs with their
+  zero-based input indexes. Each skill also records whether creation was requested
+  or an existing skill was reused; step outcomes remain authoritative.
+- `steps`, `event_ids`, and request correlation; accepted, pending, failed, and
+  unattempted step names, plus unattempted FAQ/skill input indexes.
+- A bounded final agent projection summary and ordinary follow-up tool names.
+  Submitted configurations, validation echoes, and credentials are not returned.
+
+An accepted full submission returns `pending`, not a claim that the agent is
+call-ready or every FAQ has finished indexing. A prerequisite projection timeout
+returns `incomplete` and stops dependent writes. A later failure returns
+`partial_failure` when earlier writes were accepted. A lost mutation response
+sets `outcome_unknown`; the request is never automatically repeated. A deadline
+expiring during a write is also unknown.
+
+Created resources are retained. Read the returned IDs, inspect `list_faqs` and
+skill/agent reads, then use `update_agent`, `add_agent_skill`, or `add_faq` for
+missing configuration. If the initial creation response was lost, use
+`find_agents` before another creation attempt. There is no rollback or resume
+command. Phone allocation/activation requires the separate explicit
+`go_live_agent` tool or `harmony agents go-live` command.
+
 ## Contract ownership
 
 `contracts/agent-definition.schema.json` is derived from the checked-in REST
@@ -93,8 +156,8 @@ bundle and its provenance remain unchanged.
 
 The shared creation-input parser supports either flat primitive arguments or
 an exclusive `definition` wrapper, with write-only permission requirements for
-primitive mode and read/write requirements for complete mode. Its combined
-schema is prepared for the complete execution path. The live MCP input and CLI
-creation command continue advertising primitive creation until that path is
-wired; no additional MCP tool is introduced. Offline `schema agent-definition`
-is a CLI utility, not a 33rd tool.
+primitive mode and read/write requirements for complete mode. MCP and
+`harmony schema create_agent` advertise this combined local schema. The CLI
+`create-basic` fields still use the primitive schema, and `agents create --file`
+uses the standalone definition schema. No additional MCP tool is introduced.
+Offline `schema agent-definition` is a CLI utility, not a 33rd tool.

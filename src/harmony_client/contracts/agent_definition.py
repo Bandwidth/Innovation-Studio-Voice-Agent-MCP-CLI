@@ -130,6 +130,10 @@ def validate_agent_definition(value: object) -> dict[str, JsonValue]:
 def create_agent_input_schema() -> dict[str, Any]:
     primitive = deepcopy(load_contracts()["tools"]["create_agent"]["input_schema"])
     definition = load_agent_definition_schema()
+    definition["description"] = (
+        "Create complete configuration; requires harmony:read and harmony:write. "
+        "Use this property alone. Activation and phone allocation are separate."
+    )
     components = primitive.setdefault("$defs", {})
     for key, value in definition.pop("$defs").items():
         if key in components and components[key] != value:
@@ -159,3 +163,8 @@ def parse_create_agent_input(arguments: object) -> CreateAgentInput:
     if "definition" in supplied:
         return CreateAgentInput("complete", validate_agent_definition(supplied["definition"]))
     return CreateAgentInput("primitive", supplied)
+
+
+def public_input_schema(name: str) -> dict[str, Any]:
+    """Overlay local creation modes without changing the exported REST snapshot."""
+    return create_agent_input_schema() if name == "create_agent" else load_contracts()["tools"][name]["input_schema"]

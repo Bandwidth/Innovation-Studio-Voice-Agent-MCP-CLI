@@ -9,15 +9,18 @@ from typing import cast
 
 import httpx
 
-from harmony_client.api.client import ProvisioningClient
+from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.auth.manager import SessionManager, SessionStatus
 from harmony_client.auth.oauth_client import OAuthClient
 from harmony_client.auth.policy import has_tool_permission
 from harmony_client.auth.session import AccessTokenVerifier, UserSession, UserSessionProvider
 from harmony_client.auth.store import CredentialStore
 from harmony_client.config import Profile
-from harmony_client.contracts import load_contracts
-from harmony_client.contracts.agent_definition import load_agent_definition_schema, validate_agent_definition
+from harmony_client.contracts.agent_definition import (
+    load_agent_definition_schema,
+    public_input_schema,
+    validate_agent_definition,
+)
 from harmony_client.operations import OPERATION_HANDLERS as _HANDLERS
 from harmony_client.operations import OperationContext
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
@@ -90,11 +93,11 @@ class DiscoveryCommands:
             return OperationResult(
                 command, ResultStatus.COMPLETE, data={"tool": tool, "input_schema": load_agent_definition_schema()}
             )
-        if command == "schema" and tool in PUBLIC_TOOLS_BY_NAME:
+        if command == "schema" and tool is not None and tool in PUBLIC_TOOLS_BY_NAME:
             return OperationResult(
                 command,
                 ResultStatus.COMPLETE,
-                data={"tool": tool, "input_schema": load_contracts()["tools"][tool]["input_schema"]},
+                data={"tool": tool, "input_schema": public_input_schema(tool)},
             )
         return OperationResult(
             command,
@@ -157,8 +160,14 @@ class OperationCommands:
             )
         sessions = self._sessions if self._sessions is not None else SessionManager(self._profile)
         self._progress(f"Running Harmony operation: {operation}")
+
+        async def report(message: str) -> None:
+            self._progress(f"Harmony creation: {message}")
+
         async with ProvisioningClient(self._profile, sessions, transport=self._transport) as client:
-            return await _HANDLERS[operation](OperationContext(client), arguments)
+            return await _HANDLERS[operation](
+                OperationContext(client), arguments, invocation=Invocation(progress=report)
+            )
 
 
 @dataclass(frozen=True, slots=True)

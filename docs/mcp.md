@@ -105,6 +105,15 @@ input schemas. Each tool declares its description, annotations, required Harmony
 permissions, category, and shared result schema. No OpenAPI fetch or provisioning
 application import is needed. Private REST bindings are not public tools.
 
+`create_agent` accepts either flat primitive fields or an exclusive `definition`
+object. Its combined local schema extends the exported primitive schema without
+changing the REST snapshot or adding a tool. Primitive mode needs write; complete
+mode checks both read and write before any request and at each API step. Discovery
+keeps the tool visible to write-only users for primitive creation. See
+[Agent definitions](agent-definition.md) for the document, execution sequence,
+deadline, and retained partial progress. Hosts that request progress receive step
+notifications. Complete creation never allocates a number or activates the agent.
+
 `tools/list` obtains the current verified session and returns the tools allowed
 by its exact grants. The complete authorized catalog has 32 names. Grants such
 as `harmony:admin` do not implicitly replace `harmony:read` or `harmony:write`.

@@ -24,6 +24,11 @@ def server_instructions(profile: Profile) -> str:
             "Permission changes and logout apply to subsequent requests. A previously listed tool does not "
             "grant permission to call it. An insufficient-permissions error is distinct from missing login; "
             "signing in again does not itself add account permissions.",
+            "create_agent accepts either its primitive fields (harmony:write) or an exclusive definition "
+            "object (harmony:read and harmony:write). A complete definition configures the agent, ordered "
+            "new/existing skills, and an optional new/existing knowledge base with FAQs. Read its schema. "
+            "configuration_submitted reports acceptance, not call readiness. Partial results retain IDs and "
+            "unattempted indexes; use ordinary update/add tools to complete them. Activation is separate.",
             "Prefer workflow tools for going live, pausing, inspecting calls, or replacing FAQs. "
             "Results contain structuredContent with status, data, resource/event IDs, and retained steps, "
             "plus a text summary and JSON fallback. Accepted or pending means submitted, not ready; "

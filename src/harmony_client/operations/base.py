@@ -1,7 +1,7 @@
 """Public validation, permission-checked execution, and operation results."""
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
@@ -56,6 +56,25 @@ class OperationContext:
         from harmony_client.operations.onboarding import preflight_definition
 
         return await preflight_definition(self._client, document, invocation=invocation)
+
+    async def create_agent(
+        self, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+    ) -> OperationResult:
+        from harmony_client.contracts.agent_definition import parse_create_agent_input
+        from harmony_client.operations.onboarding import create_definition
+
+        context = invocation if invocation is not None else Invocation()
+        try:
+            supplied = parse_create_agent_input(arguments)
+        except ClientError as error:
+            return _from_api(
+                "create_agent",
+                client_error_result(error, event_id=str(context.event_id), request_id=context.request_id),
+                error=error,
+            )
+        if supplied.mode == "primitive":
+            return await self.execute_direct("create_agent", supplied.payload, invocation=context)
+        return await create_definition(self._client, supplied.payload, invocation=context)
 
     async def execute_direct(
         self,
@@ -139,13 +158,23 @@ class _WorkflowStep:
 
 class _Workflow:
     def __init__(
-        self, client: ProvisioningClient[Principal], name: str, invocation: Invocation, read_only: Mapping[str, bool]
+        self,
+        client: ProvisioningClient[Principal],
+        name: str,
+        invocation: Invocation,
+        read_only: Mapping[str, bool],
+        *,
+        allowed_operations: Collection[str] | None = None,
+        authorize: Callable[[Principal], None] | None = None,
     ) -> None:
         self._client = client
         self.name = name
         self.invocation = invocation
         spec = PUBLIC_TOOLS_BY_NAME[name]
         self._allowed = frozenset(WORKFLOW_OPERATIONS[spec.workflow]) if spec.workflow is not None else frozenset()
+        if allowed_operations is not None:
+            self._allowed = frozenset(allowed_operations)
+        self._authorize = authorize
         self._mutation = not spec.annotations.read_only_hint
         self._read_only = read_only
         self.steps: list[_WorkflowStep] = []
@@ -157,6 +186,8 @@ class _Workflow:
     async def authorize(self) -> None:
         def check(principal: Principal) -> None:
             require_tool_permissions(principal, self.name)
+            if self._authorize is not None:
+                self._authorize(principal)
 
         await self._client.check_session(check)
 
@@ -179,6 +210,8 @@ class _Workflow:
 
         def authorize(principal: Principal) -> None:
             require_tool_permissions(principal, self.name)
+            if self._authorize is not None:
+                self._authorize(principal)
 
         response = await self._client.execute(operation, arguments, self.invocation, authorize=authorize)
         result = _from_api(operation, response)

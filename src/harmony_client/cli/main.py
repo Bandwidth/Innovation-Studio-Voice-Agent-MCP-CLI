@@ -108,6 +108,11 @@ def _build_parser() -> _Parser:
         help="Also check permissions, references, and skill configs through read-only APIs",
     )
     validate.set_defaults(definition_validation=True)
+    create = branches[("agents",)].add_parser(
+        "create", parents=[common], help="Create a complete configuration from an agent definition"
+    )
+    create.add_argument("--file", required=True, metavar="PATH", help="Definition JSON; use '-' to read stdin")
+    create.set_defaults(operation="create_agent", definition_creation=True)
     return parser
 
 
@@ -272,6 +277,8 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         from harmony_client.cli.input import load_arguments, merge_arguments
 
         arguments = load_arguments(getattr(args, "file", None))
+        if getattr(args, "definition_creation", False):
+            return await OperationCommands(profile, progress=progress).run("create_agent", {"definition": arguments})
         supplied = [
             (name, getattr(args, f"argument_{name}"))
             for name in args.operation_fields
@@ -281,6 +288,10 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         if positional is not None and hasattr(args, f"positional_{positional}"):
             supplied.append((positional, getattr(args, f"positional_{positional}")))
         arguments = merge_arguments(arguments, supplied)
+        if args.operation == "create_agent" and "definition" in arguments:
+            raise ClientError(
+                ErrorCode.INVALID_ARGUMENTS, "Use 'harmony agents create --file PATH' for complete definitions."
+            )
         return await OperationCommands(profile, progress=progress).run(args.operation, arguments)
 
     command = "setup" if args.command == "setup" else args.auth_command

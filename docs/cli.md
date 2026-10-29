@@ -156,8 +156,10 @@ harmony agents get '<agent-id>' --json
 
 Read the knowledge base and agent until their projected status is ready before
 dependent writes. `agents types` supplies current type/variable metadata.
-`create-basic` accepts primitive agent fields; complete-definition `agents create`
-is not implemented yet.
+`create-basic` accepts primitive agent fields. `agents create --file` accepts
+a complete definition and runs preflight, creation, attachments, and FAQs through
+the shared workflow. It requires both read and write; primitive creation still
+requires only write. Phone allocation remains separate.
 
 Complete-definition validation is available separately:
 
@@ -165,6 +167,7 @@ Complete-definition validation is available separately:
 harmony schema agent-definition
 harmony agents validate --file examples/jenny.json --json
 harmony agents validate --file examples/jenny.json --online --profile production --json
+harmony agents create --file examples/jenny.json --profile production --json
 ```
 
 The first two commands work offline without a session or profile configuration.
@@ -172,6 +175,13 @@ The first two commands work offline without a session or profile configuration.
 it requires both read and write permissions for the intended complete creation.
 It does not submit the configuration. Use `--file -` to validate JSON from stdin.
 See [Agent definitions](agent-definition.md) for supported fields and preflight limits.
+
+The creation file is the definition itself, without an MCP `definition` wrapper.
+`--file -` also supports creation from stdin. Progress goes to stderr, while
+`--json` stdout retains one result envelope with known IDs, unattempted indexes,
+and `configuration_submitted`. Creation has a five-minute total deadline and
+30-second prerequisite polling limits. Inspect accepted resources after partial,
+incomplete, or unknown results; use normal update/add commands to finish them.
 
 A minimal `skill.json` for the existing create-and-attach operation:
 
