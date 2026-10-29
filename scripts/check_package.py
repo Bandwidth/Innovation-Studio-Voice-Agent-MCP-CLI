@@ -74,6 +74,8 @@ def check_package(directory: Path) -> None:
             "uv.lock",
             "scripts/check_contract.py",
             "scripts/check_package.py",
+            "scripts/build_artifacts.py",
+            "packaging/harmony.spec",
             "src/harmony_client/contracts/operations.json",
             "src/harmony_client/contracts/provenance.json",
             "src/harmony_client/contracts/agent-definition.schema.json",

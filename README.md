@@ -154,8 +154,22 @@ the current environment and disables editable-package startup; the imported
 client must come from the wheel. These local checks require no API stack,
 browser login, reference checkout, or account mutations.
 
-Build outputs are a Python wheel and source archive in `dist/`. Self-contained
-downloadable executables are not included yet.
+`uv build` retains the Python wheel and source archive in `dist/`.
+To freeze the same CLI and stdio MCP entry point for this workstation:
+
+```bash
+uv run --frozen --no-sync python scripts/build_artifacts.py
+```
+
+The script uses the pinned PyInstaller spec and verifies a relocated runtime
+without the project Python environment, profile, or registry settings. The
+versioned directory under `dist/native/` contains `harmony` (`harmony.exe` on
+Windows) and its `_internal` dependencies; keep the directory together. The build
+refuses to overwrite an existing versioned runtime. See
+[build instructions](scripts/README.md#native-runtime-build) for scope and checks.
+Matching-platform builds are required. Local checks currently target macOS arm64;
+other platform builds, release archives, signing, and clean-machine acceptance
+are not established by this build command.
 
 ## Profiles and contracts
 

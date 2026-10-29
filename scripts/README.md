@@ -1,8 +1,58 @@
-# Contract regeneration
+# Developer build and contract scripts
 
-These scripts maintain the versioned client inputs. They do not publish tools,
-start services, or mutate platform resources. The public inventory remains the
-32 declarations in `harmony_client.registry`.
+These scripts maintain the versioned client inputs and build/check distributable
+packages. They do not publish releases or mutate platform resources. The public
+inventory remains the 32 declarations in `harmony_client.registry`.
+
+## Native runtime build
+
+Install the locked development tools with the existing approved registry setup:
+
+```bash
+uv sync --frozen --all-groups
+uv run --frozen --no-sync python scripts/build_artifacts.py
+```
+
+`packaging/harmony.spec` freezes the existing `harmony_client.__main__` entry point
+using PyInstaller. The directory bundle contains the interpreter, compiled
+dependencies, selected native credential backend, runtime metadata, labs-auth,
+and JSON contracts. The CLI and `mcp serve` remain the same executable and shared
+implementation. Session/profile paths continue using the existing OS locations
+outside the installed bundle; no profile, tokens, or keychain contents are copied.
+
+Build on the target OS/architecture with Python 3.13. The builder permits macOS
+arm64/x86_64 and Windows x86_64 targets; a successful build on one target does not
+verify another. It does not cross-compile. PyInstaller uses its default ad-hoc
+signing on macOS; no distribution certificate, notarization, or publishing is
+configured by this command. These outputs are development review artifacts.
+
+The package version comes from `pyproject.toml` and must match installed metadata.
+Optional `--version 0.1.0` checks the expected version; it does not override it.
+`--output-dir PATH` selects a different output root. By default, the result is
+`dist/native/harmony-VERSION-PLATFORM-ARCH/`. Existing versioned outputs are
+preserved; select another output root for another local build of the same version.
+PyInstaller work files use the existing ignored `build/` directory.
+
+The builder checks a relocated copy with spaces in its path, a temporary profile
+directory, and an environment without Python or registry configuration. It
+verifies the version, 32-operation discovery, complete-create schema, offline
+definition validation, setup/auth help, and stdio initialization/call/ping/EOF.
+The MCP validation call uses invalid arguments and stops before credential reads
+or network dispatch. Startup constructs the HTTPS client, exercising bundled CA
+data. No login, keychain read, live API request, or account mutation is performed.
+Native browser login, credential access, authenticated requests, and installation
+on a clean machine remain explicit acceptance work for each built target.
+
+Keep the executable with its `_internal` directory. For a local inspection:
+
+```bash
+dist/native/harmony-0.1.0-macos-arm64/harmony --version
+dist/native/harmony-0.1.0-macos-arm64/harmony tools list --json
+```
+
+`uv build` and `scripts/check_package.py` continue to build/check the wheel and
+source archive independently. Release CI, archives, checksums, and harness bundles
+are separate from this local freeze step.
 
 ## Prerequisites
 

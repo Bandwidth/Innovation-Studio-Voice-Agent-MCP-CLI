@@ -31,6 +31,7 @@ packages = ["src/harmony_client"]
 
 [dependency-groups]
 dev = [
+    "pyinstaller==6.22.3",
     "pyright==1.1.414",
     "pytest==9.1.1",
     "pytest-asyncio==1.4.0",
