@@ -58,13 +58,33 @@ class ConfigurationError(ClientError):
 
 @dataclass(frozen=True, slots=True)
 class ApiResult:
-    """Preserve the reference adapter's status_code/data envelope."""
+    """Keep API data intact, with separate request/outcome metadata.
+
+    request_event_id is the outbound header (or reserved ID if rejected locally),
+    never an overwrite of a backend event_id. Failed responses may follow an
+    accepted mutation.
+    """
 
     status_code: int
     data: JsonValue
+    request_event_id: str | None = None
+    request_id: str | None = None
+    outcome_unknown: bool = False
+    retry_after_seconds: float | None = None
 
     def envelope(self) -> dict[str, JsonValue]:
-        return {"status_code": self.status_code, "data": self.data}
+        result: dict[str, JsonValue] = {
+            "status_code": self.status_code,
+            "data": self.data,
+            "outcome_unknown": self.outcome_unknown,
+        }
+        if self.request_event_id is not None:
+            result["request_event_id"] = self.request_event_id
+        if self.request_id is not None:
+            result["request_id"] = self.request_id
+        if self.retry_after_seconds is not None:
+            result["retry_after_seconds"] = self.retry_after_seconds
+        return result
 
 
 class ResultStatus(StrEnum):

@@ -16,6 +16,10 @@ and marketplace packages arrive in subsequent phases. The selected design uses
 stdio between the harness and local process, HTTPS to Harmony, and one explicit
 browser login shared by MCP and CLI.
 
+Phase 2 now includes the HTTP adapter, invocation correlation, and shared
+response/error mapping and bounded projection polling described below. These
+remain private; CLI business commands and MCP tools arrive in later phases.
+
 ## Development setup
 
 Prerequisites: Python 3.13, uv, and the organization's existing read access to
@@ -39,9 +43,10 @@ If your approved credential setup exposes the UV index environment variables,
 this index is named `pypi`: `UV_INDEX_PYPI_USERNAME` and `UV_INDEX_PYPI_PASSWORD`.
 
 The package version is declared once in `pyproject.toml`; CLI output reads
-installed package metadata. Runtime dependencies will be added by their owning
-phases. Ruff and Pyright are development dependencies pinned to the versions
-already resolved in the provisioning API's lockfile.
+installed package metadata. HTTPX, JSON Schema validation, and UUIDv7 generation use the same
+versions resolved in the provisioning API's lockfile. Ruff and Pyright are
+development dependencies pinned to versions already resolved in that lockfile,
+alongside pytest and pytest-asyncio for offline adapter/polling coverage.
 
 ## Local quality checks
 
@@ -52,6 +57,7 @@ uv run --frozen --no-sync ruff check .
 uv run --frozen --no-sync ruff format --check .
 uv run --frozen --no-sync pyright
 uv run --frozen --no-sync python scripts/check_contract.py
+uv run --frozen --no-sync pytest
 uv build
 uv run --frozen --no-sync python scripts/check_package.py
 ```
@@ -64,7 +70,7 @@ The contract check is offline by default. The package check inspects the wheel
 and source archive, then loads the wheel from an isolated working directory to
 check bundled contracts and CLI help/version. It uses locked dependencies from
 the current environment and disables editable-package startup; the imported
-client must come from the wheel. These Phase 1 checks require no API stack,
+client must come from the wheel. These local checks require no API stack,
 browser login, reference checkout, or account mutations.
 
 Build outputs are a Python wheel and source archive in `dist/`. Self-contained
@@ -93,11 +99,111 @@ See [scripts/README.md](scripts/README.md) for contract regeneration and optiona
 source-drift comparison. The installed client loads `operations.json` and
 `provenance.json` from its own package; it does not fetch OpenAPI at runtime.
 
+## Internal HTTP request adapter
+
+`harmony_client.api.catalog.load_catalog()` materializes the 45 selected private
+bindings from the checked-in bundle. It reuses the existing `Operation` and
+`OperationBinding` types and applies the selected profile's API prefix.
+
+`ProvisioningClient` owns one HTTPX client per async lifecycle. Its
+`execute(operation_name, arguments, invocation=None)` method validates inputs,
+gets a current verified session, sends one request, and returns `ApiResult`.
+Raw HTTPX responses/exceptions remain private. This completes the earlier
+request-only boundary; use `execute` in future operations and workflows.
+
+Pass the same `Invocation` across one workflow's REST steps. Its first mutation
+uses the invocation's event ID, while later mutations use distinct UUIDv7 IDs.
+Prerequisite reads do not consume the first mutation ID. An optional request ID
+is forwarded unchanged. Input, auth, and serialization failures before sending
+do not consume a mutation event ID. Invocation contains no principal or token.
+
+The result envelope retains `status_code` and `data`, adding explicit
+`outcome_unknown`, `request_event_id`, and optional `request_id`. Generated
+request correlation stays outside `data`, preserving server-returned resource
+and event IDs. Successful JSON/204 and existing async status are retained.
+401/403 results use safe auth/permission codes; 422 retains only validation
+locations/types. Non-JSON/redirect bodies, exception text, validation values,
+and arbitrary backend 5xx content are not returned. Known backend IDs survive
+5xx sanitization.
+
+A timeout, transport failure, 5xx, or unusable response after dispatch of a
+mutation can mean it was accepted. Such results set `outcome_unknown=true`;
+callers inspect state before another write. Validation/auth failures before
+dispatch and read-only failures do not acquire that uncertainty marker.
+Consume the explicit marker rather than inferring uncertainty from a mapped
+HTTP status alone. Neither errors nor 401 responses trigger an automatic
+mutation retry or browser login. Read responses retain parsed Retry-After
+delays as optional retry_after_seconds metadata. No new public operation is introduced.
+
+The session provider is responsible for verification and refresh. This adapter
+does not initiate login or accept tokens/tenant identifiers as operation input.
+It rejects a session for another profile. Initializing the adapter creates no
+session, browser interaction, or API request.
+
+The source comparison is the provisioning API's `mcp_server/adapter.py` flow:
+
+| Concern | Reference | Local adapter |
+| --- | --- | --- |
+| Bindings | Generated from in-process OpenAPI | Same binding types loaded from reviewed bundled contracts |
+| Validation | Draft 2020-12 JSON Schema and format checks; safe field paths/rules | Same validator/format behavior and safe issue fields before session access |
+| Path values | Encode each identifier; allow slashes only for a `:path` route; reject traversal/control characters | Preserve these rules and also reject unsafe percent-decoded forms across the gateway decoding hop |
+| Query/body | Repeat list query keys, lowercase booleans, omit null query values; include only supplied body keys | Same serialization and omitted/null/list behavior |
+| Hidden arguments | Kept in private bindings; removed from public tool schemas | Same separation; future public dispatch must validate the bundled public schema |
+| Authentication | Inject a verified principal into a private ASGI application | Ask the shared session provider for a bearer token accepted by the existing REST API |
+| HTTP lifecycle | One ASGI HTTPX client per invocation | One network HTTPX client per application context, closed on exit |
+| Correlation | First mutation uses caller event ID; independent later mutations get distinct UUIDv7 IDs | Same per-invocation sequence and optional request header; server response IDs remain separate |
+| Results | status_code/data; safe validation errors; conservative mutation timeouts | Retain status/data with explicit request/outcome metadata; classify HTTP, transport, and malformed-response failures |
+| Deadlines | 60-second invocation deadline | Preserve a 60-second HTTP request deadline and bounded HTTPX timeouts |
+| Destination/redirects | Fixed private ASGI destination; redirects disabled | Fixed configured API origin; redirects disabled; no per-request URL override or retry loop |
+
+The network/session boundary and reused connection lifecycle are the intended
+standalone-client adaptations. They require no provisioning auth, gateway, or
+shared infrastructure changes. Additional result metadata separates client
+correlation from authoritative server IDs. Error sanitization also covers the
+external gateway boundary. Business permission policy and the public tool
+dispatcher remain in their owning phases.
+
+## Prerequisite polling
+
+`wait_for_projection(client, operation, arguments, expected=resource_ready, ...)`
+reuses the same HTTP client and session provider. Only reviewed read-only GET
+bindings qualify; a write or read-only POST is rejected before any request.
+Pass the workflow's `Invocation` to preserve correlation without consuming its
+first mutation ID.
+
+`PollPolicy` defaults to a 30-second total deadline, 30 attempts, and intervals
+starting at 0.2 seconds and increasing by 1.5 up to 1 second. The deadline covers
+in-flight reads as well as waits. Transient read statuses (404, 408, 425, 429,
+500, 502, 503, 504) can retry within both limits. Auth/input/permanent failures
+stop. Retry-After delta seconds and HTTP dates are honored; a server delay beyond
+the remaining budget returns pending without retrying early.
+
+Predicates inspect expected state. `resource_ready` checks provisioning status,
+independently of phone/call readiness. `has_skill_ids` checks expected attachment
+IDs, so a newer unrelated last_event_id cannot hide a completed attachment.
+Failed resource status and malformed resource responses stop explicitly.
+
+`PollResult` distinguishes ready, pending (deadline/attempt budget), and failed
+read/projection observations, retaining the last safe API result. It does not
+change the outcome of an earlier write. Callers retain accepted resource/event
+IDs and report incomplete/pending configuration instead of repeating creation.
+Cancellation propagates; there is no workflow journal, rollback, or mutation
+retry mechanism.
+
+The reference UI's bounded GET polling and backend integration helpers are the
+starting pattern. This client adds a total async deadline, explicit result
+states, safe-GET enforcement, semantic predicates, and server Retry-After support
+for the standalone request boundary. It does not add a background service.
+
+`tests/unit/` covers the adapter and polling with controlled HTTPX transports
+and session stubs. No running API, real tokens, reference runtime, or backend
+mutations are involved. CI runs this suite using the existing quality job.
+
 ## CI and reference conventions
 
 `.github/workflows/quality.yml` runs on PR updates against any base branch,
 pushes to `main`, and manual dispatch. It syncs the lockfile, checks lint/format/
-types/contracts, builds and checks the package, and uploads short-lived GitHub
+types/contracts and offline unit tests, builds/checks the package, and uploads short-lived GitHub
 review artifacts. It performs no package-registry publication or deployment.
 
 The workflow follows the validation sequence in Gizmo Shed's
@@ -125,7 +231,7 @@ The reference's package publication jobs are not invoked. Ruff uses the
 provisioning rules/120-character setting, retaining the existing long-string
 exception; import-position exceptions apply only to developer scripts that
 bootstrap `src/`. Pyright uses the provisioning baseline `basic` mode and checks
-both `src/` and `scripts/` without suppressing missing imports.
+`src/`, `scripts/`, and `tests/` without suppressing missing imports.
 
 The organization runner variable and the repository's Vault reader identity
 must be available for a hosted CI run. This implementation introduces no runner

@@ -59,6 +59,9 @@ jobs:
       - name: Check bundled contracts
         run: uv run --frozen --no-sync python scripts/check_contract.py
 
+      - name: Run offline unit tests
+        run: uv run --frozen --no-sync pytest
+
       - name: Build wheel and source archive
         env:
           UV_INDEX_PYPI_USERNAME: ${{ env.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
