@@ -13,6 +13,7 @@ dependencies = [
     "jsonschema==4.26.0",
     "keyring==25.7.0",
     "labs-auth==2.0.0",
+    "pyjwt==2.15.0",
     "uuid-utils==1.0.0",
 ]
 
