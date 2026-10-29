@@ -143,6 +143,8 @@ async def wait_for_projection[PrincipalT](
                 or resource.get("error_code")
             ):
                 return result(PollStatus.FAILED, "read_failed")
+            # An existing resource can stay ready while a PUT is still projecting.
+            # Update predicates must check the requested fields or attachments.
             try:
                 if expected(resource):
                     return result(PollStatus.READY, "condition_met")
