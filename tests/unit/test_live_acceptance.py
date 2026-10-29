@@ -6,12 +6,14 @@ import importlib
 import json
 import runpy
 from pathlib import Path
-from uuid import uuid4
+from typing import Any, cast
+from uuid import UUID, uuid4
 
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 from harmony_client.contracts import load_contracts
+from harmony_client.contracts.agent_definition import validate_agent_definition
 
 LIVE = Path(__file__).parents[1] / "live-tests"
 
@@ -46,6 +48,16 @@ def test_fixture_preserves_the_original_scenario_and_valid_public_arguments(help
         for item in skill["integration_config"]["information_gathering"]["items"]
     ]
     assert len(keys) == len(set(keys)) == 12
+
+
+def test_complete_fixture_has_two_narrow_lead_paths_and_30_distinct_faqs():
+    fixture = cast(
+        dict[str, Any], validate_agent_definition(json.loads((LIVE / "fixtures/complete-agent.json").read_text()))
+    )
+    skills = fixture["skills"]
+    assert len(skills) == 2 and all(entry["create"]["skill_type"] == "LEAD_QUALIFICATION" for entry in skills)
+    faqs = fixture["knowledge_base"]["create"]["faqs"]
+    assert len(faqs) == len({item["question"] for item in faqs}) == 30
 
 
 @pytest.mark.parametrize("script", ["test_shared_interface.py", "test_cli_interface.py"])
@@ -97,8 +109,9 @@ async def test_interrupted_write_is_journaled_without_retry(helpers, tmp_path: P
 
 
 @pytest.mark.parametrize("profile", [None, "unit"])
+@pytest.mark.parametrize("complete", [False, True])
 async def test_cli_runner_uses_command_subprocesses_for_login_creation_and_reads(
-    helpers, tmp_path: Path, monkeypatch, profile
+    helpers, tmp_path: Path, monkeypatch, profile, complete
 ) -> None:
     cli = importlib.import_module("test_cli_interface")
     journal = helpers.CreationRun(options(tmp_path), "cli")
@@ -124,7 +137,9 @@ async def test_cli_runner_uses_command_subprocesses_for_login_creation_and_reads
         return Process(argv)
 
     async def scenario(invoke, poll):
-        created = await invoke("create_agent", {"name": "Acceptance Sample"})
+        created = await invoke(
+            "create_agent", {"definition": {"name": "Acceptance Sample"}} if complete else {"name": "Acceptance Sample"}
+        )
         observed = await poll("get_agent", {"agent_id": "new-agent"}, lambda data: data.get("status") == "ready")
         return {"created": created, "observed": observed}
 
@@ -135,7 +150,7 @@ async def test_cli_runner_uses_command_subprocesses_for_login_creation_and_reads
     result = await cli.run(args, journal)
     assert result["observed"]["status"] == "ready" and len(calls) == 3
     assert calls[0][0][-3:] == ("auth", "status", "--verify")
-    assert calls[1][0][-4:] == ("agents", "create-basic", "--file", "-")
+    assert calls[1][0][-4:] == ("agents", "create" if complete else "create-basic", "--file", "-")
     assert calls[2][0][-4:] == ("agents", "get", "--file", "-")
     assert calls[1][1] == {"name": "Acceptance Sample"} and calls[2][1] == {"agent_id": "new-agent"}
     assert all("--profile" in argv and "--json" in argv and "harmony_client" in argv for argv, _ in calls[1:])
@@ -207,3 +222,70 @@ async def test_creation_observes_dependencies_and_retains_partial_progress(helpe
         assert result["faq_count"] == 24 and result["ready_for_calls"] is True
         assert result["phone_numbers"] == ["+15555550100"]
         assert events.count(("call", "go_live_agent")) == 1 and "completed_at" in json.loads(journal.path.read_text())
+
+
+@pytest.mark.parametrize("partial", [False, True])
+async def test_complete_live_mode_journals_results_and_verifies_readbacks_without_activation(
+    helpers, tmp_path, partial
+):
+    args = options(tmp_path)
+    args.complete = True
+    journal = helpers.CreationRun(args, "offline-complete")
+    calls = []
+    resources = {
+        "agent_id": "accepted-agent",
+        "knowledge_base_id": "accepted-knowledge",
+        "skills": [{"skill_id": f"skill-{i}", "input_index": i} for i in range(2)],
+        "faqs": [{"chunk_id": str(uuid4()), "input_index": i} for i in range(30)],
+    }
+
+    async def invoke(operation, supplied):
+        calls.append(operation)
+        if operation == "find_agents":
+            return {"ok": True, "data": {"data": {"items": [], "next_cursor": None}}}
+        assert operation == "create_agent" and supplied["definition"]["agent"]["name"] == args.name
+        return {
+            "ok": not partial,
+            "status": "partial_failure" if partial else "pending",
+            "resources": resources,
+            "configuration_submitted": not partial,
+        }
+
+    async def poll(operation, supplied, expected):
+        if operation == "get_skill":
+            i = int(supplied["skill_id"].rsplit("-", 1)[1])
+            data = {"status": "ready", **journal.complete_definition["skills"][i]["create"]}
+        elif operation == "list_faqs":
+            data = {
+                "items": [
+                    {
+                        "chunk_id": UUID(resources["faqs"][i]["chunk_id"]).hex,
+                        "chunk_text": faq["question"],
+                        "answer": faq["answer"],
+                    }
+                    for i, faq in enumerate(journal.complete_definition["knowledge_base"]["create"]["faqs"])
+                ]
+            }
+            wrong = {"items": [{**item, "answer": "wrong"} for item in data["items"]]}
+            assert not expected(wrong)
+        else:
+            data = {
+                "name": args.name,
+                "status": "ready",
+                "knowledge_base_id": "accepted-knowledge",
+                "skill_ids": ["skill-0", "skill-1"],
+            }
+        assert expected(data)
+        return data
+
+    if partial:
+        with pytest.raises(RuntimeError, match="retained"):
+            await journal.create(invoke, poll)
+    else:
+        result = await journal.create(invoke, poll)
+        assert result["faq_count"] == 30 and result["activation_requested"] is False
+        assert "phone_numbers" not in result
+    saved = json.loads(journal.path.read_text())
+    assert saved["resources"] == resources and saved["configuration_submitted"] == (not partial)
+    assert len(saved["faq_sources"]) == 30 and (journal.directory / "definition.json").exists()
+    assert calls == ["find_agents", "create_agent"]

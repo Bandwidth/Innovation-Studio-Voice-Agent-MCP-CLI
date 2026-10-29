@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "agent": {
+    "name": "Complete Acceptance",
+    "agent_type": "FAQ",
+    "voice": "bw/jane.wav",
+    "greeting": "Hello, this is Jenny at Example Services. How can I help?",
+    "variables": {
+      "agent_role": "Friendly, patient and concise.",
+      "business_name": "Example Services",
+      "business_description": "Example Services is a fictional home-services company used only for integration acceptance testing."
+    }
+  },
+  "skills": [
+    {
+      "create": {
+        "skill_name": "Service callback",
+        "description": "Use only when the caller explicitly requests follow-up to arrange a specific service job. General questions stay in FAQs.",
+        "skill_type": "LEAD_QUALIFICATION",
+        "integration_config": {
+          "schema_version": 1,
+          "information_gathering": {
+            "items": [
+              {
+                "key": "00000000-0000-4000-8000-000000000101",
+                "type": "full_name",
+                "label": "Full name",
+                "question": "May I have your name?",
+                "required": true
+              },
+              {
+                "key": "00000000-0000-4000-8000-000000000102",
+                "type": "phone_number",
+                "label": "Callback number",
+                "question": "What is the best callback number?",
+                "required": true
+              },
+              {
+                "key": "00000000-0000-4000-8000-000000000103",
+                "type": "free_text",
+                "label": "Request",
+                "question": "What job would you like the team to help arrange?",
+                "required": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "create": {
+        "skill_name": "Discount program enrollment",
+        "description": "Use only when the caller explicitly asks the team to help enroll them in the discount program. Program information questions stay in FAQs.",
+        "skill_type": "LEAD_QUALIFICATION",
+        "integration_config": {
+          "schema_version": 1,
+          "information_gathering": {
+            "items": [
+              {
+                "key": "00000000-0000-4000-8000-000000000201",
+                "type": "full_name",
+                "label": "Full name",
+                "question": "May I have your name?",
+                "required": true
+              },
+              {
+                "key": "00000000-0000-4000-8000-000000000202",
+                "type": "phone_number",
+                "label": "Callback number",
+                "question": "What is the best callback number?",
+                "required": true
+              },
+              {
+                "key": "00000000-0000-4000-8000-000000000203",
+                "type": "free_text",
+                "label": "Request",
+                "question": "What enrollment assistance would you like the team to provide?",
+                "required": true
+              }
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "knowledge_base": {
+    "create": {
+      "name": "Complete Acceptance FAQs",
+      "faqs": [
+        {
+          "question": "What are your office hours?",
+          "answer": "Our example office is open Monday through Friday, 9 AM to 5 PM."
+        },
+        {
+          "question": "How can I request service?",
+          "answer": "Ask the receptionist to collect a service callback request for the team."
+        },
+        {
+          "question": "Can the receptionist confirm discount eligibility?",
+          "answer": "The team confirms all program eligibility and enrollment details."
+        },
+        {
+          "question": "Is this a real business?",
+          "answer": "Example Services is a fictional company used for integration acceptance testing."
+        },
+        {
+          "question": "What services does Example Services provide?",
+          "answer": "The fictional company handles general home-service requests for team review."
+        },
+        {
+          "question": "Can I book an appointment during this call?",
+          "answer": "The receptionist can request a callback; the team confirms appointments."
+        },
+        {
+          "question": "Can you give me a price estimate?",
+          "answer": "The team must review the job before confirming pricing."
+        },
+        {
+          "question": "Are same-day appointments guaranteed?",
+          "answer": "No appointment availability is guaranteed by the receptionist."
+        },
+        {
+          "question": "What information is needed for a service callback?",
+          "answer": "Your name, callback number, and a brief description of the requested job."
+        },
+        {
+          "question": "Will you ask a long list of questions?",
+          "answer": "The receptionist collects only the information needed for the selected callback request."
+        },
+        {
+          "question": "What is the discount program?",
+          "answer": "It is a fictional enrollment program whose current terms are confirmed by the team."
+        },
+        {
+          "question": "How do I request enrollment assistance?",
+          "answer": "Explicitly ask the team to contact you about enrolling in the program."
+        },
+        {
+          "question": "Does asking about discounts enroll me?",
+          "answer": "An information question does not enroll you in the program."
+        },
+        {
+          "question": "Can the receptionist enroll me automatically?",
+          "answer": "No. The team handles enrollment and confirms eligibility."
+        },
+        {
+          "question": "Are discounts guaranteed?",
+          "answer": "Discounts and eligibility are subject to confirmation by the team."
+        },
+        {
+          "question": "What happens after I request a callback?",
+          "answer": "The team receives your request and can contact you using the supplied number."
+        },
+        {
+          "question": "Can you guarantee a callback time?",
+          "answer": "The receptionist cannot guarantee a response time."
+        },
+        {
+          "question": "Can I ask a general question without requesting service?",
+          "answer": "Yes. General information questions can be answered from these FAQs."
+        },
+        {
+          "question": "Do you collect payment during the call?",
+          "answer": "This acceptance-test receptionist does not collect payments."
+        },
+        {
+          "question": "Should I give you my password?",
+          "answer": "No. Do not provide passwords or account security credentials."
+        },
+        {
+          "question": "Can I provide a different callback number?",
+          "answer": "Tell the receptionist which number the team should use for this request."
+        },
+        {
+          "question": "Can you handle an emergency?",
+          "answer": "This test receptionist is not an emergency service. Contact the appropriate emergency service for immediate danger."
+        },
+        {
+          "question": "Can you diagnose a technical problem?",
+          "answer": "The receptionist records a short description for the team and does not provide a diagnosis."
+        },
+        {
+          "question": "Can I ask about program benefits without a callback?",
+          "answer": "Yes. The receptionist can explain available information without starting enrollment intake."
+        },
+        {
+          "question": "Can I change an existing appointment?",
+          "answer": "The team must confirm any changes to an existing appointment."
+        },
+        {
+          "question": "Can the receptionist confirm my customer records?",
+          "answer": "This test configuration has no customer-record lookup capability."
+        },
+        {
+          "question": "Can I submit a warranty claim here?",
+          "answer": "The team must review warranty questions; the receptionist cannot approve a claim."
+        },
+        {
+          "question": "Can the receptionist promise a refund?",
+          "answer": "Only the team can confirm refund policies and decisions."
+        },
+        {
+          "question": "Is the company website being crawled during this test?",
+          "answer": "No. This test uses a fixed fictional knowledge-base fixture."
+        },
+        {
+          "question": "Will creating this configuration assign a phone number?",
+          "answer": "No. Phone allocation and activation are separate explicit platform actions."
+        }
+      ]
+    }
+  }
+}

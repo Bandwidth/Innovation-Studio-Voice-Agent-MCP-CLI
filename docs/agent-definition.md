@@ -5,6 +5,9 @@ an optional knowledge base. The CLI and MCP submit it through the same sequentia
 workflow. `agents create-basic` and flat MCP `create_agent` arguments retain their
 primitive behavior and write-only permission requirement.
 
+See [Acceptance and follow-up](agent-creation-acceptance.md) for the two-skill,
+30-FAQ CLI/MCP checks and completing partially configured agents with existing tools.
+
 ## Commands
 
 ```bash

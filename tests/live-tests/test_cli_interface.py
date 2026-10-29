@@ -62,6 +62,8 @@ async def run(args, journal: CreationRun) -> dict[str, Any]:
     journal.save()
 
     async def invoke(operation: str, supplied: dict[str, Any]) -> dict[str, Any]:
+        if operation == "create_agent" and "definition" in supplied:
+            return await command(("agents", "create"), supplied["definition"], timeout=360)
         return await command(_COMMANDS[operation], supplied)
 
     async def poll(operation: str, supplied: dict[str, Any], expected: Predicate) -> dict[str, Any]:
