@@ -426,3 +426,16 @@ signing still require development acceptance. The operations are Python
 callables exposed through the named CLI commands and local stdio MCP tools.
 Complete-definition onboarding and release/plugin distribution follow separately. The catalog remains at 32:
 no skill deletion, private credential management, or raw-HTTP public operation.
+
+
+Existing-skill reuse is an additional mode of `add_agent_skill`, preserving the
+32 public names and 45 existing REST bindings. `agent_id` plus `skill_id` uses
+only `get_skill`, `get_agent`, and `update_agent`, requires read/write permission
+before every dispatch, preserves observed attachments, and polls the requested
+attachment. New-skill mode retains the original create-and-attach binding.
+No API routes or arbitrary-operation inputs are added.
+
+Read result `resource_id` prefers an explicit backend `resource_id`, then the
+object's own `id`, before related ID fields. Related identifiers remain in the
+original data and resource metadata. FAQ type discovery supplements the known
+empty-metadata case transparently; the same fallback is used in online preflight.

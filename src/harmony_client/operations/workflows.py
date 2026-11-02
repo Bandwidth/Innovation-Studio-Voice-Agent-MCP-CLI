@@ -1,12 +1,19 @@
 """Composed Harmony operations through reviewed REST bindings and browser consent."""
 
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import replace
+from typing import cast
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
-from harmony_client.operations.base import _Workflow, _WorkflowStep
+from labs_auth import Principal
+
+from harmony_client.api.client import Invocation, ProvisioningClient
+from harmony_client.api.polling import PollPolicy, PollStatus, has_skill_ids, resource_ready, wait_for_projection
+from harmony_client.auth.policy import require_tool_permissions
+from harmony_client.contracts import load_contracts
+from harmony_client.operations.base import _from_api, _Workflow, _WorkflowStep
 from harmony_client.results import (
     ClientError,
     ConfigurationError,
@@ -344,6 +351,131 @@ async def _set_call_feedback(flow: _Workflow, arguments: dict[str, JsonValue]) -
     operation = "clear_call_feedback" if rating is None else "save_call_feedback"
     step = await flow.step(operation, operation, {"call_sid": call_sid} if rating is None else params)
     return flow.finish(extra={"call_sid": call_sid, "rating": rating, "data": step.result.data})
+
+
+async def _attach_existing_skill(
+    client: ProvisioningClient[Principal],
+    arguments: Mapping[str, JsonValue],
+    invocation: Invocation,
+    *,
+    policy: PollPolicy | None = None,
+) -> OperationResult:
+    agent_id = str(UUID(cast(str, arguments["agent_id"])))
+    skill_id = str(UUID(cast(str, arguments["skill_id"])))
+    bindings = load_contracts()["operations"]
+
+    def authorize(principal: Principal) -> None:
+        require_tool_permissions(principal, "get_agent")
+        require_tool_permissions(principal, "add_agent_skill")
+
+    flow = _Workflow(
+        client,
+        "add_agent_skill",
+        invocation,
+        {name: binding["operation"]["read_only"] for name, binding in bindings.items()},
+        allowed_operations={"get_agent", "get_skill", "update_agent"},
+        authorize=authorize,
+    )
+    extra: dict[str, JsonValue] = {
+        "agent_id": agent_id,
+        "skill_id": skill_id,
+        "created": False,
+        "follow_up": "Read the agent before another write. Avoid concurrent edits; attachment retains IDs observed before its replacement-list update.",
+    }
+
+    def finish(*, error: ClientError | None = None) -> OperationResult:
+        result = flow.finish(extra=extra, error=error)
+        return replace(
+            result, resource_id=skill_id, resources={**result.resources, "agent_id": agent_id, "skill_id": skill_id}
+        )
+
+    def resource(result: OperationResult, expected_id: str) -> dict[str, JsonValue]:
+        body = result.data
+        if not isinstance(body, dict):
+            raise ClientError(ErrorCode.INVALID_RESPONSE, "Attachment read returned an unusable resource.")
+        try:
+            matches = UUID(str(body.get("id"))) == UUID(expected_id)
+        except ValueError:
+            matches = False
+        if not matches:
+            raise ClientError(ErrorCode.INVALID_RESPONSE, "Attachment read returned an unexpected resource ID.")
+        if not resource_ready(body):
+            raise ClientError(
+                ErrorCode.INVALID_ARGUMENTS,
+                "The agent and skill must be ready before attachment. Inspect them before retrying.",
+            )
+        return body
+
+    try:
+        await flow.authorize()
+        skill = await flow.step("get_skill", "get_skill", {"skill_id": skill_id})
+        if not skill.result.ok:
+            return finish()
+        skill_body = resource(skill.result, skill_id)
+        if (
+            skill_body.get("skill_type")
+            not in bindings["create_and_attach_skill"]["input_schema"]["properties"]["skill_type"]["enum"]
+        ):
+            raise ClientError(ErrorCode.INVALID_ARGUMENTS, "This skill type is not supported for attachment.")
+        agent = await flow.step("get_agent", "get_agent", {"agent_id": agent_id})
+        if not agent.result.ok:
+            return finish()
+        agent_body = resource(agent.result, agent_id)
+        existing = agent_body.get("skill_ids")
+        if not isinstance(existing, list) or any(not isinstance(value, str) for value in existing):
+            raise ClientError(ErrorCode.INVALID_RESPONSE, "The agent's existing attachments could not be read safely.")
+        try:
+            retained = list(dict.fromkeys(str(UUID(cast(str, value))) for value in existing))
+        except ValueError:
+            raise ClientError(
+                ErrorCode.INVALID_RESPONSE, "The agent's existing attachments could not be read safely."
+            ) from None
+        if skill_id in retained:
+            extra.update(no_op=True, attachment_observed=True)
+            return finish()
+        retained.append(skill_id)
+        update = await flow.step(
+            "attach_skill", "update_agent", {"agent_id": agent_id, "skill_ids": cast(list[JsonValue], retained)}
+        )
+        if not update.result.ok:
+            return finish()
+
+        def attached(body: Mapping[str, JsonValue]) -> bool:
+            return (
+                str(body.get("id", "")).lower() == agent_id and resource_ready(body) and has_skill_ids(retained)(body)
+            )
+
+        observation = await wait_for_projection(
+            client,
+            "get_agent",
+            {"agent_id": agent_id},
+            attached,
+            invocation=invocation,
+            policy=policy,
+            authorize=authorize,
+        )
+        extra["attachment_observed"] = observation.ready
+        extra["projection"] = observation.as_dict()
+        if observation.status == PollStatus.FAILED:
+            last = _from_api("get_agent", observation.last_result) if observation.last_result is not None else None
+            return finish(
+                error=(last.error if last is not None else None)
+                or ClientError(
+                    ErrorCode.PROVISIONING_ERROR,
+                    "The accepted attachment could not be confirmed. Inspect the agent before another write.",
+                )
+            )
+        result = finish()
+        if observation.ready:
+            return replace(
+                result,
+                status=ResultStatus.COMPLETE,
+                pending=False,
+                data={**cast(dict[str, JsonValue], result.data), "status": "complete", "pending": False},
+            )
+        return result
+    except ClientError as error:
+        return finish(error=error)
 
 
 _RUNNERS: dict[str, Callable[[_Workflow, dict[str, JsonValue]], Awaitable[OperationResult]]] = {

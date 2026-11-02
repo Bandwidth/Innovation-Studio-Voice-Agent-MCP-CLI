@@ -21,7 +21,7 @@ from harmony_client.api.polling import (
 )
 from harmony_client.auth.policy import require_tool_permissions
 from harmony_client.contracts import load_contracts
-from harmony_client.contracts.agent_definition import validate_agent_definition
+from harmony_client.contracts.agent_definition import effective_agent_type_metadata, validate_agent_definition
 from harmony_client.operations.base import _from_api, _Workflow
 from harmony_client.operations.workflows import _faq_body
 from harmony_client.results import (
@@ -163,7 +163,7 @@ async def preflight_definition(
         summary = definition_summary(definition)
         await client.check_session(authorize)
         agent = cast(dict[str, JsonValue], definition["agent"])
-        types = await read("list_agent_types", {})
+        types = effective_agent_type_metadata(await read("list_agent_types", {}))
         available = types.get("agent_types")
         if not isinstance(available, list):
             raise ClientError(ErrorCode.INVALID_RESPONSE, "Agent type metadata is unavailable.")

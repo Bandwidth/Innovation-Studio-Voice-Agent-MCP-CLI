@@ -10,7 +10,7 @@ from typing import Any
 from harmony_client.cli.output import exit_status, progress, render
 from harmony_client.config import Profile, load_profile
 from harmony_client.contracts import load_contracts
-from harmony_client.contracts.agent_definition import public_tool_description
+from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
 
@@ -93,7 +93,12 @@ def _build_parser() -> _Parser:
             child.set_defaults(help_parser=child)
             if leaf:
                 add_operation_arguments(
-                    child, spec.operation, positional=spec.positional, schema=schemas[spec.operation]["input_schema"]
+                    child,
+                    spec.operation,
+                    positional=spec.positional,
+                    schema=public_input_schema(spec.operation)
+                    if spec.operation == "add_agent_skill"
+                    else schemas[spec.operation]["input_schema"],
                 )
             else:
                 branches[prefix] = child.add_subparsers(dest=f"subcommand_{len(prefix)}")

@@ -28,6 +28,35 @@ _VARIABLE_EXAMPLE = {
 }
 
 
+def effective_agent_type_metadata(data: dict[str, Any]) -> dict[str, Any]:
+    result = deepcopy(data)
+    types = result.get("agent_types")
+    if not isinstance(types, list):
+        return result
+    for item in types:
+        if (
+            not isinstance(item, dict)
+            or item.get("agent_type") != "FAQ"
+            or item.get("variables") != []
+            or item.get("required_variables") != []
+        ):
+            continue
+        # FAQ discovery omits the profile fields enforced by readiness.
+        item["server_variable_metadata"] = {"variables": [], "required_variables": []}
+        item["variable_metadata_source"] = "client_readiness_fallback"
+        item["variable_metadata_note"] = (
+            "FAQ readiness requires the three profile fields below despite empty server type metadata. This supplements discovery; it does not change backend validation or fully_configured."
+        )
+        item["required_variables"] = ["agent_role", "business_name", "business_description"]
+        item["variables"] = [
+            {"key": "agent_role", "label": "Personality", "input": "textarea", "required": True},
+            {"key": "business_name", "label": "Business Name", "input": "text", "required": True},
+            {"key": "business_description", "label": "Business Description", "input": "textarea", "required": True},
+            {"key": "business_type", "label": "Business Type", "input": "text", "required": False},
+        ]
+    return result
+
+
 def _annotate_agent_variables(schema: dict[str, Any]) -> None:
     variables = schema["properties"]["variables"]
     variables["description"] = variables.get("description", "") + ". " + AGENT_VARIABLES_GUIDANCE
@@ -41,6 +70,12 @@ def public_tool_description(name: str) -> str:
     if name == "create_agent":
         description += (
             " Complete MCP creation uses definition.agent.variables; CLI definition files use agent.variables."
+        )
+    if name == "add_agent_skill":
+        description += (
+            " To reuse an existing skill, supply only agent_id and skill_id (harmony:read and harmony:write). "
+            "Existing attachments are retained; an already attached skill is a no-op. "
+            "Do not edit the same agent concurrently: attachment uses a replacement list from observed state."
         )
     return description
 
@@ -200,6 +235,10 @@ def public_input_schema(name: str) -> dict[str, Any]:
     """Overlay local modes and guidance without changing the exported REST snapshot."""
     if name == "create_agent":
         return create_agent_input_schema()
+    if name == "add_agent_skill":
+        from harmony_client.contracts.skill_configuration import add_agent_skill_input_schema
+
+        return add_agent_skill_input_schema()
     schema = load_contracts()["tools"][name]["input_schema"]
     if name == "update_agent":
         _annotate_agent_variables(schema)

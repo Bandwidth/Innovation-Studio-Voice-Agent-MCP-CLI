@@ -77,7 +77,7 @@ class MCPTools:
                 name=spec.name,
                 description=public_tool_description(spec.name),
                 input_schema=public_input_schema(spec.name)
-                if spec.name in {"create_agent", "update_agent"}
+                if spec.name in {"create_agent", "update_agent", "add_agent_skill"}
                 else deepcopy(schemas[spec.name]["input_schema"]),
                 output_schema=deepcopy(_OUTPUT_SCHEMA),
                 annotations=types.ToolAnnotations.model_validate(spec.annotations.as_dict()),

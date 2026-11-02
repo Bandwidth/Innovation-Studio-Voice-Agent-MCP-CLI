@@ -225,6 +225,25 @@ harmony skills get '<skill-id>' --json
 harmony agents get '<agent-id>' --json
 ```
 
+To attach an existing ready skill, supply only the two IDs:
+
+```bash
+harmony agents skills add --agent-id '<agent-id>' --skill-id '<existing-skill-id>' --json
+```
+
+MCP uses the same `add_agent_skill` tool with
+`{"agent_id": "UUID", "skill_id": "UUID"}`. This mode requires both
+`harmony:read` and `harmony:write`. Creation mode retains its existing write-only
+permission requirement. Creation fields cannot be combined with `skill_id`.
+
+The client reads the skill and agent, preserves the observed attachment IDs,
+appends the existing skill once, and observes the requested attachment projecting.
+Already attached is a no-op. It does not create or change the reused skill.
+A bounded observation timeout returns pending with retained IDs/event metadata;
+inspect the agent before another write. An uncertain write is not retried.
+Avoid concurrent edits to the same agent: the existing backend updates the full
+`skill_ids` list and provides no atomic append/compare-and-swap guarantee.
+
 For multiple skills, wait for each skill and its agent attachment to project
 before the next addition. Additions to the same agent must be sequential.
 

@@ -231,3 +231,14 @@ separate; see the [manual host checklist](#manual-host-acceptance).
 
 These steps read account state except for the explicit login/logout
 actions; resource mutations are not required for host/session acceptance.
+
+
+## Boundary evaluation
+
+Use the [Grok Bot security-test prompt](grok-security-testing.md) for bounded,
+default-read-only discovery, unknown-tool, hidden-field, identifier, and read-
+concurrency checks. It distinguishes harness rejection from server/API evidence
+and leaves cross-tenant/permission checks unproven without approved fixtures.
+Endpoint names are inspectable in a distributed client; API authorization must
+hold independently of frontend/MCP visibility. The prompt does not authorize
+credential inspection, direct endpoint scans, or destructive operations.

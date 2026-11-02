@@ -91,6 +91,27 @@ sample FAQs for a fictional company. `examples/reuse-existing-resources.json`
 uses illustrative UUIDs: replace them with accessible, ready resources before
 running online preflight.
 
+## FAQ metadata compatibility
+
+Some backend versions return empty FAQ variable metadata while readiness still
+requires `agent_role` (Personality), `business_name`, and `business_description`.
+The client supplements only that empty FAQ entry, including optional
+`business_type`, and marks it `variable_metadata_source: client_readiness_fallback`.
+The original empty lists remain under `server_variable_metadata`. Nonempty live
+metadata and other agent types are preserved. Both discovery and complete-agent
+online preflight use the same effective metadata, so missing profile fields are
+reported before creation writes. Primitive API validation is unchanged, and the
+client continues reporting the server's `fully_configured` value as received.
+
+## Recording disclosure
+
+The backend currently supplies a fixed `greeting_disclosure` and includes it in
+`resolved_greeting` independently of `recording_enabled`. Harmony reports those
+fields unchanged. Setting recording to false does not remove that fixed text.
+The text and recording flag are separate fields; neither observation alone
+establishes what audio the provider actually persisted. This client change does
+not alter disclosure wording, recording behavior, or backend policy.
+
 ## Online checks
 
 Preflight uses the existing ProvisioningClient, Invocation, permission policy,

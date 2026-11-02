@@ -29,7 +29,7 @@ async def describe_skill_configuration(
 async def add_agent_skill(
     context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
 ) -> OperationResult:
-    return await context.execute_direct("add_agent_skill", arguments, invocation=invocation)
+    return await context.add_agent_skill(arguments, invocation=invocation)
 
 
 async def update_skill(

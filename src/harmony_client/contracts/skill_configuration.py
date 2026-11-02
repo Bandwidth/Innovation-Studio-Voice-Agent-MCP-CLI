@@ -1,10 +1,45 @@
 """Make the lead-question editor metadata usable as a configuration payload."""
 
-from typing import Any
+from collections.abc import Mapping
+from copy import deepcopy
+from typing import Any, cast
 
 from jsonschema import Draft202012Validator, FormatChecker, SchemaError
 
+from harmony_client.contracts import load_contracts
+from harmony_client.results import ClientError, ErrorCode, JsonValue, ValidationIssue
+
 _TEXT = {"type": "string", "minLength": 1, "pattern": r"^\S(?:[\s\S]*\S)?$"}
+
+
+def add_agent_skill_input_schema() -> dict[str, Any]:
+    schema = deepcopy(load_contracts()["tools"]["add_agent_skill"]["input_schema"])
+    required = schema.pop("required", [])
+    schema["properties"]["skill_id"] = {
+        "type": "string",
+        "format": "uuid",
+        "description": "Attach an existing ready skill. Supply only agent_id and skill_id; requires harmony:read and harmony:write.",
+    }
+    schema["oneOf"] = [
+        {"required": required, "not": {"required": ["skill_id"]}},
+        {"required": ["agent_id", "skill_id"], "maxProperties": 2},
+    ]
+    return schema
+
+
+def parse_add_agent_skill_input(arguments: object) -> dict[str, JsonValue]:
+    if not isinstance(arguments, Mapping):
+        raise ClientError(ErrorCode.INVALID_ARGUMENTS, "Skill arguments must be an object.")
+    supplied = deepcopy(dict(arguments))
+    issues = tuple(
+        ValidationIssue(tuple(error.absolute_path), str(error.validator))
+        for error in Draft202012Validator(add_agent_skill_input_schema(), format_checker=FormatChecker()).iter_errors(
+            supplied
+        )
+    )
+    if issues:
+        raise ClientError(ErrorCode.INVALID_ARGUMENTS, "Invalid skill creation or attachment arguments.", issues=issues)
+    return cast(dict[str, JsonValue], supplied)
 
 
 def _field_schema(field: dict[str, Any]) -> dict[str, Any] | None:

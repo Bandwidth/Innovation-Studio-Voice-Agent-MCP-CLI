@@ -32,6 +32,10 @@ def server_instructions(profile: Profile) -> str:
             "unattempted indexes; use ordinary update/add tools to complete them. Activation is separate.",
             AGENT_VARIABLES_GUIDANCE + " Primitive create/update calls use variables directly; complete creation uses "
             "definition.agent.variables. The CLI definition file uses agent.variables.",
+            "add_agent_skill creates a new skill with its creation fields, or attaches an existing skill with "
+            "only agent_id and skill_id. Reuse requires read and write permissions and retains observed "
+            "attachments. Wait for projection and avoid concurrent edits to the same agent; replacement "
+            "lists cannot protect against another client's concurrent changes.",
             "Prefer workflow tools for going live, pausing, inspecting calls, or replacing FAQs. "
             "Results contain structuredContent with status, data, resource/event IDs, and retained steps, "
             "plus a text summary and JSON fallback. Accepted or pending means submitted, not ready; "
