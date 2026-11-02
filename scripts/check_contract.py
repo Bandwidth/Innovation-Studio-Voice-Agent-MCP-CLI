@@ -39,7 +39,7 @@ def main() -> int:
             if args.source_dir is None or args.source_revision is None:
                 parser.error("Source comparison requires --source-dir and --source-revision")
             source = args.source_dir.resolve()
-            expected, expected_provenance_bytes = build_export(
+            expected, expected_provenance_bytes, _ = build_export(
                 read_openapi(args.openapi_file, args.openapi_url),
                 source,
                 args.source_revision,
@@ -50,7 +50,8 @@ def main() -> int:
                 parser.exit(1, "Contract drift detected. Review changes and regenerate the bundle.\n")
             expected_provenance = json.loads(expected_provenance_bytes)
             if any(
-                provenance.get(key) != expected_provenance[key] for key in ("source_files", "workflow_schemas_sha256")
+                provenance.get(key) != expected_provenance[key]
+                for key in ("source_files_sha256", "workflow_schemas_sha256")
             ):
                 parser.exit(
                     1,

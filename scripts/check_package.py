@@ -38,7 +38,8 @@ def check_package(directory: Path) -> None:
         if entries.get("console_scripts", "harmony") != "harmony_client.cli.main:main":
             raise ValueError("Wheel is missing the expected harmony console entry point")
         payload = archive.read(_WHEEL_CONTRACTS + "operations.json")
-        provenance = json.loads(archive.read(_WHEEL_CONTRACTS + "provenance.json"))
+        provenance_payload = archive.read(_WHEEL_CONTRACTS + "provenance.json")
+        provenance = json.loads(provenance_payload)
         validate_bundle(json.loads(payload), provenance, payload)
         check_agent_definition_schema(
             json.loads(archive.read(_WHEEL_CONTRACTS + "agent-definition.schema.json")), json.loads(payload)
@@ -91,6 +92,10 @@ def check_package(directory: Path) -> None:
         }
         if not {prefix + name for name in required} <= members:
             raise ValueError("Source archive is missing package/development inputs")
+        for name, expected in (("operations.json", payload), ("provenance.json", provenance_payload)):
+            member = archive.extractfile(prefix + "src/" + _WHEEL_CONTRACTS + name)
+            if member is None or member.read() != expected:
+                raise ValueError("Source archive contracts differ from the validated wheel")
         for example in ("examples/jenny.json", "examples/reuse-existing-resources.json"):
             member = archive.extractfile(prefix + example)
             if member is None:

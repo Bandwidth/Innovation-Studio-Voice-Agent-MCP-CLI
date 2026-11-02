@@ -3,9 +3,20 @@
 import ast
 import hashlib
 import json
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
+
+
+def source_files_checksum(source_files: dict[str, str]) -> str:
+    if not source_files or any(
+        not isinstance(path, str) or not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum)
+        for path, checksum in source_files.items()
+    ):
+        raise ValueError("Reference capture must include source-file checksums")
+    payload = json.dumps(source_files, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 
 
 def read_calls(path: Path, constructor: str) -> list[dict[str, Any]]:

@@ -16,7 +16,7 @@ from urllib.request import HTTPRedirectHandler, build_opener
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from _contract_reference import capture_workflows, read_calls, sha256_file
+from _contract_reference import capture_workflows, read_calls, sha256_file, source_files_checksum
 
 from harmony_client.contracts.agent_definition import build_agent_definition_schema
 from harmony_client.contracts.schema import Operation, build_bindings
@@ -68,7 +68,7 @@ def build_export(
     source_revision: str,
     reference_python: Path,
     api_prefix: str = "/v1",
-) -> tuple[bytes, bytes]:
+) -> tuple[bytes, bytes, bytes]:
     if not re.fullmatch(r"[0-9a-f]{40,64}", source_revision):
         raise ValueError("Source revision must be a full Git object ID")
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", api_prefix):
@@ -143,22 +143,27 @@ def build_export(
         relative = Path("src/mcp_server") / name
         source_files[relative.as_posix()] = sha256_file(source_dir / relative)
     provenance = {
-        "format_version": 1,
-        "source_revision": source_revision,
-        "source_files": source_files,
+        "format_version": 2,
+        "source_files_sha256": source_files_checksum(source_files),
         "openapi_sha256": hashlib.sha256(openapi_bytes).hexdigest(),
         "workflow_schemas_sha256": hashlib.sha256(json_bytes(workflows)).hexdigest(),
         "operations_sha256": hashlib.sha256(payload).hexdigest(),
         "exported_operations": sorted(bindings),
         "public_tools": sorted(tools),
         "notes": [
-            "Source revision is caller-supplied; file hashes identify the captured working-tree sources.",
+            "The source fingerprint summarizes captured file paths and hashes; detailed reference inputs are maintained separately.",
             "OpenAPI bytes are supplied separately; their checksum identifies the exact document, not its deployment revision.",
             "Custom Pydantic/backend validators are not reproduced by JSON Schema; server validation remains authoritative.",
         ],
     }
     validate_bundle(json.loads(payload), provenance, payload)
-    return payload, json_bytes(provenance)
+    reference_record = {
+        "format_version": 1,
+        "source_revision": source_revision,
+        "source_files": source_files,
+        "provenance": provenance,
+    }
+    return payload, json_bytes(provenance), json_bytes(reference_record)
 
 
 def add_reference_arguments(parser: argparse.ArgumentParser, *, required: bool) -> None:
@@ -183,22 +188,31 @@ def main() -> int:
     add_reference_arguments(parser, required=True)
     parser.add_argument("--api-prefix", default="/v1")
     parser.add_argument("--output", type=Path, default=PROJECT_ROOT / "src/harmony_client/contracts")
+    parser.add_argument(
+        "--reference-record",
+        type=Path,
+        default=PROJECT_ROOT / "markdown/contract-reference.json",
+        help="Private maintainer record; defaults to the gitignored markdown directory, outside packaged contracts",
+    )
     args = parser.parse_args()
     try:
+        if args.reference_record.resolve().is_relative_to(args.output.resolve()):
+            raise ValueError("Keep the private reference record outside the public contract output directory")
         source = args.source_dir.resolve()
-        payload, provenance = build_export(
+        payload, provenance, reference_record = build_export(
             read_openapi(args.openapi_file, args.openapi_url),
             source,
             args.source_revision,
             reference_python(source, args.reference_python),
             args.api_prefix,
         )
+        definition = json_bytes(build_agent_definition_schema(json.loads(payload)))
+        args.reference_record.parent.mkdir(parents=True, exist_ok=True)
+        args.reference_record.write_bytes(reference_record)
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / "operations.json").write_bytes(payload)
         (args.output / "provenance.json").write_bytes(provenance)
-        (args.output / "agent-definition.schema.json").write_bytes(
-            json_bytes(build_agent_definition_schema(json.loads(payload)))
-        )
+        (args.output / "agent-definition.schema.json").write_bytes(definition)
     except ValueError as exc:
         parser.exit(1, f"Contract export failed: {exc}\n")
     except (OSError, subprocess.TimeoutExpired) as exc:

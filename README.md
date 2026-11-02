@@ -135,6 +135,8 @@ a number. Complete-definition mode does not activate an agent.
 Source development requires Python 3.13, uv and authorized access to the configured
 private dependency registry. Credentials stay outside source. This differs from
 using a native bundle, which needs no registry access.
+The full locked environment includes the internal `labs-auth` dependency;
+source installation is a maintainer path, not the customer installation method.
 
 ```bash
 uv sync --frozen --all-groups
@@ -168,6 +170,8 @@ the [build guide](scripts/README.md). Public CI runs the credential-free subset;
 trusted builds run the full locked checks. See [test ownership](tests/README.md)
 for focused suites. Generated environments, packages, live journals and internal
 planning notes are gitignored.
+Contract maintenance keeps detailed reference-source records outside the
+packaged contracts; see the [export and validation guide](scripts/README.md#export).
 
 ## Support and legal
 

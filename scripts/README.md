@@ -6,6 +6,12 @@ inventory remains the 32 declarations in `harmony_client.registry`.
 
 ## Native runtime build
 
+These are maintainer builds. They require authorized access to the configured
+private dependency registry, including `labs-auth`; a public checkout alone
+cannot install the full locked environment. Keep registry credentials in your
+approved local configuration or CI secrets. Native-bundle users do not need
+Python, registry credentials, or a separate `labs-auth` installation.
+
 Install the locked development tools with the existing approved registry setup:
 
 ```bash
@@ -186,10 +192,25 @@ and adds the versioned new/reference document structure. Contract checks compare
 this local schema with the same derivation without changing the REST bundle or
 its source provenance. Package checks validate its inclusion and both examples.
 
-`provenance.json` records the supplied source revision, captured source-file
-hashes, exact OpenAPI checksum, workflow schema checksum, output checksum, and
-exported inventories. The OpenAPI service's deployed revision is not inferred
-from the caller's checkout. Review both inputs when regenerating.
+`provenance.json` version 2 contains the exact OpenAPI, workflow-schema and
+output checksums, an aggregate source-file fingerprint, and the exported tool
+and operation inventories. It contains no reference revision or source-path map.
+The fingerprint hashes the sorted path/checksum map; it detects changes to
+captured source files without publishing individual paths or hashes. These
+checks detect drift and inconsistency; they are not signatures or authorization
+controls. The reachable REST bindings remain inspectable in the client.
+
+The exporter saves detailed inputs separately to the gitignored
+`markdown/contract-reference.json` by default. It contains the caller-supplied
+reference revision, per-file paths/hashes, and the matching public provenance.
+Keep this record internal. `--reference-record /private/path/reference.json`
+selects a different internal destination, which must be outside `--output`.
+Do not add it to source control or distribute it with the application. A record
+is not needed to run the client or perform the default integrity check.
+
+The OpenAPI service's deployed revision is not inferred from the caller's
+checkout. Review both inputs when regenerating; a supplied revision is not
+proof of a clean checkout or deployed backend version.
 
 ## Check
 
@@ -211,7 +232,9 @@ uv run python scripts/check_contract.py \
 ```
 
 Source comparison regenerates in memory and checks selected schemas, metadata,
-and source fingerprints without overwriting files. A source change requires
+and aggregate source/workflow fingerprints without overwriting either public
+files or private records. No private record is required when the reference inputs
+are available. A source change requires
 review of workflow dependencies/semantics, even if its JSON Schema is unchanged.
 An unrelated OpenAPI change need not change the selected contracts.
 

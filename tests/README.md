@@ -14,6 +14,7 @@ for account writes.
 
 | Concern | Owning tests |
 | --- | --- |
+| Public provenance, private export records and reference-source drift | `test_contract_provenance.py` |
 | HTTP status/transport failures, retries, mutation uncertainty | `test_api_client.py` |
 | Projection predicates, timeouts, ordering | `test_polling.py` |
 | Token validation, OAuth callback, sessions, refresh, native credential stores | `test_auth.py`, `test_auth_cli.py`, `test_sessions.py`, `test_linux_keyring.py` |

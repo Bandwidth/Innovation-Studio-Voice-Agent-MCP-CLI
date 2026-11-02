@@ -97,16 +97,27 @@ def validate_schema(schema: object) -> None:
 def validate_bundle(bundle: Any, provenance: Any, payload: bytes) -> None:
     if not isinstance(bundle, dict) or bundle.get("format_version") != 1:
         raise ValueError("Unsupported contract bundle version")
-    if not isinstance(provenance, dict) or provenance.get("format_version") != 1:
+    if not isinstance(provenance, dict) or provenance.get("format_version") != 2:
         raise ValueError("Unsupported provenance version")
+    if set(provenance) != {
+        "format_version",
+        "operations_sha256",
+        "openapi_sha256",
+        "workflow_schemas_sha256",
+        "source_files_sha256",
+        "exported_operations",
+        "public_tools",
+        "notes",
+    }:
+        raise ValueError("Public provenance must contain only the reviewed integrity fields")
+    for key in ("operations_sha256", "openapi_sha256", "workflow_schemas_sha256", "source_files_sha256"):
+        checksum = provenance[key]
+        if not isinstance(checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", checksum):
+            raise ValueError(f"Invalid provenance checksum: {key}")
+    if not isinstance(provenance["notes"], list) or not all(isinstance(note, str) for note in provenance["notes"]):
+        raise ValueError("Provenance notes must be a list of strings")
     if hashlib.sha256(payload).hexdigest() != provenance.get("operations_sha256"):
         raise ValueError("Contract checksum does not match provenance")
-    revision = provenance.get("source_revision")
-    openapi_checksum = provenance.get("openapi_sha256")
-    if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40,64}", revision):
-        raise ValueError("Provenance must include a source revision")
-    if not isinstance(openapi_checksum, str) or not re.fullmatch(r"[0-9a-f]{64}", openapi_checksum):
-        raise ValueError("Provenance must include an OpenAPI checksum")
     prefix = bundle.get("api_prefix")
     if not isinstance(prefix, str) or not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", prefix):
         raise ValueError("Invalid bundled API prefix")
