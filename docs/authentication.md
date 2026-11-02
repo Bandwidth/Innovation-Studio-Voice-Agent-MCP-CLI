@@ -237,3 +237,13 @@ use generated test credentials, temporary loopback ports, and an in-memory
 credential backend. They do not open the real browser or modify account data.
 Native OS storage, live refresh/revocation, and the real gateway/API read remain
 separate development acceptance checks.
+
+
+## Support and service terms
+
+For assistance, contact [harmony@bandwidth.com](mailto:harmony@bandwidth.com).
+Keep passwords, access/refresh tokens and full account journals out of support
+messages. Share the version and sanitized error/correlation ID instead.
+
+[Terms of service](https://harmony.labs.bandwidth.com/legal/terms) ·
+[Privacy policy](https://harmony.labs.bandwidth.com/legal/terms#legal-innovation-studio-services-privacy-policy).

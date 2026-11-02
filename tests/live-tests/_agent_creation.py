@@ -1,4 +1,4 @@
-"""Air Experts creation scenario and result journal for manual acceptance runs."""
+"""Fictional agent creation scenario and retained manual acceptance results."""
 
 import argparse
 import json
@@ -37,75 +37,21 @@ def arguments(interface: str) -> argparse.Namespace:
     return args
 
 
-def field(kind: str, label: str, question: str, required: bool = True) -> dict[str, Any]:
-    return {"key": str(uuid4()), "type": kind, "label": label, "question": question, "required": required}
-
-
 def definition(name: str) -> dict[str, Any]:
-    fixture = json.loads((Path(__file__).parent / "fixtures/air-experts.json").read_text(encoding="utf-8"))
-    if len(fixture["faqs"]) < 20:
-        raise RuntimeError("The acceptance fixture must contain at least 20 FAQs.")
-    fixture["agent"] = {
-        "name": name,
-        "agent_type": "SCHEDULING",
-        "voice": "bw/jane.wav",
-        "greeting": f"Hello, you've reached Air Experts. I'm {name}, the virtual receptionist. How can I help you today?",
-        "goodbye": "Thank you for contacting Air Experts. Have a great day!",
-        "timezone": "America/New_York",
-        "variables": {
-            "business_name": "Air Experts",
-            "business_type": "Residential heating, air conditioning, and plumbing",
-            "business_description": "Air Experts provides heating, cooling, plumbing, and indoor air quality services in Raleigh and the surrounding North Carolina Triangle. Company website: https://yourairexperts.com.",
-            "agent_role": f"You are {name}, a helpful virtual receptionist for Air Experts. Answer company questions using the attached knowledge base. Use the General Intake lead qualification skill for service requests and the Comfort Club Discount Program lead qualification skill for membership or discount inquiries. Collect the relevant information and explain that the Air Experts team will follow up. Do not claim appointments are booked, invent prices, promise discount eligibility, or guarantee availability. Ask the team to confirm current offers and membership terms.",
-        },
+    document = json.loads((Path(__file__).parent / "fixtures/complete-agent.json").read_text(encoding="utf-8"))
+    agent = document["agent"]
+    agent["name"] = name
+    business = agent["variables"]["business_name"]
+    agent["greeting"] = f"Hello, this is {name} at {business}. How can I help?"
+    skills = [entry["create"] for entry in document["skills"]]
+    for skill in skills:
+        skill["skill_name"] = f"{name} {skill['skill_name']}"
+    return {
+        "website": "https://example.invalid",
+        "agent": agent,
+        "skills": skills,
+        "faqs": document["knowledge_base"]["create"]["faqs"],
     }
-    specs = [
-        (
-            "General Intake",
-            "Collect Air Experts service requests and contact details for team follow-up.",
-            [
-                field("full_name", "Caller name", "May I have your full name?"),
-                field("phone_number", "Callback number", "What is the best phone number for the team to reach you?"),
-                field("free_text", "Service address", "What is the service address, including city and ZIP code?"),
-                field("free_text", "Requested service", "What type of service do you need?"),
-                field(
-                    "free_text", "Issue description", "Could you describe the issue or work you would like help with?"
-                ),
-                field(
-                    "free_text",
-                    "Urgency and follow-up",
-                    "How urgent is the issue, and when is a good time for the team to follow up?",
-                    False,
-                ),
-            ],
-        ),
-        (
-            "Comfort Club Discount Program",
-            "Collect Comfort Club membership, enrollment, and discount inquiries for team follow-up. Do not promise eligibility or automatically enroll callers.",
-            [
-                field("full_name", "Caller name", "May I have your full name?"),
-                field("phone_number", "Callback number", "What is the best phone number for a membership follow-up?"),
-                field("boolean", "Existing member", "Are you currently a Comfort Club member?"),
-                field(
-                    "free_text",
-                    "Program interest",
-                    "Are you interested in joining, understanding member benefits, or asking about a discount?",
-                ),
-                field("free_text", "System or service", "Which home system or service is your inquiry about?"),
-                field("free_text", "Follow-up preference", "When would you prefer the team to follow up?", False),
-            ],
-        ),
-    ]
-    fixture["skills"] = [
-        {
-            "skill_name": f"{name} {label}",
-            "description": description,
-            "skill_type": "LEAD_QUALIFICATION",
-            "integration_config": {"schema_version": 1, "information_gathering": {"items": items}},
-        }
-        for label, description, items in specs
-    ]
-    return fixture
 
 
 class CreationRun:
@@ -275,7 +221,7 @@ class CreationRun:
             {"key": "company_website", "value": self.definition["website"]},
         ]
         result = await self.call(
-            invoke, "create_knowledge_base", {"name": self.data["name"] + " - Air Experts FAQs", "tags": tags}
+            invoke, "create_knowledge_base", {"name": self.data["name"] + " - Example Services FAQs", "tags": tags}
         )
         kb_id = result["resource_id"]
         self.data["resources"]["knowledge_base_id"] = kb_id

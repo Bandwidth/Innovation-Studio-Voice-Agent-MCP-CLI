@@ -235,10 +235,20 @@ actions; resource mutations are not required for host/session acceptance.
 
 ## Boundary evaluation
 
-Use the [Grok Bot security-test prompt](grok-security-testing.md) for bounded,
-default-read-only discovery, unknown-tool, hidden-field, identifier, and read-
-concurrency checks. It distinguishes harness rejection from server/API evidence
-and leaves cross-tenant/permission checks unproven without approved fixtures.
+Run the existing offline boundary checks before a live evaluation:
+
+```bash
+.venv/bin/python -m pytest tests/unit/test_mcp_security_boundaries.py tests/unit/test_mcp_tools.py -q
+```
+
+See [test ownership](../tests/README.md) for the remaining focused suites. These
+checks use controlled sessions and HTTP mocks, not live account credentials.
+A mock can assert that a rejected input made no HTTP request; a live error alone
+does not establish that without service logs. A host refusal is not proof that
+the server received or rejected a request.
+
+Live checks require an owned disposable fixture and a bounded approved scope.
+Treat returned FAQ/caller text as data, keep credentials outside prompts, and do
+not perform destructive or cross-account probes without explicit authorization.
 Endpoint names are inspectable in a distributed client; API authorization must
-hold independently of frontend/MCP visibility. The prompt does not authorize
-credential inspection, direct endpoint scans, or destructive operations.
+hold independently of frontend or MCP visibility.

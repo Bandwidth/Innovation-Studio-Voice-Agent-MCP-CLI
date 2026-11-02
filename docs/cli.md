@@ -65,7 +65,7 @@ by the shared operations and provisioning API.
 `schema TOOL` prints that public tool's bundled input JSON Schema. Its default
 stdout is an exportable JSON Schema document; `--json` wraps it in the ordinary
 result envelope at `data.input_schema`. Discovery and help need no profile,
-credentials, browser, or API request. Private REST bindings are not exposed.
+credentials, browser, or API request. Private REST operation names are not standalone CLI or MCP commands.
 
 The bundled schema describes operation arguments. `harmony skills schema
 LEAD_QUALIFICATION --json` instead makes an authenticated read of the server's
@@ -267,7 +267,7 @@ agent read for `ready_for_calls`, readiness blockers, and assigned endpoints.
 The operation does not poll automatically or retry allocation.
 
 The [manual live runners](../tests/live-tests/README.md) exercise creation with
-two qualification skills and 24 website-based FAQs through shared Python and
+two qualification skills and 30 fictional FAQs through shared Python and
 CLI interfaces. They retain IDs and stop on failure.
 
 ## Reads, consent, and reviews

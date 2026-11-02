@@ -1,9 +1,9 @@
 # Manual live agent creation
 
 These scripts create real resources in the selected Harmony profile. Their default
-mode allocates a phone number. Each runs the original Air Experts acceptance scenario: a new
-agent, two Lead Qualification skills (General Intake and Comfort Club Discount
-Program), a new knowledge base with 24 FAQs, and explicit go-live followed by
+mode allocates a phone number. Each uses the fictional Example Services fixture:
+a new agent, two Lead Qualification skills (Service Callback and Discount Program
+Enrollment), a new knowledge base with 30 FAQs, and explicit go-live followed by
 readiness verification. No resources are automatically removed.
 
 Run from the project root after installing the locked development environment:
@@ -32,9 +32,9 @@ the two interfaces and for subsequent runs.
   operation arguments as JSON on stdin and reads `--json` result envelopes.
 - `_agent_creation.py` shares the scenario and journaling, keeping both interfaces
   on the same configuration and resource creation order.
-- `fixtures/air-experts.json` preserves the 24 FAQs and source URLs used in the
-  original 2026-10-27 acceptance run. It is a reviewed static fixture; the scripts
-  do not crawl the website or verify that membership benefits remain current.
+- `fixtures/complete-agent.json` supplies the fictional company, 30 authored FAQs
+  and two narrow three-question lead paths for both runner modes. No website is
+  crawled and no real-business contact information is used.
 
 Login stays explicit. The scripts reuse an existing session and permitted
 refresh; they do not open a login browser or accept token flags.
@@ -44,7 +44,7 @@ refresh; they do not open a login browser or accept token flags.
 `tests/live-tests/runs/` is created by default; that directory is gitignored.
 
 Results are saved after each response, with dispatch intent recorded beforehand.
-The journal contains resource IDs, operation results, FAQ sources, observations,
+The journal contains resource IDs, operation results, fixture content, observations,
 and the final agent. Stdout prints a final JSON summary with the phone number;
 progress and the journal location go to stderr. Shared and CLI runners exit 0
 on success, 1 when stopped, and 130 on interruption.
@@ -54,7 +54,7 @@ backend state. Use ordinary get/update/add commands to finish accepted work.
 Writes are not retried, rolled back, or resumed by these scripts. A phone number
 may already be allocated if the final readiness observation times out.
 
-Successful completion verifies all 24 FAQ chunks are readable, both skill IDs
+Successful completion verifies all 30 FAQ chunks are readable, both skill IDs
 are attached, the knowledge base is linked, and the agent is fully configured
 and ready for calls with an assigned endpoint. Verify it in the web app and
 place a call manually; the scripts do not place calls.
@@ -80,9 +80,8 @@ Choose a configured profile and sign in explicitly using `harmony setup` first.
 Use distinct names. This mode creates real resources but **does not allocate a
 number or activate the agent**. The legacy default mode continues to do both.
 
-`fixtures/complete-agent.json` describes a fictional business, two narrow Lead
-Qualification paths, and 30 distinct FAQs. The same fixture drives offline CLI
-and MCP acceptance tests. It requires no website crawling. The runner saves the
+The same `fixtures/complete-agent.json` fixture drives primitive and complete
+creation, plus offline CLI/MCP acceptance tests. It requires no website crawling. The runner saves the
 named document as `definition.json` beside its existing journal, checks for a
 duplicate name, submits once, and retains partial results/known IDs before stopping
 on failure. There is no automatic recovery or cleanup.

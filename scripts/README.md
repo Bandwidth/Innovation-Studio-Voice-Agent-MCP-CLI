@@ -112,7 +112,7 @@ repository's default branch with a `version` matching `pyproject.toml` and a
 target (default `linux-x86_64`, optional `linux-arm64`, `macos-arm64`,
 `macos-x86_64`, `windows-x86_64`, or `all`).
 It rejects other source refs/version mismatches before credentialed jobs run.
-All jobs use GitHub-hosted machines; no workflow calls Vault or an internal runner.
+All jobs use GitHub-hosted machines.
 
 The release workflow needs approved Artifactory reader credentials provided as
 repository/organization Actions secrets `ARTIFACTORY_ACCESS_TOKEN_USERNAME` and

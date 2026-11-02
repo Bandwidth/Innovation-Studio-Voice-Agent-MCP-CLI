@@ -68,7 +68,7 @@ def check_package(directory: Path) -> None:
             "tests/live-tests/test_shared_interface.py",
             "tests/live-tests/test_cli_interface.py",
             "tests/live-tests/_agent_creation.py",
-            "tests/live-tests/fixtures/air-experts.json",
+            "tests/live-tests/fixtures/complete-agent.json",
             "tests/live-tests/README.md",
             "pyproject.toml",
             "uv.lock",

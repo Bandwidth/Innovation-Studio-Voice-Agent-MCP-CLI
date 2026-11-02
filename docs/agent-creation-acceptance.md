@@ -89,9 +89,10 @@ Do not rerun the entire definition.
    remains unclear, stop rather than guessing that it was not accepted.
 4. Inspect known skills with `get_skill`. If a skill creation outcome is unknown,
    also inspect `find_skills` before creating another. Attach a known existing
-   skill with `update_agent` and a complete replacement `skill_ids` list retaining
-   current attachments. Use `add_agent_skill` only for a confirmed missing skill.
-   Recheck the skill and expected attachment IDs between dependent writes.
+   skill with `add_agent_skill` using only `agent_id` and `skill_id`; this mode
+   retains the observed attachments. Use the creation shape only for a confirmed
+   missing skill. Recheck the skill and attachment IDs between dependent writes,
+   and avoid concurrent edits to the same agent.
 5. Use `update_agent` for a missing knowledge-base link or base setting. If a new
    knowledge-base write was uncertain, inspect `find_knowledge_bases` and read the
    candidates before creating another collection. Reusing a collection must not
@@ -102,8 +103,8 @@ Do not rerun the entire definition.
 The corresponding CLI commands are `agents get`, `knowledge get`, `faqs list`,
 `skills get`, `skills find`, `knowledge find`, `agents update`, `faqs add`, and
 `agents skills add`. Use `harmony schema TOOL` or command help for the exact
-arguments. `skill_ids` replaces the full attachment list; concurrent edits can
-race it, so reread before constructing that update.
+arguments. If explicitly updating `skill_ids`, it replaces the full attachment list;
+concurrent edits can race it, so reread before constructing that update.
 
 Phone allocation remains the explicit `go_live_agent` / `agents go-live` action
 after configuration review. Resource retirement and deletion are separate

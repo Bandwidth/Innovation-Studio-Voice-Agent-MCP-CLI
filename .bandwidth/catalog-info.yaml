@@ -9,5 +9,3 @@ metadata:
 spec:
   targets:
     - ./component.yaml
-    # - add more components using relative filepaths here
-    # - you may also rename/move the original component.yaml file
