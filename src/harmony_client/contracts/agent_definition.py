@@ -12,8 +12,37 @@ from jsonschema import Draft202012Validator, FormatChecker
 
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.validation import validate_schema
-from harmony_client.registry import READ_WRITE, WRITE
+from harmony_client.registry import PUBLIC_TOOLS_BY_NAME, READ_WRITE, WRITE
 from harmony_client.results import ClientError, ErrorCode, JsonValue, ValidationIssue
+
+AGENT_VARIABLES_GUIDANCE = (
+    "Configure personality with variables.agent_role, business name with variables.business_name, "
+    "and business description with variables.business_description. These settings belong inside variables, "
+    "not in top-level fields. Keep agent_role to a short personality description. "
+    "Call describe_agent_types for the selected agent type's supported and required variable keys."
+)
+_VARIABLE_EXAMPLE = {
+    "agent_role": "Friendly, patient, and concise.",
+    "business_name": "Example Services",
+    "business_description": "Provides residential repair and maintenance.",
+}
+
+
+def _annotate_agent_variables(schema: dict[str, Any]) -> None:
+    variables = schema["properties"]["variables"]
+    variables["description"] = variables.get("description", "") + ". " + AGENT_VARIABLES_GUIDANCE
+    variables["examples"] = [deepcopy(_VARIABLE_EXAMPLE)]
+
+
+def public_tool_description(name: str) -> str:
+    description = PUBLIC_TOOLS_BY_NAME[name].description
+    if name in {"create_agent", "update_agent", "describe_agent_types"}:
+        description += " " + AGENT_VARIABLES_GUIDANCE
+    if name == "create_agent":
+        description += (
+            " Complete MCP creation uses definition.agent.variables; CLI definition files use agent.variables."
+        )
+    return description
 
 
 def build_agent_definition_schema(bundle: Mapping[str, Any]) -> dict[str, Any]:
@@ -35,6 +64,7 @@ def build_agent_definition_schema(bundle: Mapping[str, Any]) -> dict[str, Any]:
     agent["properties"]["agent_type"]["enum"] = [
         kind for kind in agent["properties"]["agent_type"]["enum"] if kind in {"SCHEDULING", "FAQ"}
     ]
+    _annotate_agent_variables(agent)
     skill = body("create_and_attach_skill", {"agent_id"})
     knowledge = body("create_knowledge_base", set())
     faq = deepcopy(bundle["tools"]["add_faq"]["input_schema"])
@@ -129,6 +159,7 @@ def validate_agent_definition(value: object) -> dict[str, JsonValue]:
 
 def create_agent_input_schema() -> dict[str, Any]:
     primitive = deepcopy(load_contracts()["tools"]["create_agent"]["input_schema"])
+    _annotate_agent_variables(primitive)
     definition = load_agent_definition_schema()
     definition["description"] = (
         "Create complete configuration; requires harmony:read and harmony:write. "
@@ -166,5 +197,10 @@ def parse_create_agent_input(arguments: object) -> CreateAgentInput:
 
 
 def public_input_schema(name: str) -> dict[str, Any]:
-    """Overlay local creation modes without changing the exported REST snapshot."""
-    return create_agent_input_schema() if name == "create_agent" else load_contracts()["tools"][name]["input_schema"]
+    """Overlay local modes and guidance without changing the exported REST snapshot."""
+    if name == "create_agent":
+        return create_agent_input_schema()
+    schema = load_contracts()["tools"][name]["input_schema"]
+    if name == "update_agent":
+        _annotate_agent_variables(schema)
+    return schema

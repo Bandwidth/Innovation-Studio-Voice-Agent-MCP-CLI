@@ -12,9 +12,10 @@ datas += copy_metadata("innovation-studio-voice-agent-mcp-cli", recursive=True)
 backend = {
     "darwin": "keyring.backends.macOS",
     "win32": "keyring.backends.Windows",
+    "linux": "keyring.backends.SecretService",
 }.get(sys.platform)
 if backend is None:
-    raise SystemExit("Build on macOS or Windows; other runtime targets are not enabled.")
+    raise SystemExit("Build on macOS, Windows, or Linux; other runtime targets are not enabled.")
 
 analysis = Analysis(
     [str(root / "src/harmony_client/__main__.py")],

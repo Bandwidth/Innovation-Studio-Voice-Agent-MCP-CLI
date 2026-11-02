@@ -147,6 +147,27 @@ Service. OS access may require approval or unlocking. Credentials are bound to
 the complete profile, so changes to endpoints, client ID, scopes, or callback
 select a different saved session.
 
+On Linux, Harmony checks `DBUS_SESSION_BUS_ADDRESS` first. If its local bus
+has a running Secret Service, that address wins without scanning.
+Otherwise it checks `$XDG_RUNTIME_DIR/bus`, `/run/user/<uid>/bus`, and
+`/tmp/xdg-runtime-*/bus`. Fallback sockets must belong to the current user, sit
+in a private user-owned directory, and have a running Secret Service. Discovery
+checks service names only; it does not unlock, read, or create credentials.
+
+Fallback selection requires exactly one working candidate. Probes have bounded
+connection/authentication/reply waits and a four-second discovery budget, with
+at most sixteen fallback candidates. Ambiguous, incomplete, or unsuccessful
+searches fail with safe diagnostics and the eligible socket paths tried. Set
+`DBUS_SESSION_BUS_ADDRESS` explicitly when several sessions have keyrings.
+Harmony never changes the process environment or starts a session bus/daemon.
+
+Each credential-store instance pins its selected address for subsequent reads,
+writes, refreshes, and logout. A later locked, denied, or unavailable keyring
+fails through the existing native-store error path rather than switching stores.
+The native Secret Service backend still handles collections, prompts, and
+credential CRUD. Neither CLI nor MCP needs separate bus configuration when
+selection succeeds. Existing credential formats and OAuth flows are unchanged.
+
 On macOS, replacement uses `SecItemUpdate` and inserts only when the item is
 absent. This preserves an existing item when an update fails, instead of deleting
 it first. Reads/deletes still use the selected native keyring backend. Windows

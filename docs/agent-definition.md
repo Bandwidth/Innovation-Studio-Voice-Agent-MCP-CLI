@@ -41,6 +41,33 @@ creation file contains DOCUMENT directly, without the `definition` wrapper.
 | `skills` | Optional ordered array; each entry is exactly `{"create": {...}}` or `{"existing_id": "UUID"}` |
 | `knowledge_base` | Optional; exactly a new collection or an existing reference |
 
+Agent personality and business details use the existing variables object:
+
+```json
+{
+  "agent": {
+    "variables": {
+      "agent_role": "Friendly, patient, and concise.",
+      "business_name": "Example Services",
+      "business_description": "Provides residential repair and maintenance."
+    }
+  }
+}
+```
+
+This fragment illustrates placement; it is not a complete definition. Personality
+maps to `agent_role` and should remain a short personality description. These
+values use `variables` in primitive create/update calls,
+`definition.agent.variables` in MCP complete creation, and `agent.variables` in
+a CLI definition file. Call `describe_agent_types` for the selected type's live
+supported and required variable keys.
+
+The convention is advertised in MCP initialization instructions, create/update
+and type-discovery tool descriptions, create/update schema descriptions/examples,
+and the offline CLI tool list, schemas, and command help. No separate top-level
+personality/business aliases or new required fields are introduced. Update
+variables retain the backend's merge-by-key behavior.
+
 New skills use the existing create-and-attach fields without `agent_id`.
 Complete definitions support the `FAQ` and `SCHEDULING` agent types. The raw
 REST snapshot also advertises `FRAUD_DETECTION`; onboarding deliberately filters
@@ -86,6 +113,30 @@ Results contain a count summary and check statuses, not the submitted skill
 configuration or the validation endpoint's echoed configuration/error messages.
 Field/rule diagnostics identify invalid input without reflecting its values.
 API permission/not-found errors retain their normal safe error handling.
+
+Skill validation errors retain the backend's field paths and rule codes under
+`error.details`, with paths prefixed by the definition location. For example:
+
+```json
+{
+  "path": ["skills", 0, "create", "integration_config", "information_gathering", "items"],
+  "rule": "required"
+}
+```
+
+The failing check is marked failed even when the validation endpoint returned
+HTTP 200 with `valid: false`; the preflight result reports status 422. Sanitized
+HTTP 422 validation errors use the same paths. Malformed/missing field details
+fall back to `server_configuration` at the skill's configuration root. Results
+exclude raw backend messages, parameters, and echoed configurations.
+
+For lead qualification, call `describe_skill_configuration` (CLI:
+`harmony skills schema LEAD_QUALIFICATION --json`) before constructing the skill.
+The response adds `integration_config_schema` and, when compatible with the live
+metadata, `integration_config_example`. These describe the configuration object
+itself; place it inside the skill's `integration_config` field.
+
+
 
 Capability limits and compatibility remain backend-owned, including the
 deployment's configurable Lead Qualification limit. Preflight does not copy

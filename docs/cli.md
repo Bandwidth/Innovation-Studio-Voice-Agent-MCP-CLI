@@ -183,6 +183,20 @@ and `configuration_submitted`. Creation has a five-minute total deadline and
 30-second prerequisite polling limits. Inspect accepted resources after partial,
 incomplete, or unknown results; use normal update/add commands to finish them.
 
+Inspect the current lead-qualification configuration before constructing a skill:
+
+```bash
+harmony skills schema LEAD_QUALIFICATION --json
+```
+
+Alongside the backend editor metadata, `data.integration_config_schema` describes
+the `integration_config` payload and `data.integration_config_example` provides a
+valid example when it fits the live metadata. The payload uses
+`schema_version: 1` and `information_gathering.items`, an array of questions.
+Generate a unique canonical UUID for each question key. The generated schema
+covers the current editor fields; the backend remains authoritative for validation.
+Other skill types and unrecognized metadata versions retain their existing metadata.
+
 A minimal `skill.json` for the existing create-and-attach operation:
 
 ```json

@@ -17,6 +17,7 @@ from harmony_client.config import Profile
 from harmony_client.contracts.agent_definition import (
     load_agent_definition_schema,
     public_input_schema,
+    public_tool_description,
     validate_agent_definition,
 )
 from harmony_client.operations import OPERATION_HANDLERS as _HANDLERS
@@ -77,7 +78,7 @@ class DiscoveryCommands:
                 [
                     {
                         "name": spec.name,
-                        "description": spec.description,
+                        "description": public_tool_description(spec.name),
                         "category": spec.category,
                         "required_permissions": list(spec.required_permissions),
                         "annotations": spec.annotations.as_dict(),

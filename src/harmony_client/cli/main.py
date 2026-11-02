@@ -10,6 +10,7 @@ from typing import Any
 from harmony_client.cli.output import exit_status, progress, render
 from harmony_client.config import Profile, load_profile
 from harmony_client.contracts import load_contracts
+from harmony_client.contracts.agent_definition import public_tool_description
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
 
@@ -87,9 +88,7 @@ def _build_parser() -> _Parser:
             if prefix in branches:
                 continue
             leaf = index == len(spec.path) - 1
-            description = (
-                PUBLIC_TOOLS_BY_NAME[spec.operation].description if leaf else f"Harmony {' '.join(prefix)} commands"
-            )
+            description = public_tool_description(spec.operation) if leaf else f"Harmony {' '.join(prefix)} commands"
             child = branches[prefix[:-1]].add_parser(name, parents=[common], help=description, description=description)
             child.set_defaults(help_parser=child)
             if leaf:
@@ -109,7 +108,10 @@ def _build_parser() -> _Parser:
     )
     validate.set_defaults(definition_validation=True)
     create = branches[("agents",)].add_parser(
-        "create", parents=[common], help="Create a complete configuration from an agent definition"
+        "create",
+        parents=[common],
+        help="Create a complete configuration from an agent definition",
+        description=public_tool_description("create_agent"),
     )
     create.add_argument("--file", required=True, metavar="PATH", help="Definition JSON; use '-' to read stdin")
     create.set_defaults(operation="create_agent", definition_creation=True)

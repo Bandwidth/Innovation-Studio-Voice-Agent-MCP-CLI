@@ -10,12 +10,16 @@ from ctypes import c_long, c_void_p
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any, Protocol
 
 from filelock import AsyncFileLock, Timeout
 
 from harmony_client.config import Profile, config_directory
 from harmony_client.results import ClientError, ErrorCode
+
+from .linux import BusDiscoveryError
+from .linux import native_backend as linux_backend
 
 _SERVICE = "com.bandwidth.harmony.session.v1"
 
@@ -107,9 +111,14 @@ class CredentialStore:
 
     def __init__(self, *, backend: PasswordBackend | None = None, lock_directory: Path | None = None) -> None:
         self._backend = backend
+        self._backend_lock = Lock()
         self._lock_directory = lock_directory
 
     def _native_backend(self) -> PasswordBackend:
+        with self._backend_lock:
+            return self._initialize_backend()
+
+    def _initialize_backend(self) -> PasswordBackend:
         if self._backend is None:
             module, name = (
                 ("keyring.backends.macOS", "Keyring")
@@ -118,7 +127,8 @@ class CredentialStore:
                 if sys.platform == "win32"
                 else ("keyring.backends.SecretService", "Keyring")
             )
-            backend = getattr(importlib.import_module(module), name)()
+            native = importlib.import_module(module)
+            backend = linux_backend(native) if sys.platform == "linux" else getattr(native, name)()
             if backend.priority <= 0:
                 raise RuntimeError("Native credential storage is unavailable.")
             if sys.platform == "darwin":
@@ -129,6 +139,8 @@ class CredentialStore:
     def read(self, profile: Profile) -> StoredCredentials | None:
         try:
             value = self._native_backend().get_password(_SERVICE, profile_key(profile))
+        except BusDiscoveryError as exc:
+            raise _unavailable(str(exc)) from None
         except Exception:
             raise _unavailable() from None
         if value is None:
@@ -174,6 +186,8 @@ class CredentialStore:
         }
         try:
             self._native_backend().set_password(_SERVICE, profile_key(profile), json.dumps(document))
+        except BusDiscoveryError as exc:
+            raise _unavailable(str(exc)) from None
         except Exception:
             raise _unavailable() from None
 
@@ -183,6 +197,8 @@ class CredentialStore:
             key = profile_key(profile)
             if backend.get_password(_SERVICE, key) is not None:
                 backend.delete_password(_SERVICE, key)
+        except BusDiscoveryError as exc:
+            raise _unavailable(str(exc)) from None
         except Exception:
             raise _unavailable() from None
 
@@ -216,8 +232,9 @@ def _token(value: object) -> str:
     return value
 
 
-def _unavailable() -> ClientError:
+def _unavailable(detail: str | None = None) -> ClientError:
     return ClientError(
         ErrorCode.AUTHENTICATION_UNAVAILABLE,
-        "The OS credential store is unavailable or access was denied. Unlock it and try again; credentials were not saved to a file.",
+        detail
+        or "The OS credential store is unavailable or access was denied. Unlock it and try again; credentials were not saved to a file.",
     )

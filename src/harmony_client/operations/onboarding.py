@@ -61,6 +61,42 @@ def definition_summary(definition: Mapping[str, JsonValue]) -> dict[str, JsonVal
     }
 
 
+def _configuration_error(data: JsonValue, index: int) -> ClientError:
+    prefix = ("skills", index, "create", "integration_config")
+    body = data if isinstance(data, dict) else {}
+    detail = body.get("detail", body)
+    errors = detail.get("errors", []) if isinstance(detail, dict) else detail
+    issues: list[ValidationIssue] = []
+    for item in errors if isinstance(errors, list) else []:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path", item.get("loc"))
+        code = item.get("code", item.get("type"))
+        if not isinstance(code, str) or not code:
+            continue
+        parts: list[str | int]
+        if isinstance(path, str):
+            parts = [
+                int(part) if part.isascii() and part.isdecimal() and len(part) <= 9 else part
+                for part in path.split(".")
+                if part
+            ]
+        elif isinstance(path, list) and all(type(part) in (str, int) for part in path):
+            parts = cast(list[str | int], path)
+        else:
+            continue
+        if parts and parts[0] == "body":
+            parts = parts[1:]
+        if parts and parts[0] == "integration_config":
+            parts = parts[1:]
+        issues.append(ValidationIssue((*prefix, *parts), code))
+    return ClientError(
+        ErrorCode.INVALID_ARGUMENTS,
+        "Agent definition failed online preflight. Correct the reported skill configuration fields.",
+        issues=tuple(issues) or (ValidationIssue(prefix, "server_configuration"),),
+    )
+
+
 async def preflight_definition(
     client: ProvisioningClient[Principal], document: object, *, invocation: Invocation | None = None
 ) -> OperationResult:
@@ -96,6 +132,8 @@ async def preflight_definition(
             raise ClientError(ErrorCode.UNKNOWN_TOOL, "Operation is outside onboarding preflight.")
         response = await client.execute(name, arguments, invocation, authorize=authorize)
         operation = _from_api(name, response)
+        if name == "validate_skill_integration_config" and response.status_code == 422 and index is not None:
+            operation = replace(operation, error=_configuration_error(response.data, index))
         identifier = arguments.get("skill_id", arguments.get("knowledge_base_id"))
         steps.append(
             OperationStep(
@@ -194,13 +232,19 @@ async def preflight_definition(
                 index=index,
             )
             if validation.get("valid") is False:
-                raise invalid(("skills", index, "create", "integration_config"), "server_configuration")
+                error = _configuration_error(validation, index)
+                steps[-1] = replace(steps[-1], status=ResultStatus.FAILED, error=error)
+                raise error
             if validation.get("valid") is not True:
                 raise ClientError(ErrorCode.INVALID_RESPONSE, "Skill validation returned an unusable response.")
         return result(ResultStatus.COMPLETE)
     except ClientError as error:
         response = client_error_result(error, event_id=str(invocation.event_id), request_id=invocation.request_id)
-        status_code = steps[-1].status_code if steps and steps[-1].error is not None else response.status_code
+        status_code = (
+            steps[-1].status_code
+            if steps and steps[-1].error is not None and (steps[-1].status_code or 0) >= 400
+            else response.status_code
+        )
         return result(ResultStatus.FAILED, error=error, status_code=status_code or response.status_code)
 
 

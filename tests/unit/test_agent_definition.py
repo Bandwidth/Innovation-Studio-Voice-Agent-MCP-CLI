@@ -14,6 +14,7 @@ from harmony_client.contracts.agent_definition import (
     create_agent_input_schema,
     load_agent_definition_schema,
     parse_create_agent_input,
+    public_input_schema,
     validate_agent_definition,
 )
 from harmony_client.results import ClientError, ErrorCode
@@ -45,7 +46,11 @@ def test_schema_contains_only_local_refs_and_preserves_primitive_constraints():
         key: value for key, value in original["properties"].items() if key not in {"skill_ids", "knowledge_base_id"}
     }
     expected["agent_type"] = {**expected["agent_type"], "enum": ["SCHEDULING", "FAQ"]}
-    assert agent["properties"] == expected
+    actual = deepcopy(agent["properties"])
+    for properties in (actual, expected):
+        properties["variables"].pop("description", None)
+        properties["variables"].pop("examples", None)
+    assert actual == expected
     assert agent["required"] == original["required"]
     primitive = example()["agent"]
     parsed = parse_create_agent_input(primitive)
@@ -55,6 +60,41 @@ def test_schema_contains_only_local_refs_and_preserves_primitive_constraints():
     primitive["skill_ids"] = ["00000000-0000-4000-8000-000000000001"]
     primitive["knowledge_base_id"] = "00000000-0000-4000-8000-000000000002"
     assert parse_create_agent_input(primitive).payload == primitive
+
+
+@pytest.mark.parametrize("name", ["create_agent", "update_agent"])
+def test_variable_guidance_and_examples_preserve_existing_validation(name):
+    raw = load_contracts()["tools"][name]["input_schema"]["properties"]["variables"]
+    advertised = public_input_schema(name)["properties"]["variables"]
+    assert all(
+        f"variables.{key}" in advertised["description"]
+        for key in ("agent_role", "business_name", "business_description")
+    )
+    assert "short personality" in advertised["description"]
+    Draft202012Validator(advertised).validate(advertised["examples"][0])
+    original = Draft202012Validator(raw)
+    current = Draft202012Validator(advertised)
+    for value in (
+        None,
+        {},
+        {"agent_role": "Concise."},
+        {"another_variable": "Allowed"},
+        {"agent_role": 42},
+        [],
+        "wrong",
+    ):
+        assert current.is_valid(value) == original.is_valid(value)
+    assert "examples" not in raw
+
+
+def test_complete_definition_advertises_the_same_nested_variable_guidance():
+    schema = create_agent_input_schema()
+    primitive = schema["properties"]["variables"]
+    nested = schema["properties"]["definition"]["properties"]["agent"]["properties"]["variables"]
+    assert nested == primitive
+    assert "agent_role" not in schema["properties"]
+    assert "business_name" not in schema["properties"]
+    assert "business_description" not in schema["properties"]
 
 
 def test_mixed_references_and_multiple_lead_skills_are_supported():

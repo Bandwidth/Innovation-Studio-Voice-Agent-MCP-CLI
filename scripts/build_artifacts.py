@@ -1,7 +1,8 @@
-"""Freeze and verify the shared CLI/MCP executable on its target workstation OS."""
+"""Freeze and verify the shared CLI/MCP executable on its native OS."""
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import platform
@@ -9,11 +10,13 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import tomllib
 from importlib.metadata import version as installed_version
 from pathlib import Path
 from typing import Any
+from zipfile import ZIP_DEFLATED, ZipFile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,18 +27,26 @@ def target_name(system: str, machine: str) -> str:
         return f"macos-{architecture}"
     if system == "Windows" and architecture == "x86_64":
         return "windows-x86_64"
+    if system == "Linux" and architecture in {"arm64", "x86_64"}:
+        return f"linux-{architecture}"
     raise ValueError(
-        "Build on macOS arm64/x86_64 or Windows x86_64 with matching Python; cross-compilation is not supported."
+        "Build on macOS/Linux arm64/x86_64 or Windows x86_64 with matching Python; cross-compilation is not supported."
     )
 
 
-def project_version(root: Path, requested: str | None = None) -> str:
+def source_version(root: Path, requested: str | None = None) -> str:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     version = project["version"]
     if not isinstance(version, str) or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", version) is None:
         raise ValueError("The project version cannot be used in an artifact name.")
     if requested is not None and requested != version:
         raise ValueError("--version must match pyproject.toml; update and sync the project before building.")
+    return version
+
+
+def project_version(root: Path, requested: str | None = None) -> str:
+    version = source_version(root, requested)
+    project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     if installed_version(project["name"]) != version:
         raise ValueError("Installed package metadata differs from pyproject.toml; run uv sync --frozen --all-groups.")
     return version
@@ -166,9 +177,59 @@ def check_runtime(bundle: Path, version: str) -> None:
         asyncio.run(check_stdio(executable, directory, environment))
 
 
-def build_artifacts(output: Path, requested_version: str | None = None) -> Path:
+def archive_runtime(bundle: Path, version: str, target: str) -> Path:
+    if (
+        target not in {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"}
+        or bundle.name != f"harmony-{version}-{target}"
+    ):
+        raise ValueError("The runtime directory must match its version and target.")
+    extension = ".zip" if target == "windows-x86_64" else ".tar.gz"
+    archive = bundle.with_name(bundle.name + extension)
+    checksum = archive.with_name(archive.name + ".sha256")
+    if archive.exists() or checksum.exists():
+        raise ValueError("The versioned archive/checksum already exists; choose another output directory.")
+    with tempfile.TemporaryDirectory(prefix="harmony-archive-", dir=bundle.parent) as temporary:
+        staging = Path(temporary)
+        packed = staging / archive.name
+        if extension == ".zip":
+            with ZipFile(packed, "w", compression=ZIP_DEFLATED) as destination:
+                for path in sorted(bundle.rglob("*")):
+                    if path.is_symlink():
+                        raise ValueError("Windows ZIP runtimes must not contain symbolic links.")
+                    destination.write(path, path.relative_to(bundle.parent))
+            with ZipFile(packed) as source:
+                source.extractall(staging / "unpacked")
+        else:
+            with tarfile.open(packed, "w:gz") as destination:
+                destination.add(bundle, arcname=bundle.name)
+            with tarfile.open(packed, "r:gz") as source:
+                source.extractall(staging / "unpacked", filter="data")
+        check_runtime(staging / "unpacked" / bundle.name, version)
+        with packed.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        staged_checksum = staging / checksum.name
+        staged_checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        # Hard links publish complete files without replacing an existing version.
+        os.link(packed, archive)
+        try:
+            os.link(staged_checksum, checksum)
+        except OSError:
+            archive.unlink()
+            raise
+    return archive
+
+
+def build_artifacts(
+    output: Path,
+    requested_version: str | None = None,
+    *,
+    requested_target: str | None = None,
+    archive: bool = False,
+) -> Path:
     version = project_version(PROJECT_ROOT, requested_version)
     target = target_name(platform.system(), platform.machine())
+    if requested_target is not None and requested_target != target:
+        raise ValueError("--target must match the build machine and Python architecture.")
     destination = output.resolve() / f"harmony-{version}-{target}"
     if destination.exists():
         raise ValueError("The versioned runtime directory already exists; choose another output directory.")
@@ -196,6 +257,8 @@ def build_artifacts(output: Path, requested_version: str | None = None) -> Path:
         check_runtime(bundle, version)
         output.mkdir(parents=True, exist_ok=True)
         shutil.copytree(bundle, destination, symlinks=True)
+    if archive:
+        archive_runtime(destination, version, target)
     return destination
 
 
@@ -203,10 +266,18 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Expected version; must match project metadata")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "dist/native")
+    parser.add_argument(
+        "--target",
+        choices=("macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"),
+        help="Expected native target",
+    )
+    parser.add_argument(
+        "--archive", action="store_true", help="Also verify a platform archive and write its SHA-256 sidecar"
+    )
     args = parser.parse_args()
     try:
-        destination = build_artifacts(args.output_dir, args.version)
-    except (OSError, ValueError, subprocess.SubprocessError, TimeoutError) as error:
+        destination = build_artifacts(args.output_dir, args.version, requested_target=args.target, archive=args.archive)
+    except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, TimeoutError) as error:
         parser.exit(1, f"Runtime build failed: {error}\n")
     print(f"Verified runtime: {destination}")
     return 0

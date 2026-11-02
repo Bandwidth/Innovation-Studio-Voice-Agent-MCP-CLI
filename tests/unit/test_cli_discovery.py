@@ -46,6 +46,24 @@ def test_readable_inventory_lists_commands_and_permissions(offline, capsys) -> N
     assert len(output.out.splitlines()) == 33 and not output.err
 
 
+def test_offline_inventory_explains_agent_variables(offline, capsys):
+    assert cli_main.main(["tools", "list", "--json"]) == 0
+    tools = {tool["name"]: tool for tool in json.loads(capsys.readouterr().out)["data"]["tools"]}
+    for name in ("create_agent", "update_agent", "describe_agent_types"):
+        description = tools[name]["description"]
+        assert all(f"variables.{key}" in description for key in ("agent_role", "business_name", "business_description"))
+    assert "definition.agent.variables" in tools["create_agent"]["description"]
+
+
+@pytest.mark.parametrize("command", ["create", "create-basic", "update"])
+def test_agent_command_help_explains_variable_conventions(offline, capsys, command):
+    with pytest.raises(SystemExit) as caught:
+        cli_main.main(["agents", command, "--help"])
+    assert caught.value.code == 0
+    output = capsys.readouterr().out
+    assert all(f"variables.{key}" in output for key in ("agent_role", "business_name", "business_description"))
+
+
 @pytest.mark.parametrize(
     "argv",
     [

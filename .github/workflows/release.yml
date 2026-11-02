@@ -1,0 +1,194 @@
+name: Build native runtime
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Expected pyproject.toml version (no leading v)
+        required: true
+        type: string
+      target:
+        description: Native build target; support requires separate acceptance
+        required: true
+        type: choice
+        default: linux-x86_64
+        options:
+          - macos-arm64
+          - macos-x86_64
+          - windows-x86_64
+          - linux-x86_64
+          - linux-arm64
+          - all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-runtime-${{ github.ref }}-${{ inputs.version }}-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Validate release request
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.request.outputs.version }}
+      matrix: ${{ steps.request.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Validate trusted source and version
+        id: request
+        env:
+          SOURCE_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_TARGET: ${{ inputs.target }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          if os.environ["SOURCE_REF"] != "refs/heads/" + os.environ["DEFAULT_BRANCH"]:
+              raise SystemExit("Credentialed builds must be dispatched from the default branch.")
+          sys.path.insert(0, "scripts")
+          from build_artifacts import source_version
+
+          version = source_version(Path.cwd(), os.environ["RELEASE_VERSION"])
+          targets = [
+              {"target": "macos-arm64", "runner": "macos-15", "architecture": "arm64"},
+              {"target": "macos-x86_64", "runner": "macos-15-intel", "architecture": "x64"},
+              {"target": "windows-x86_64", "runner": "windows-2025", "architecture": "x64"},
+              {"target": "linux-x86_64", "runner": "ubuntu-22.04", "architecture": "x64"},
+              {"target": "linux-arm64", "runner": "ubuntu-22.04-arm", "architecture": "arm64"},
+          ]
+          requested = os.environ["RELEASE_TARGET"]
+          selected = targets if requested == "all" else [item for item in targets if item["target"] == requested]
+          if not selected:
+              raise SystemExit("Select a supported native build target.")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              output.write(f"version={version}\n")
+              output.write("matrix=" + json.dumps({"include": selected}) + "\n")
+          PY
+
+  quality:
+    name: Full locked package checks
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Sync locked dependencies
+        env:
+          UV_INDEX_PYPI_USERNAME: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
+          UV_INDEX_PYPI_PASSWORD: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN }}
+        shell: bash
+        run: |
+          if [[ -z "$UV_INDEX_PYPI_USERNAME" || -z "$UV_INDEX_PYPI_PASSWORD" ]]; then
+            echo "::error::Configure approved Artifactory reader credentials for trusted builds."
+            exit 1
+          fi
+          uv sync --frozen --all-groups
+
+      - name: Check source and contracts
+        run: |
+          uv run --frozen --no-sync ruff check .
+          uv run --frozen --no-sync ruff format --check .
+          uv run --frozen --no-sync pyright
+          uv run --frozen --no-sync python scripts/check_contract.py
+
+      - name: Run offline unit tests
+        run: uv run --frozen --no-sync pytest
+
+      - name: Build wheel and source archive
+        env:
+          UV_INDEX_PYPI_USERNAME: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
+          UV_INDEX_PYPI_PASSWORD: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN }}
+        run: uv build
+
+      - name: Check built package
+        run: uv run --frozen --no-sync python scripts/check_package.py
+
+      - name: Upload Python review artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-package-${{ needs.prepare.outputs.version }}-${{ github.sha }}
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  native:
+    name: Build ${{ matrix.target }}
+    needs: [prepare, quality]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+          architecture: ${{ matrix.architecture }}
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Sync locked dependencies
+        env:
+          UV_INDEX_PYPI_USERNAME: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
+          UV_INDEX_PYPI_PASSWORD: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN }}
+        run: uv sync --frozen --all-groups
+
+      - name: Build and verify native archive
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: uv run --frozen --no-sync python scripts/build_artifacts.py --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" --archive
+
+      - name: Upload native review artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            dist/native/*.tar.gz
+            dist/native/*.zip
+            dist/native/*.sha256
+          if-no-files-found: error
+          retention-days: 7

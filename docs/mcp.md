@@ -5,6 +5,21 @@ The local stdio server exposes the existing **32 public tools** through
 HTTPS client, and permission policy as the CLI. It uses the reference server's
 low-level MCP SDK version: `mcp==2.2.0`.
 
+## Agent configuration discovery
+
+Initialization instructions and `tools/list` explain the variable convention:
+`variables.agent_role` is personality, `variables.business_name` is the business
+name, and `variables.business_description` is its description. Complete creation
+nests these under `definition.agent.variables`. Personality should be a short
+description of tone and manner. `describe_agent_types` supplies the live
+supported/required keys for the chosen agent type.
+
+The create/update input schemas include a variables example. CLI discovery uses
+the same descriptions and schemas through `harmony tools list`,
+`harmony schema create_agent`, `harmony schema update_agent`, and
+`harmony schema agent-definition`. No top-level aliases or additional tools are
+required.
+
 ## Launch
 
 Sign in explicitly before using account tools:

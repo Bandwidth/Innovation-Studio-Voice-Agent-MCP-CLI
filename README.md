@@ -155,7 +155,7 @@ client must come from the wheel. These local checks require no API stack,
 browser login, reference checkout, or account mutations.
 
 `uv build` retains the Python wheel and source archive in `dist/`.
-To freeze the same CLI and stdio MCP entry point for this workstation:
+To freeze the same CLI and stdio MCP entry point for the current native platform:
 
 ```bash
 uv run --frozen --no-sync python scripts/build_artifacts.py
@@ -167,9 +167,13 @@ versioned directory under `dist/native/` contains `harmony` (`harmony.exe` on
 Windows) and its `_internal` dependencies; keep the directory together. The build
 refuses to overwrite an existing versioned runtime. See
 [build instructions](scripts/README.md#native-runtime-build) for scope and checks.
-Matching-platform builds are required. Local checks currently target macOS arm64;
-other platform builds, release archives, signing, and clean-machine acceptance
-are not established by this build command.
+Matching-platform builds are required. The builder supports macOS/Linux
+arm64/x86_64 and Windows x86_64. Linux release builds use Ubuntu 22.04 (glibc
+2.35); the Linux spec includes the existing Secret Service backend. A usable
+browser, D-Bus session, and unlocked credential service remain OS prerequisites
+for interactive login. Grok Bot login/storage and clean-machine acceptance are
+separate from offline executable checks. See the
+[Linux build notes](scripts/README.md#linux-runtime).
 
 ## Profiles and contracts
 
@@ -458,37 +462,59 @@ live refresh/revocation, and gateway/API acceptance use the procedure in
 ## CI and reference conventions
 
 `.github/workflows/quality.yml` runs on PR updates against any base branch,
-pushes to `main`, and manual dispatch. It syncs the lockfile, checks lint/format/
-types/contracts and offline unit tests, builds/checks the package, and uploads short-lived GitHub
-review artifacts. It performs no package-registry publication or deployment.
+pushes to `main`, and manual dispatch using GitHub-hosted Ubuntu. It needs no
+internal runner, Vault action, registry credentials, or `labs-auth` installation.
+It installs the exact public check-tool pins from `pyproject.toml` using public
+PyPI and runs Ruff lint/format, bundled-contract integrity, and the independent
+build/archive tests. Full type/runtime/package checks remain in the trusted build
+because the project's locked dependencies include private packages.
 
-The workflow follows the validation sequence in Gizmo Shed's
+`.github/workflows/release.yml` is a manual **Build native runtime** workflow.
+It requires the default branch, an exact project version, and a selected target.
+A GitHub-hosted Ubuntu job runs the full locked checks and wheel/source build;
+matching GitHub-hosted macOS/Windows/Linux jobs then freeze and verify the selected
+runtime archives. Artifacts include a SHA-256 sidecar and are uploaded for seven
+days with version/target/source-SHA names. Nothing is published or deployed.
+See [build instructions](scripts/README.md#github-hosted-checks-and-runtime-builds)
+for target images, required approved registry-reader secrets, and execution scope.
+
+The trusted build retains the validation sequence in Gizmo Shed's
 `.github/workflows/reusable-python-publish.yml`, with the existing voice-agent
 workflows as a reference for repository-owned CI and artifact uploads. The
 following fields/commands were compared when adapting it:
 
 | Concern | Existing reference | This repository |
 | --- | --- | --- |
-| Runner | `BW_RUNNER_GLORG_EKS_PROD_UBUNTU_2404_AMD64_XS` | Same organization runner variable |
+| Runner | `BW_RUNNER_GLORG_EKS_PROD_UBUNTU_2404_AMD64_XS` | GitHub-hosted Ubuntu for checks; matching hosted macOS/Windows/Linux for native builds |
 | Checkout | `actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0` | Same action pin |
 | Python | `actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405`, Python 3.13 | Same pin/version |
 | uv | `astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39`, Python 3.13 | Same pin/configuration |
-| Registry access | `Bandwidth/vault-provider-action@v1`, `identity-source: repo`, `readers` | Same action and inputs; same UV index credential variables |
-| Permissions | `contents: read`, `id-token: write` | Same effective job permissions; ID-token permission scoped to the quality job |
+| Registry access | `Bandwidth/vault-provider-action@v1`, `identity-source: repo`, `readers` | No registry access in public checks; approved reader secrets mapped to the same UV credential variables in manual trusted build steps |
+| Permissions | `contents: read`, `id-token: write` | `contents: read` only; no Vault/OIDC request or release-publication permission |
 | Sync | `uv sync --frozen --all-packages --all-groups` from `packages/python` | `uv sync --frozen --all-groups` from the root of this single package |
-| Lint/format | `uv run ruff check .`, `uv run ruff format --check .` | Same tools with `--frozen --no-sync` after the explicit sync |
+| Lint/format | `uv run ruff check .`, `uv run ruff format --check .` | Same project pins in public checks; `--frozen --no-sync` after explicit sync in trusted builds |
 | Types | Reference workflow uses an isolated Pyright invocation; provisioning locks Pyright 1.1.414 | Run the locally locked Pyright 1.1.414 through uv so developer and CI tooling match |
 | Build | `uv build` with reader credentials and a runner temporary output path | Same build mechanism/credential variables; use ignored `dist/` for identical local and CI commands |
-| Artifacts | Existing voice-agent workflows use `actions/upload-artifact@v4` | Same action family for seven-day wheel/source review artifacts |
+| Artifacts | Existing voice-agent workflows use `actions/upload-artifact@v4` | Same action family for seven-day wheel/source and verified native archive/checksum review artifacts |
 
-Intentional adaptations: this is a single-package quality workflow, PRs can
-target earlier stacked branches, and superseded quality runs can be canceled.
-The reference's package publication jobs are not invoked. Ruff uses the
+Intentional adaptations: the intended public repository uses GitHub-hosted
+machines and separates credential-free public checks from manual trusted builds.
+This replaces the earlier internal runner/Vault dependency. Registry credentials
+are supplied through approved Actions secrets rather than assuming hosted
+machines can reach internal Vault. Their availability and hosted registry access
+are operator prerequisites, not infrastructure provisioned by the workflow.
+Public checks cover a documented subset while private dependencies remain private.
+This is a single root package, PRs can target earlier stacked branches, and
+superseded quality runs can be canceled. Reference publication jobs are not
+invoked. Ruff uses the
 provisioning rules/120-character setting, retaining the existing long-string
 exception; import-position exceptions apply only to developer scripts that
 bootstrap `src/`. Pyright uses the provisioning baseline `basic` mode and checks
 `src/`, `scripts/`, and `tests/` without suppressing missing imports.
 
-The organization runner variable and the repository's Vault reader identity
-must be available for a hosted CI run. This implementation introduces no runner
-infrastructure, registry credentials, IAM resources, or release pipeline.
+The current source can be built into platform-specific archives locally with
+`scripts/build_artifacts.py --archive`; the builder checks the extracted runtime
+and preserves executable permissions/relative links in macOS tar archives.
+These build checks do not establish native login, clean-machine, signing, or
+marketplace acceptance. No internal infrastructure, IAM, or auth-server changes
+are part of these workflows.

@@ -19,7 +19,7 @@ profile's prefix and API origin.
 | `agents.create_agent` | `create_agent` | `harmony:write` | `POST /v1/agents` | Submit primitive agent fields once; preserve resource/event IDs and pending status |
 | `agents.route_calls_to_agent` | `activate_agent` | `harmony:write` | `POST /v1/agents/{agent_id}/activate` | Send the selected existing endpoint; processing configuration remains backend-owned |
 | `skills.get_skill` | `get_skill` | `harmony:read` | `GET /v1/skills/{skill_id}` | Preserve integration settings, type, tags, projection status, and last event |
-| `skills.describe_skill_configuration` | `get_skill_integration_config_schema` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Return the backend's current skill configuration metadata |
+| `skills.describe_skill_configuration` | `get_skill_integration_config_schema` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Preserve server metadata; augment Lead Qualification v1 with a payload schema and compatible example |
 | `skills.add_agent_skill` | `create_and_attach_skill` | `harmony:write` | `POST /v1/agents/{agent_id}/skills` | One backend create-and-attach request; preserve skill and agent IDs and both event IDs |
 | `skills.update_skill` | `update_skill` | `harmony:write` | `PATCH /v1/skills/{skill_id}` | Forward supplied fields only; preserve backend integration-config merge and nonempty tag-list replacement semantics |
 

@@ -37,6 +37,10 @@ async def test_initialize_advertises_selected_profile_guidance_without_loading_a
         assert login_required_message(profile) in client.instructions
         assert "32 tools" in client.instructions and "partial failure" in client.instructions
         assert "refresh tools or reconnect" in client.instructions
+        assert "variables.agent_role" in client.instructions
+        assert "variables.business_name" in client.instructions
+        assert "variables.business_description" in client.instructions
+        assert "definition.agent.variables" in client.instructions
         assert sessions.token not in client.instructions and sessions.calls == 0
         assert client.server_capabilities is not None and client.server_capabilities.tools is not None
         assert not client.server_capabilities.tools.list_changed
