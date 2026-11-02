@@ -4,94 +4,38 @@ import asyncio
 import json
 import subprocess
 import sys
+import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from importlib import import_module
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
 from urllib.parse import parse_qs
 
 import httpx
 import pytest
 from joserfc import jwt
 from joserfc.jwk import RSAKey
-from labs_auth import Principal
 
 from harmony_client.auth.manager import SessionManager
-from harmony_client.auth.oauth_client import LoginResult, OAuthClient
-from harmony_client.auth.session import AccessTokenVerifier, UserSession, VerifiedSession
-from harmony_client.auth.store import CredentialStore, StoredCredentials, profile_key
+from harmony_client.auth.oauth_client import LoginResult
+from harmony_client.auth.store import CredentialStore, profile_key
+from harmony_client.cli.commands import AuthCommands
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode
 
 from .auth_helpers import MemoryKeyring
-
-
-class ControlledVerifier(AccessTokenVerifier):
-    def __init__(self, profile: Profile) -> None:
-        self._profile = profile
-        self.expirations: dict[str, datetime] = {}
-        self.subject = "user-1"
-        self.error: ClientError | None = None
-
-    async def verify(self, access_token: str) -> UserSession:
-        if self.error is not None:
-            raise self.error
-        expiry = self.expirations[access_token]
-        if expiry <= datetime.now(UTC):
-            raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Expired test credential.")
-        principal = Principal(
-            subject=self.subject,
-            subject_type="user",
-            client_id=self._profile.client_id,
-            expires_at=expiry,
-            permissions=frozenset({"harmony:read"}),
-        )
-        return VerifiedSession(self._profile, access_token, principal, expiry)
+from .auth_helpers import auth_command_dependencies as dependencies
+from .auth_helpers import session_manager_fixture as make_manager
+from .auth_helpers import session_metadata as metadata
+from .auth_helpers import session_record as record
 
 
 @pytest.fixture
 def profile() -> Profile:
     return Profile(name="unit", client_id="workstation-client", scopes=("openid", "offline_access"))
-
-
-def record(*, expired: bool = False, refresh: bool = True) -> StoredCredentials:
-    return StoredCredentials(
-        "access-1",
-        "refresh-1" if refresh else None,
-        "user-1",
-        datetime.now(UTC) + timedelta(seconds=-10 if expired else 20),
-        ("openid", "offline_access"),
-        "login-nonce",
-    )
-
-
-def metadata(profile: Profile) -> dict[str, object]:
-    return {
-        "issuer": profile.issuer,
-        "authorization_endpoint": profile.issuer + "/oauth2/authorize",
-        "token_endpoint": profile.issuer + "/oauth2/token",
-        "jwks_uri": profile.issuer + "/jwks",
-        "response_types_supported": ["code"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
-        "code_challenge_methods_supported": ["S256"],
-        "token_endpoint_auth_methods_supported": ["none"],
-        "id_token_signing_alg_values_supported": ["RS256"],
-        "scopes_supported": list(profile.scopes),
-        "revocation_endpoint": profile.issuer + "/oauth2/revoke",
-        "revocation_endpoint_auth_methods_supported": ["none"],
-    }
-
-
-def make_manager(profile: Profile, tmp_path: Path, handler):
-    backend = MemoryKeyring()
-    store = CredentialStore(backend=backend, lock_directory=tmp_path)
-    verifier = ControlledVerifier(profile)
-    verifier.expirations = {
-        "access-1": datetime.now(UTC) + timedelta(seconds=20),
-        "access-2": datetime.now(UTC) + timedelta(hours=1),
-    }
-    oauth = OAuthClient(profile, transport=httpx.MockTransport(handler), verifier=verifier)
-    manager = SessionManager(profile, store=store, verifier=verifier, oauth_client=oauth)
-    return manager, store, backend, verifier, oauth
 
 
 def test_secure_record_round_trip_and_profile_binding(profile: Profile, tmp_path: Path) -> None:
@@ -378,3 +322,232 @@ except Timeout:
         assert await asyncio.to_thread(child) == 23
     assert await asyncio.to_thread(child) == 0
     assert lock_path.read_bytes() == b""
+
+
+@pytest.mark.parametrize("revocation_fails", [False, True])
+async def test_rotated_credential_is_revoked_if_replacement_cannot_be_saved(tmp_path, revocation_fails, monkeypatch):
+    from harmony_client.config import Profile
+
+    profile = Profile(name="unit", client_id="workstation-client", scopes=("openid", "offline_access"))
+    revoked = []
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=metadata(profile))
+        return httpx.Response(
+            200, json={"token_type": "Bearer", "access_token": "access-2", "refresh_token": "refresh-2"}
+        )
+
+    manager, store, _, _, oauth = make_manager(profile, tmp_path, handler)
+    store.write(profile, record(expired=True))
+    original = store.write
+
+    def fail_replacement(selected, credentials):
+        if credentials.access_token == "access-2":
+            raise ClientError(ErrorCode.AUTHENTICATION_UNAVAILABLE, "Storage unavailable.")
+        original(selected, credentials)
+
+    async def revoke(token):
+        revoked.append(token)
+        if revocation_fails:
+            raise RuntimeError("private-revocation-detail")
+        return True
+
+    monkeypatch.setattr(store, "write", fail_replacement)
+    monkeypatch.setattr(oauth, "revoke", revoke)
+    with pytest.raises(ClientError) as caught:
+        await manager.get_session(profile)
+    assert caught.value.code == ErrorCode.AUTHENTICATION_REQUIRED
+    assert revoked == ["refresh-2"] and store.read(profile) is None
+
+
+async def test_cancelled_login_does_not_revoke_a_successfully_saved_session(tmp_path, monkeypatch):
+    env, verifier, store, oauth = dependencies(RSAKey.generate_key(2048), tmp_path)
+    login = replace(await oauth.login(), refresh_token="new-refresh")
+    entered, release = threading.Event(), threading.Event()
+    revoked = []
+    original = store.write
+
+    async def sign_in(*, timeout=180):
+        return login
+
+    async def revoke(token):
+        revoked.append(token)
+        return True
+
+    def write(profile, credentials):
+        entered.set()
+        assert release.wait(3)
+        original(profile, credentials)
+
+    monkeypatch.setattr(oauth, "login", sign_in)
+    monkeypatch.setattr(oauth, "revoke", revoke)
+    monkeypatch.setattr(store, "write", write)
+    commands = AuthCommands(
+        env.profile,
+        store=store,
+        verifier=verifier,
+        oauth_client=oauth,
+        api_transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"items": []})),
+    )
+    task = asyncio.create_task(commands.run("setup"))
+    try:
+        assert await asyncio.to_thread(entered.wait, 3)
+        task.cancel()
+    finally:
+        release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    saved = store.read(env.profile)
+    assert not revoked and saved is not None and saved.refresh_token == "new-refresh"
+
+
+class Symbol:
+    def __init__(self, function):
+        self.function = function
+
+    def __call__(self, *args):
+        return self.function(*args)
+
+
+class SecurityAPI:
+    OS_status = int
+    error = SimpleNamespace(item_not_found=-25300)
+
+    def __init__(self, backend):
+        self.backend = backend
+        self.fail_update = False
+        self.fail_add = False
+        self.adds = 0
+        self.payloads = {}
+        self._sec = SimpleNamespace(SecItemUpdate=Symbol(self.update))
+        self._found = SimpleNamespace(CFRelease=Symbol(lambda value: None), CFDataCreate=Symbol(self.data_create))
+        self.Error = SimpleNamespace(raise_for_status=self.check)
+
+    @staticmethod
+    def k_(name):
+        return name
+
+    @staticmethod
+    def create_query(**attributes):
+        return attributes
+
+    @staticmethod
+    def check(status):
+        if status:
+            raise OSError("private-native-detail")
+
+    def update(self, query, changes):
+        key = (query["kSecAttrService"], query["kSecAttrAccount"])
+        if self.fail_update:
+            return -25293
+        if key not in self.backend.values:
+            return self.error.item_not_found
+        self.backend.values[key] = self.payloads[changes["kSecValueData"].value]
+        return 0
+
+    def data_create(self, allocator, encoded, length):
+        address = len(self.payloads) + 1
+        self.payloads[address] = encoded[:length].decode("utf-8")
+        return address
+
+    def SecItemAdd(self, query, unused):
+        self.adds += 1
+        if self.fail_add:
+            return -25293
+        self.backend.values[query["kSecAttrService"], query["kSecAttrAccount"]] = self.payloads[
+            query["kSecValueData"].value
+        ]
+        return 0
+
+
+@pytest.mark.parametrize("failure", ["update", "add", "none"])
+def test_native_mac_replacement_never_deletes_old_value_before_saving(tmp_path, monkeypatch, failure):
+    from harmony_client.config import Profile
+
+    class UnsafeBackend(MemoryKeyring):
+        priority = 1
+
+        def set_password(self, service, username, value):
+            self.values.pop((service, username), None)
+            pytest.fail("The delete-before-add backend must not be used for writes.")
+
+    backend = UnsafeBackend()
+    api = SecurityAPI(backend)
+    monkeypatch.setattr(store_module, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(
+        store_module,
+        "importlib",
+        SimpleNamespace(
+            import_module=lambda n: api if n.endswith(".api") else SimpleNamespace(Keyring=lambda: backend)
+        ),
+    )
+    store = CredentialStore(lock_directory=tmp_path)
+    profile = Profile(name="unit")
+    old = record()
+    if failure != "add":
+        store.write(profile, old)
+    api.fail_update = failure == "update"
+    api.fail_add = failure == "add"
+    new = replace(old, access_token="new-access")
+    if failure == "none":
+        store.write(profile, new)
+        assert store.read(profile) == new and api.adds == 1
+    else:
+        with pytest.raises(ClientError) as caught:
+            store.write(profile, new)
+        assert caught.value.code == ErrorCode.AUTHENTICATION_UNAVAILABLE
+        assert store.read(profile) == (old if failure == "update" else None)
+
+
+async def test_windows_transactions_for_distinct_profiles_share_service_lock(tmp_path, monkeypatch):
+    from keyring.backends.Windows import WinVaultKeyring
+
+    from harmony_client.config import Profile
+
+    class Credential(dict):
+        @property
+        def value(self):
+            return self["CredentialBlob"]
+
+    class WindowsBackend:
+        records = {}
+        set_password = WinVaultKeyring.set_password
+        get_password = WinVaultKeyring.get_password
+        _resolve_credential = WinVaultKeyring._resolve_credential
+        _compound_name = staticmethod(WinVaultKeyring._compound_name)
+        _validate_username = WinVaultKeyring._validate_username
+
+        def _read_credential(self, target):
+            value = self.records.get(target)
+            snapshot = Credential(value) if value else None
+            time.sleep(0.02)
+            return snapshot
+
+        def _set_password(self, target, username, password):
+            self.records[target] = Credential(UserName=username, CredentialBlob=password)
+
+        def delete_password(self, service, username):
+            raise AssertionError("No deletion is expected.")
+
+    monkeypatch.setattr(store_module, "sys", SimpleNamespace(platform="win32"))
+    backend = WindowsBackend()
+    stores = [CredentialStore(backend=cast(Any, backend), lock_directory=tmp_path) for _ in range(2)]
+    profiles = [Profile(name="one"), Profile(name="two")]
+    active = 0
+    peak = 0
+
+    async def save(store, profile):
+        nonlocal active, peak
+        async with store.locked(profile):
+            active += 1
+            peak = max(active, peak)
+            await asyncio.to_thread(store.write, profile, record())
+            active -= 1
+
+    await asyncio.gather(*(save(store, profile) for store, profile in zip(stores, profiles, strict=True)))
+    assert peak == 1
+    assert all(store.read(profile) is not None for store, profile in zip(stores, profiles, strict=True))
+
+
+store_module = import_module("harmony_client.auth.store")

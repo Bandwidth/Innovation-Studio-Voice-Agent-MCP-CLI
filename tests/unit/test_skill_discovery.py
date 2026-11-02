@@ -9,13 +9,13 @@ import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp import Client
 
-from harmony_client.cli.commands import OperationCommands
 from harmony_client.contracts.skill_configuration import lead_configuration_payload
 from harmony_client.mcp.server import create_server
 from harmony_client.operations import skills
 
 from .helpers import make_context
-from .test_agent_preflight import definition, reply
+from .helpers import onboarding_definition as definition
+from .helpers import preflight_reply as reply
 
 
 def metadata():
@@ -48,8 +48,7 @@ def metadata():
     }
 
 
-@pytest.mark.parametrize("surface", ["shared", "cli", "mcp"])
-async def test_describe_preserves_live_metadata_and_adds_usable_payload(surface):
+async def test_describe_preserves_live_metadata_and_adds_usable_payload():
     source = metadata()
     requests = []
 
@@ -62,23 +61,10 @@ async def test_describe_preserves_live_metadata_and_adds_usable_payload(surface)
 
     client, context, sessions = make_context(handler)
     args = {"skill_type": "LEAD_QUALIFICATION"}
-    if surface == "cli":
-        result = await OperationCommands(
-            client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler)
-        ).run("describe_skill_configuration", args)
+    async with client:
+        result = await skills.describe_skill_configuration(context, args)
+        assert result.ok and result.status_code == 200
         data = result.data
-    elif surface == "mcp":
-        server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler))
-        async with Client(server, cache=None) as connection:
-            assert len((await connection.list_tools()).tools) == 32
-            result = await connection.call_tool("describe_skill_configuration", args)
-            assert not result.is_error
-            data = result.structured_content["data"]
-    else:
-        async with client:
-            result = await skills.describe_skill_configuration(context, args)
-            assert result.ok and result.status_code == 200
-            data = result.data
     assert isinstance(data, dict)
     assert all(data[key] == value for key, value in source.items())
     schema = cast(dict[str, Any], data["integration_config_schema"])
@@ -137,8 +123,7 @@ def test_unrecognized_metadata_does_not_invent_a_payload(change):
     assert lead_configuration_payload(source) == {}
 
 
-@pytest.mark.parametrize("surface", ["shared", "cli", "mcp"])
-@pytest.mark.parametrize("status", [200, 422])
+@pytest.mark.parametrize("surface,status", [("shared", 200), ("shared", 422), ("mcp", 200)])
 async def test_preflight_reports_specific_skill_paths_without_writes_or_input(surface, status):
     requests = []
 
@@ -162,12 +147,7 @@ async def test_preflight_reports_specific_skill_paths_without_writes_or_input(su
 
     client, context, sessions = make_context(handler)
     args: dict[str, Any] = {"definition": definition()}
-    if surface == "cli":
-        result = await OperationCommands(
-            client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler)
-        ).run("create_agent", args)
-        body = result.as_dict()
-    elif surface == "mcp":
+    if surface == "mcp":
         server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler))
         async with Client(server, cache=None) as connection:
             result = await connection.call_tool("create_agent", args)

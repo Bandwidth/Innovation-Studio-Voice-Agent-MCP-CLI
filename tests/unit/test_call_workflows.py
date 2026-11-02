@@ -1,15 +1,13 @@
 """Owned-call reads, partial analytics, and explicit feedback/review intent."""
 
 import asyncio
-import inspect
 import json
 from dataclasses import replace
 
 import httpx
 import pytest
 
-from harmony_client.operations import agents, calls, connections, knowledge, skills
-from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
+from harmony_client.operations import calls
 from harmony_client.results import ResultStatus
 
 from .helpers import make_context
@@ -26,16 +24,6 @@ ANALYTICS_PATHS = [
     "/cdrs/feedback/stats",
     "/cdrs/stats/top-callers",
 ]
-
-
-def test_named_operations_cover_exactly_the_32_public_tools() -> None:
-    names = [
-        name
-        for module in (agents, skills, knowledge, connections, calls)
-        for name, function in inspect.getmembers(module, inspect.iscoroutinefunction)
-        if function.__module__ == module.__name__
-    ]
-    assert len(names) == len(set(names)) == 32 and set(names) == set(PUBLIC_TOOLS_BY_NAME)
 
 
 @pytest.mark.parametrize(

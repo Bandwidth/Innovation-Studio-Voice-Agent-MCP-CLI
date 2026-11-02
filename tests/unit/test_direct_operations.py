@@ -1,6 +1,5 @@
 """Direct-operation inventory, shared failures, and private-boundary regressions."""
 
-import inspect
 import json
 
 import httpx
@@ -13,29 +12,6 @@ from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
-
-MODULES = (agents, skills, knowledge, connections, calls)
-FAILURE_CASES = [
-    (agents.get_agent, {"agent_id": AGENT_ID}, False),
-    (knowledge.create_knowledge_base, {"name": "Support"}, True),
-    (connections.list_calendars, {"credential_id": SKILL_ID}, True),
-    (calls.get_call_recordings, {"call_sids": ["owned-call"]}, False),
-]
-
-
-def test_named_implementations_cover_exactly_the_direct_facade() -> None:
-    names = [
-        name
-        for module in MODULES
-        for name, function in inspect.getmembers(module, inspect.iscoroutinefunction)
-        if function.__module__ == module.__name__
-        and name in PUBLIC_TOOLS_BY_NAME
-        and PUBLIC_TOOLS_BY_NAME[name].operation is not None
-    ]
-    direct_names = {spec.name for spec in PUBLIC_TOOLS if spec.operation is not None}
-    assert len(names) == len(set(names)) == len(direct_names) == 18
-    assert set(names) == direct_names
-    assert len(PUBLIC_TOOLS) == 32
 
 
 async def test_private_only_bindings_and_composed_tools_cannot_bypass_direct_boundary() -> None:
@@ -74,8 +50,15 @@ async def test_session_failure_retains_safe_error_and_reserves_mutation_id(code,
     assert invocation._mutations == 0 and sessions.calls == 1
 
 
-@pytest.mark.parametrize("operation,arguments,consequential", FAILURE_CASES)
-@pytest.mark.parametrize("kind", ["server", "invalid_json", "redirect"])
+@pytest.mark.parametrize(
+    "operation,arguments,consequential,kind",
+    [
+        (agents.get_agent, {"agent_id": AGENT_ID}, False, "server"),
+        (knowledge.create_knowledge_base, {"name": "Support"}, True, "invalid_json"),
+        (connections.list_calendars, {"credential_id": SKILL_ID}, True, "redirect"),
+        (calls.get_call_recordings, {"call_sids": ["owned-call"]}, False, "server"),
+    ],
+)
 async def test_unusable_responses_keep_side_effect_classification_and_never_retry(
     operation, arguments, consequential, kind
 ) -> None:

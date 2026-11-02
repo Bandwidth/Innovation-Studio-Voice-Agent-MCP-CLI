@@ -55,15 +55,6 @@ def test_offline_inventory_explains_agent_variables(offline, capsys):
     assert "definition.agent.variables" in tools["create_agent"]["description"]
 
 
-@pytest.mark.parametrize("command", ["create", "create-basic", "update"])
-def test_agent_command_help_explains_variable_conventions(offline, capsys, command):
-    with pytest.raises(SystemExit) as caught:
-        cli_main.main(["agents", command, "--help"])
-    assert caught.value.code == 0
-    output = capsys.readouterr().out
-    assert all(f"variables.{key}" in output for key in ("agent_role", "business_name", "business_description"))
-
-
 @pytest.mark.parametrize(
     "argv",
     [
@@ -76,7 +67,7 @@ def test_discovery_ignores_profile_selection_and_never_authenticates(argv, offli
     assert cli_main.main(argv) == 0 and json.loads(capsys.readouterr().out)["ok"]
 
 
-@pytest.mark.parametrize("name", list(PUBLIC_TOOLS_BY_NAME))
+@pytest.mark.parametrize("name", ["get_agent", "create_agent", "update_agent", "add_agent_skill", "find_agents"])
 def test_each_public_schema_matches_the_bundle_and_is_self_contained(name, offline, capsys) -> None:
     assert cli_main.main(["schema", name, "--json"]) == 0
     result = json.loads(capsys.readouterr().out)

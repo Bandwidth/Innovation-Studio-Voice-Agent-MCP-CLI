@@ -14,8 +14,7 @@ from harmony_client.auth.store import CredentialStore, profile_key
 from harmony_client.cli.commands import AuthCommands
 from harmony_client.config import DEFAULT_CLIENT_ID, DEFAULT_SCOPES, Profile, load_profile
 
-from .auth_helpers import AuthEnvironment, MemoryKeyring
-from .test_auth import callback_request
+from .auth_helpers import AuthEnvironment, MemoryKeyring, callback_request
 
 
 async def test_missing_configuration_can_complete_browser_setup_with_bundled_public_registration(

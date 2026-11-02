@@ -3,8 +3,6 @@
 import asyncio
 import io
 import json
-from collections.abc import Callable
-from copy import deepcopy
 from dataclasses import replace
 from importlib import import_module
 from typing import Any, cast
@@ -14,79 +12,23 @@ import pytest
 from mcp import Client, types
 
 from harmony_client.api.client import Invocation
-from harmony_client.api.polling import PollPolicy
 from harmony_client.cli.commands import OperationCommands
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import create_agent_input_schema
 from harmony_client.mcp.server import create_server
-from harmony_client.operations import agents
+from harmony_client.operations import agents, knowledge
 from harmony_client.operations.onboarding import create_definition
 from harmony_client.results import ErrorCode, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
-from .test_agent_preflight import definition, reply
+from .helpers import CREATION_POLICY as POLICY
+from .helpers import KNOWLEDGE_BASE_ID as KB_ID
+from .helpers import CreationStack as Stack
+from .helpers import onboarding_definition as definition
 
-KB_ID = "00000000-0000-4000-8000-000000000003"
-POLICY = PollPolicy(timeout_seconds=1, max_attempts=2, initial_interval=0.001, max_interval=0.001)
 cli = import_module("harmony_client.cli.main")
 commands = import_module("harmony_client.cli.commands")
-
-
-class Stack:
-    def __init__(self):
-        self.requests = []
-        self.agent = {"id": AGENT_ID, "status": "ready", "skill_ids": [], "knowledge_base_id": None}
-        self.skills = []
-        self.faqs = []
-        self.events = []
-        self.stale = None
-        self.before: Callable[[httpx.Request], httpx.Response | None] = lambda request: None
-
-    @property
-    def writes(self):
-        return [r for r in self.requests if r.method != "GET" and not r.url.path.endswith("/validate")]
-
-    def accepted(self, **body):
-        event = f"10000000-0000-4000-8000-{len(self.events) + 1:012d}"
-        self.events.append(event)
-        return httpx.Response(202, json={"status": "pending", "event_id": event, **body})
-
-    def __call__(self, request):
-        self.requests.append(request)
-        intercepted = self.before(request)
-        if intercepted is not None:
-            return intercepted
-        path = request.url.path
-        if path.endswith("/agents/types") or path.endswith("/integration-config/validate"):
-            return reply(request)
-        if request.method == "GET":
-            if path.endswith(f"/agents/{AGENT_ID}"):
-                if self.stale is not None:
-                    old, self.stale = self.stale, None
-                    return httpx.Response(200, json=old)
-                return httpx.Response(200, json=self.agent)
-            return reply(request)
-        body = json.loads(request.content)
-        if request.method == "POST" and path.endswith("/agents"):
-            self.agent.update(body)
-            return self.accepted(resource_id=AGENT_ID)
-        if request.method == "POST" and path.endswith("/knowledgeBases"):
-            return self.accepted(resource_id=KB_ID)
-        if request.method == "PATCH":
-            self.stale = deepcopy(self.agent)
-            self.agent.update(body)
-            return self.accepted(resource_id=AGENT_ID)
-        if path.endswith("/chunks"):
-            chunk = f"20000000-0000-4000-8000-{len(self.faqs) + 1:012d}"
-            self.faqs.append({"id": chunk, **body})
-            return self.accepted(resource_id=chunk)
-        if path.endswith("/skills"):
-            skill = f"30000000-0000-4000-8000-{len(self.skills) + 1:012d}"
-            self.stale = deepcopy(self.agent)
-            self.skills.append({"id": skill, **body})
-            self.agent["skill_ids"] = [*self.agent["skill_ids"], skill]
-            return self.accepted(skill_id=skill, agent_id=AGENT_ID)
-        pytest.fail(f"Unexpected request: {request.method} {path}")
+HASH = "f0f270ecd08a2550ad012b9e651289ec"
 
 
 async def create(stack, supplied=None, **options):
@@ -281,8 +223,7 @@ def test_create_basic_rejects_complete_mode_and_help_describes_new_command(monke
     assert caught.value.code == 0 and "--file" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("mode", ["legacy", "auto"])
-async def test_sdk_mcp_complete_mode_uses_same_workflow_and_keeps_catalog_at_32(mode):
+async def test_sdk_mcp_complete_mode_uses_same_workflow_and_keeps_catalog_at_32():
     stack = Stack()
     progress_updates = []
 
@@ -291,7 +232,7 @@ async def test_sdk_mcp_complete_mode_uses_same_workflow_and_keeps_catalog_at_32(
 
     client, _, sessions = make_context(stack)
     server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(stack))
-    async with Client(server, mode=mode, cache=None) as connection:
+    async with Client(server, mode="auto", cache=None) as connection:
         catalog = await connection.list_tools()
         assert len(catalog.tools) == 32
         schema = next(tool.input_schema for tool in catalog.tools if tool.name == "create_agent")
@@ -365,3 +306,62 @@ async def test_mixed_primitive_and_complete_inputs_never_acquire_session():
     async with client:
         result = await agents.create_agent(context, {"definition": definition(), "name": "conflicting"})
     assert not result.ok and result.status_code == 422 and sessions.calls == 0 and not stack.requests
+
+
+@pytest.mark.parametrize("operation", ["remove_faq", "replace_faq"])
+async def test_created_opaque_faq_id_can_be_used_directly_for_follow_up(operation):
+    stack = Stack()
+    supplied = definition()
+    supplied["skills"] = []
+    supplied["knowledge_base"]["create"]["faqs"] = supplied["knowledge_base"]["create"]["faqs"][:1]
+    deletions = []
+
+    def handler(request):
+        if request.method == "POST" and request.url.path.endswith("/chunks"):
+            return httpx.Response(202, json={"resource_id": HASH})
+        if request.method == "DELETE":
+            deletions.append(request.url.path.rsplit("/", 1)[1])
+            return httpx.Response(202 if deletions[-1] == HASH else 404, json={"resource_id": HASH})
+        return stack(request)
+
+    client, context, _ = make_context(handler)
+    async with client:
+        created = await create_definition(client, supplied, policy=POLICY)
+        identifier = cast(list[dict[str, Any]], created.resources["faqs"])[0]["chunk_id"]
+        assert identifier == HASH
+        args = {"knowledge_base_id": created.resources["knowledge_base_id"], "chunk_id": identifier}
+        if operation == "replace_faq":
+            args.update(question="Updated question?", answer="Updated answer.")
+        result = await getattr(knowledge, operation)(context, args)
+    assert result.ok and deletions == [HASH]
+
+
+async def test_opaque_faq_id_is_retained_in_uncertain_response():
+    stack = Stack()
+    stack.before = lambda r: httpx.Response(500, json={"resource_id": HASH}) if r.url.path.endswith("/chunks") else None
+    client, _, _ = make_context(stack)
+    async with client:
+        result = await create_definition(client, definition(), policy=POLICY)
+    assert result.has_unknown_outcome and cast(list[dict[str, Any]], result.resources["faqs"])[0]["chunk_id"] == HASH
+
+
+@pytest.mark.parametrize("failure", ["http_timeout", "workflow_deadline"])
+async def test_later_uncertain_write_preserves_actual_outbound_correlation(failure):
+    stack = Stack()
+    headers = []
+
+    async def handler(request):
+        if request.url.path.endswith("/chunks"):
+            headers.append(request.headers["x-event-id"])
+            if failure == "http_timeout":
+                raise httpx.ReadTimeout("private-transport-detail", request=request)
+            await asyncio.sleep(60)
+        return stack(request)
+
+    client, _, _ = make_context(handler)
+    async with client:
+        result = await create_definition(client, definition(), policy=POLICY, timeout_seconds=0.2)
+    step = next(step for step in result.steps if step.name == "faq_0")
+    assert result.has_unknown_outcome and step.request_event_id == headers[0]
+    assert result.request_event_id != headers[0]
+    assert headers[0] in json.dumps(result.as_dict())

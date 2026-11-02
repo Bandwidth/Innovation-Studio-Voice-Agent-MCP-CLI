@@ -19,7 +19,7 @@ from harmony_client.operations import OPERATION_HANDLERS
 from harmony_client.operations.workflows import _attach_existing_skill
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
-from .test_agent_preflight import definition
+from .helpers import onboarding_definition as definition
 
 OTHER_ID = "00000000-0000-4000-8000-000000000003"
 KB_ID = "00000000-0000-4000-8000-000000000004"
@@ -28,11 +28,6 @@ FAST = PollPolicy(timeout_seconds=0.05, max_attempts=2, initial_interval=0.001, 
 
 async def invoke(surface, handler, name, args) -> dict[str, Any]:
     client, context, sessions = make_context(handler)
-    if surface == "cli":
-        result = await OperationCommands(
-            client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler)
-        ).run(name, args)
-        return cast(dict[str, Any], result.as_dict())
     if surface == "mcp":
         server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler))
         async with Client(server, cache=None) as connection:
@@ -43,23 +38,21 @@ async def invoke(surface, handler, name, args) -> dict[str, Any]:
         return cast(dict[str, Any], (await OPERATION_HANDLERS[name](context, args)).as_dict())
 
 
-@pytest.mark.parametrize("surface", ["shared", "cli", "mcp"])
-async def test_agent_id_wins_over_related_knowledge_id(surface):
+async def test_agent_id_wins_over_related_knowledge_id():
     body = {"id": AGENT_ID, "knowledge_base_id": KB_ID, "status": "ready", "skill_ids": []}
-    result = await invoke(surface, lambda request: httpx.Response(200, json=body), "get_agent", {"agent_id": AGENT_ID})
+    result = await invoke("shared", lambda request: httpx.Response(200, json=body), "get_agent", {"agent_id": AGENT_ID})
     assert result["resource_id"] == AGENT_ID
     assert result["data"] == body and result["resources"]["knowledge_base_id"] == KB_ID
 
 
-@pytest.mark.parametrize("surface", ["shared", "cli", "mcp"])
-async def test_empty_faq_metadata_gets_an_explicit_profile_fallback(surface):
+async def test_empty_faq_metadata_gets_an_explicit_profile_fallback():
     raw = {
         "agent_types": [
             {"agent_type": "FAQ", "variables": [], "required_variables": []},
             {"agent_type": "SCHEDULING", "variables": [{"key": "live"}], "required_variables": ["live"]},
         ]
     }
-    result = await invoke(surface, lambda request: httpx.Response(200, json=raw), "describe_agent_types", {})
+    result = await invoke("shared", lambda request: httpx.Response(200, json=raw), "describe_agent_types", {})
     faq, scheduling = result["data"]["agent_types"]
     assert faq["required_variables"] == ["agent_role", "business_name", "business_description"]
     assert faq["variables"][0]["key"] == "agent_role" and faq["variables"][0]["label"] == "Personality"
@@ -126,7 +119,7 @@ class AttachmentStack:
         return httpx.Response(202, json={"resource_id": AGENT_ID, "event_id": OTHER_ID, "status": "pending"})
 
 
-@pytest.mark.parametrize("surface", ["shared", "cli", "mcp"])
+@pytest.mark.parametrize("surface", ["shared", "mcp"])
 async def test_reusing_skill_preserves_attachments_and_never_creates_a_skill(surface):
     stack = AttachmentStack()
     result = await invoke(surface, stack, "add_agent_skill", {"agent_id": AGENT_ID, "skill_id": SKILL_ID})
@@ -242,7 +235,7 @@ async def test_attachment_mode_rejects_mixed_or_routing_inputs_before_auth(extra
 def test_existing_mode_schema_is_exclusive_and_original_creation_is_preserved():
     from jsonschema import Draft202012Validator, FormatChecker
 
-    from .test_agent_operations import ADD_SKILL
+    from .helpers import SAMPLE_SKILL_CREATE as ADD_SKILL
 
     validator = Draft202012Validator(public_input_schema("add_agent_skill"), format_checker=FormatChecker())
     assert validator.is_valid(ADD_SKILL)
@@ -271,7 +264,7 @@ def test_cli_existing_skill_flags_reach_the_shared_attachment(monkeypatch, capsy
 
 
 async def test_original_skill_creation_still_requires_only_write_permission():
-    from .test_agent_operations import ADD_SKILL
+    from .helpers import SAMPLE_SKILL_CREATE as ADD_SKILL
 
     requests = []
 

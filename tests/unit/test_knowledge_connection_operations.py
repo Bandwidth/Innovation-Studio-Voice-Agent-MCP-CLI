@@ -141,14 +141,15 @@ async def test_reference_request_mapping_and_result_fields(operation, arguments,
 
 
 @pytest.mark.parametrize(
-    "operation,arguments",
+    "operation,arguments,cursor",
     [
-        (knowledge.list_faqs, {"knowledge_base_id": KB_ID}),
-        (connections.list_connections, {}),
-        (connections.list_call_routes, {}),
+        (knowledge.list_faqs, {"knowledge_base_id": KB_ID}, "opaque/a+b=c &?"),
+        (connections.list_connections, {}, "opaque/a+b=c &?"),
+        (connections.list_call_routes, {}, "opaque/a+b=c &?"),
+        (knowledge.list_faqs, {"knowledge_base_id": KB_ID}, ""),
+        (knowledge.list_faqs, {"knowledge_base_id": KB_ID}, None),
     ],
 )
-@pytest.mark.parametrize("cursor", ["opaque/a+b=c &?", "", None])
 async def test_pagination_is_forwarded_without_following_or_decoding_cursor(operation, arguments, cursor) -> None:
     requests: list[httpx.Request] = []
     page = {"items": [], "next_cursor": "next-page-is-not-automatically-read"}

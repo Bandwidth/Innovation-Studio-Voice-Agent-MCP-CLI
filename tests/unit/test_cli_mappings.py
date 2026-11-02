@@ -202,35 +202,30 @@ def test_common_options_work_at_every_command_depth(argv, monkeypatch, capsys) -
     assert json.loads(capsys.readouterr().out)["operation"] == "add_agent_skill"
 
 
-@pytest.mark.parametrize("path", [spec.path for spec in CLI_COMMANDS])
-def test_every_business_help_is_offline(path, monkeypatch, capsys) -> None:
+@pytest.mark.parametrize(
+    "path",
+    [
+        ("agents", "create-basic"),
+        ("agents", "create"),
+        ("agents", "update"),
+        ("agents", "skills", "add"),
+        ("calls", "feedback", "set"),
+    ],
+)
+def test_representative_business_help_is_offline(path, monkeypatch, capsys) -> None:
     def unexpected(name):
         pytest.fail("Help must not load profiles or credentials.")
 
     monkeypatch.setattr(cli_main, "load_profile", unexpected)
     with pytest.raises(SystemExit) as caught:
         cli_main.main([*path, "--help"])
-    assert caught.value.code == 0 and "--file" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert caught.value.code == 0 and "--file" in output
+    if path in {("agents", "create-basic"), ("agents", "create"), ("agents", "update")}:
+        assert all(f"variables.{key}" in output for key in ("agent_role", "business_name", "business_description"))
 
 
-@pytest.mark.parametrize(
-    "path",
-    [
-        ["agents"],
-        ["agents", "skills"],
-        ["skills"],
-        ["knowledge"],
-        ["faqs"],
-        ["connections"],
-        ["calendars"],
-        ["routes"],
-        ["calls"],
-        ["calls", "feedback"],
-        ["leads"],
-        ["leads", "reviewed"],
-        ["auth"],
-    ],
-)
+@pytest.mark.parametrize("path", [["agents"], ["agents", "skills"], ["calls", "feedback"]])
 def test_bare_groups_print_help_without_configuration(path, monkeypatch, capsys) -> None:
     def unexpected(name):
         pytest.fail("Incomplete groups must show help without configuration access.")

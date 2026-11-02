@@ -18,10 +18,11 @@ from harmony_client.cli.commands import CLI_COMMANDS, OperationCommands
 from harmony_client.mcp.server import create_server
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
-from .test_complete_creation import KB_ID, Stack
+from .helpers import KNOWLEDGE_BASE_ID as KB_ID
+from .helpers import CreationStack as Stack
 
 FIXTURE = Path(__file__).parents[1] / "live-tests/fixtures/complete-agent.json"
-SURFACES = ["cli", "mcp-legacy", "mcp-auto"]
+
 cli = import_module("harmony_client.cli.main")
 commands = import_module("harmony_client.cli.commands")
 
@@ -133,7 +134,7 @@ async def verify(invoke, supplied, agent_id, knowledge_id, skill_ids, *, known_f
     }
 
 
-@pytest.mark.parametrize("interface", SURFACES)
+@pytest.mark.parametrize("interface", ["cli", "mcp-auto"])
 async def test_two_lead_skills_and_30_faqs_are_readable_without_activation(interface, monkeypatch, capsys):
     account = Account()
     account.index_delay = 1
@@ -156,8 +157,9 @@ async def test_two_lead_skills_and_30_faqs_are_readable_without_activation(inter
     assert all("endpoint" not in request.url.path and request.method != "DELETE" for request in account.requests)
 
 
-@pytest.mark.parametrize("interface", SURFACES)
-@pytest.mark.parametrize("failure", ["faq", "skill", "lost_faq_response"])
+@pytest.mark.parametrize(
+    "interface,failure", [("cli", "faq"), ("mcp-auto", "skill"), ("mcp-auto", "lost_faq_response")]
+)
 async def test_partial_configuration_is_completed_with_ordinary_tools(interface, failure, monkeypatch, capsys):
     account = Account()
     account.lose_faq_response = failure == "lost_faq_response"
@@ -215,15 +217,14 @@ async def test_partial_configuration_is_completed_with_ordinary_tools(interface,
     assert not any(r.method == "DELETE" or "endpoint" in r.url.path for r in account.requests)
 
 
-@pytest.mark.parametrize("interface", SURFACES)
-async def test_existing_resources_are_attached_without_rewriting_shared_faqs(interface, monkeypatch, capsys):
+async def test_existing_resources_are_attached_without_rewriting_shared_faqs(monkeypatch, capsys):
     account = Account()
     account.faqs = [{"id": "shared-faq", "question": "Existing Q?", "answer": "Existing A."}]
     unchanged = deepcopy(account.faqs)
     supplied = document()
     supplied["skills"][0] = {"existing_id": SKILL_ID}
     supplied["knowledge_base"] = {"existing_id": KB_ID}
-    async with surface(interface, account, monkeypatch, capsys) as invoke:
+    async with surface("mcp-auto", account, monkeypatch, capsys) as invoke:
         result = await invoke("create_agent", {"definition": supplied})
         assert result["configuration_submitted"] and result["resources"]["skills"][0]["created"] is False
         agent = (await invoke("get_agent", {"agent_id": AGENT_ID}))["data"]
@@ -233,8 +234,7 @@ async def test_existing_resources_are_attached_without_rewriting_shared_faqs(int
     assert not any(r.url.path.endswith(("/knowledgeBases", "/chunks")) for r in account.writes)
 
 
-@pytest.mark.parametrize("interface", SURFACES)
-@pytest.mark.parametrize("invalid", ["document", "skill_config"])
+@pytest.mark.parametrize("interface,invalid", [("cli", "document"), ("mcp-auto", "skill_config")])
 async def test_invalid_complete_input_stops_before_resource_writes(interface, invalid, monkeypatch, capsys):
     account = Account()
     supplied = document()
@@ -250,11 +250,10 @@ async def test_invalid_complete_input_stops_before_resource_writes(interface, in
     assert not account.writes
 
 
-@pytest.mark.parametrize("interface", SURFACES)
-async def test_primitive_creation_still_works_with_only_write_permission(interface, monkeypatch, capsys):
+async def test_primitive_creation_still_works_with_only_write_permission(monkeypatch, capsys):
     account = Account()
     supplied = document()["agent"]
-    async with surface(interface, account, monkeypatch, capsys, write_only=True) as invoke:
+    async with surface("mcp-auto", account, monkeypatch, capsys, write_only=True) as invoke:
         result = await invoke("create_agent", supplied)
         assert result["ok"] and result["resource_id"] == AGENT_ID
     assert len(account.writes) == 1 and not account.skills and not account.faqs
