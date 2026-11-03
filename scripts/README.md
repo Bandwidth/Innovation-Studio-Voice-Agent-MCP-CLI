@@ -6,13 +6,11 @@ inventory remains the 32 declarations in `harmony_client.registry`.
 
 ## Native runtime build
 
-These are maintainer builds. They require authorized access to the configured
-private dependency registry, including `labs-auth`; a public checkout alone
-cannot install the full locked environment. Keep registry credentials in your
-approved local configuration or CI secrets. Native-bundle users do not need
-Python, registry credentials, or a separate `labs-auth` installation.
+Builds require Python 3.13 and uv. Runtime and development dependencies resolve
+from public PyPI using the checked-in lock; no package-registry credentials are
+required. Native-bundle users do not need Python or separate dependency installs.
 
-Install the locked development tools with the existing approved registry setup:
+Install the locked development tools:
 
 ```bash
 uv sync --frozen --all-groups
@@ -21,8 +19,8 @@ uv run --frozen --no-sync python scripts/build_artifacts.py
 
 `packaging/harmony.spec` freezes the existing `harmony_client.__main__` entry point
 using PyInstaller. The directory bundle contains the interpreter, compiled
-dependencies, selected native credential backend, runtime metadata, labs-auth,
-and JSON contracts. The CLI and `mcp serve` remain the same executable and shared
+dependencies, the selected native credential backend, runtime metadata and
+JSON contracts. The CLI and `mcp serve` remain the same executable and shared
 implementation. Session/profile paths continue using the existing OS locations
 outside the installed bundle; no profile, tokens, or keychain contents are copied.
 
@@ -105,8 +103,8 @@ not access a real credential store.
 
 ## GitHub-hosted checks and runtime builds
 
-`quality.yml` runs public PR/push/manual checks on GitHub-hosted Ubuntu without
-Vault, internal runners, registry credentials, or an installed `labs-auth`.
+`quality.yml` runs PR/push/manual checks on GitHub-hosted Ubuntu using public
+dependencies and no registry credentials.
 It installs only the project's exact Ruff/pytest/pytest-asyncio/JSON Schema pins
 from public PyPI, then checks lint, formatting, contract integrity, and the
 dependency-independent build/archive tests. The public subset does not claim
@@ -117,17 +115,13 @@ are resolved by pip/uv; the full project lock remains authoritative for releases
 repository's default branch with a `version` matching `pyproject.toml` and a
 target (default `linux-x86_64`, optional `linux-arm64`, `macos-arm64`,
 `macos-x86_64`, `windows-x86_64`, or `all`).
-It rejects other source refs/version mismatches before credentialed jobs run.
+It rejects other source refs/version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
 
-The release workflow needs approved Artifactory reader credentials provided as
-repository/organization Actions secrets `ARTIFACTORY_ACCESS_TOKEN_USERNAME` and
-`ARTIFACTORY_ACCESS_TOKEN`. They are mapped to the existing named UV index
-credential variables only for dependency sync and wheel/source build. The
-workflow does not create credentials or change registry/network policies. Missing
-credentials fail explicitly. Access from GitHub-hosted machines must be allowed
-by the package owner; no such access is assumed from a successful local build.
-Public PR workflows never reference these secrets or request an OIDC token.
+The workflow installs the frozen runtime/development graph from public PyPI.
+Dependency sync and wheel/source builds require no repository/organization
+registry secrets. Its default-branch restriction and artifact handling remain
+in place. No workflow publishes a release automatically.
 
 A hosted Ubuntu job runs the full frozen-lock lint/format/types/contracts/tests
 and wheel/source checks before native builds. The selected hosted target uses:
@@ -173,9 +167,11 @@ Shipping the native tar/zip inside the Actions artifact preserves its internal
 permissions/links; uploading a bare directory would lose permissions, as described
 in [upload-artifact's documentation](https://github.com/actions/upload-artifact#permission-loss).
 
-## Prerequisites
+## Contract maintenance prerequisites
 
-- Use the project's Python 3.13 environment.
+- Use the project's Python 3.13 environment. These reference inputs are needed
+  only to regenerate/compare contracts; normal installation, builds and default
+  contract checks use the bundled snapshot and need no backend checkout.
 - Have the reference voice-agent checkout available, with its provisioning API
   development dependencies installed. By default the exporter uses that package's
   `.venv/bin/python` (`.venv/Scripts/python.exe` on Windows). Override it with

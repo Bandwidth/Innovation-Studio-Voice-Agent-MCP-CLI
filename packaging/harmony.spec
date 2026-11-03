@@ -5,7 +5,6 @@ from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
 root = Path(SPECPATH).parent
 datas = collect_data_files("harmony_client.contracts", includes=["*.json"])
-datas += collect_data_files("labs_auth")
 
 datas += copy_metadata("innovation-studio-voice-agent-mcp-cli", recursive=True)
 

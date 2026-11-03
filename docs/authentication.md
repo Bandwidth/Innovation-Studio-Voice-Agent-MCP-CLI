@@ -125,6 +125,10 @@ Signature, access-token type, issuer, audience, required user-session claims and
 time claims are checked before identity or permissions are used. Scopes and roles
 do not substitute for exact Harmony permissions.
 
+The client uses Authlib for OAuth/OIDC and joserfc for access-token validation.
+Both are public dependencies. The existing Harmony auth service, public-client
+registration and API audience are retained.
+
 The existing `ProvisioningClient` then sends `GET /v1/agents?limit=1`, adapting
 the configured API prefix. This route requires `harmony:read` and derives tenant
 scope from the token subject. An empty agent list is a valid success. Returned

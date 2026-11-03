@@ -8,6 +8,11 @@ The CLI and MCP adapters share these operations. Offline suites cover request,
 permission and result behavior; each host/native release needs its own live
 acceptance checks.
 
+Both interfaces use the same local verified identity and exact permission
+checks. Authlib handles browser login with PKCE S256; joserfc validates access
+tokens against the configured issuer and API audience. See the
+[authentication guide](authentication.md).
+
 ## Implemented agent and skill operations
 
 Paths below use the default `/v1` prefix; the shared client applies the selected
