@@ -3,7 +3,6 @@
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
-from importlib.metadata import version
 
 import anyio
 import httpx
@@ -13,6 +12,7 @@ from mcp.server.stdio import stdio_server
 from harmony_client.api.client import ProvisioningClient
 from harmony_client.auth.manager import SessionManager
 from harmony_client.auth.session import UserSessionProvider
+from harmony_client.build_info import runtime_version
 from harmony_client.config import Profile
 from harmony_client.mcp.instructions import server_instructions
 from harmony_client.mcp.tools import MCPTools
@@ -47,7 +47,7 @@ def create_server(
     tools = MCPTools()
     return Server(
         "Harmony",
-        version=version("innovation-studio-voice-agent-mcp-cli"),
+        version=runtime_version(),
         instructions=server_instructions(profile),
         lifespan=lifespan,
         on_list_tools=tools.list_tools,

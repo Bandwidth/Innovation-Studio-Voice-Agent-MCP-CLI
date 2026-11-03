@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import os
 import stat
 from pathlib import Path
@@ -23,6 +24,18 @@ def runtime(tmp_path, target):
     executable.chmod(0o755)
     (bundle / "_internal").mkdir()
     (bundle / "_internal/contracts.json").write_text('{"fixture": true}')
+    metadata = bundle / "_internal/harmony_client/_build.json"
+    metadata.parent.mkdir()
+    metadata.write_text(
+        json.dumps(
+            {
+                "version": "0.1.0",
+                "target": target,
+                "source_commit": "a" * 40,
+                "source_dirty": False,
+            }
+        )
+    )
     return bundle, executable
 
 
@@ -44,6 +57,16 @@ def test_platform_archives_extract_complete_runtime_and_exact_checksum(tmp_path,
     assert checked and archive.name == bundle.name + (".zip" if target.startswith("windows") else ".tar.gz")
     checksum = archive.with_name(archive.name + ".sha256")
     assert checksum.read_text() == f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n"
+    manifest = json.loads(bundle.with_name(bundle.name + ".build.json").read_text())
+    assert manifest == {
+        "version": "0.1.0",
+        "target": target,
+        "source_commit": "a" * 40,
+        "source_dirty": False,
+        "runtime_version": f"0.1.0+{'a' * 12}.{target}",
+        "archive": archive.name,
+        "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
+    }
     assert executable.exists() and not list(tmp_path.glob("harmony-archive-*"))
 
 
@@ -73,11 +96,15 @@ def test_linux_target_is_not_cross_compiled_on_macos(tmp_path, monkeypatch, targ
         build.build_artifacts(tmp_path, "0.1.0", requested_target=target)
 
 
-@pytest.mark.parametrize("existing", ["archive", "checksum"])
+@pytest.mark.parametrize("existing", ["archive", "checksum", "manifest"])
 def test_existing_archive_or_checksum_is_preserved(tmp_path, monkeypatch, existing):
     bundle, _ = runtime(tmp_path, "macos-arm64")
     archive = bundle.with_name(bundle.name + ".tar.gz")
-    path = archive if existing == "archive" else archive.with_name(archive.name + ".sha256")
+    path = {
+        "archive": archive,
+        "checksum": archive.with_name(archive.name + ".sha256"),
+        "manifest": bundle.with_name(bundle.name + ".build.json"),
+    }[existing]
     path.write_bytes(b"existing artifact")
     monkeypatch.setattr(
         build,

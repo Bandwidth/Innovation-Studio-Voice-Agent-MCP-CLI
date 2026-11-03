@@ -32,6 +32,19 @@ configured by this command. These outputs are development review artifacts.
 
 The package version comes from `pyproject.toml` and must match installed metadata.
 Optional `--version 0.1.0` checks the expected version; it does not override it.
+
+Native builds embed a small `_build.json` with version, target, full source commit
+and working-tree status. The CLI and MCP initialization share its version string,
+for example `harmony 0.1.0+0123456789ab.linux-x86_64`. Local modified checkouts add
+`.dirty`. Source/wheel installations keep the ordinary package version.
+
+The builder reads Git locally. `--source-commit FULL_SHA` verifies an expected
+checkout; the existing CI workflow passes `github.sha`. If Git is unavailable,
+an explicitly supplied commit is recorded with unknown working-tree status
+(`source_dirty: null`). With neither Git nor an explicit commit the native version
+says `unstamped`; it never invents a revision. These fields describe build inputs,
+not an authenticity signature. Native builds use the existing builder so the spec
+receives its temporary stamp; `uv_build.json` is not application build identity.
 `--output-dir PATH` selects a different output root. By default, the result is
 `dist/native/harmony-VERSION-PLATFORM-ARCH/`. Existing versioned outputs are
 preserved; select another output root for another local build of the same version.
@@ -66,7 +79,11 @@ uv run --frozen --no-sync python scripts/build_artifacts.py --version 0.1.0 --ta
 The archive contains one versioned runtime directory. macOS/Linux tar archives retain
 executable permissions and relative symlinks. The builder extracts the result
 and reruns the isolated CLI/MCP checks before writing the archive and SHA-256
-sidecar. Existing archives/checksums are preserved. This verifies packaging and
+sidecar. It also writes `harmony-VERSION-TARGET.build.json` alongside the archive,
+with the same version/source/target fields, the displayed runtime version, archive
+filename and final SHA-256. The extracted CLI and MCP initialization must report
+exactly that runtime version. Existing archives/checksums/manifests are preserved.
+This verifies packaging and
 offline startup, not native login or live API access.
 
 `uv build` and `scripts/check_package.py` continue to build/check the wheel and
@@ -151,7 +168,8 @@ All jobs use GitHub-hosted machines.
 The workflow installs the frozen runtime/development graph from public PyPI.
 Dependency sync and wheel/source builds require no repository/organization
 registry secrets. Its default-branch restriction and artifact handling remain
-in place. No workflow publishes a release automatically.
+in place. The manually dispatched release workflow publishes after all selected
+builds pass.
 
 A hosted Ubuntu job runs the full frozen-lock lint/format/types/contracts/tests
 and wheel/source checks before native builds. The selected hosted target uses:
@@ -165,10 +183,11 @@ and wheel/source checks before native builds. The selected hosted target uses:
 | Linux arm64 | `ubuntu-22.04-arm` | `arm64` | `.tar.gz` |
 
 Each target builds the current source and verifies its extracted runtime before
-uploading its archive/checksum as a seven-day Actions transfer artifact. After all
+uploading its archive, checksum and build manifest as seven-day Actions transfer
+artifacts. After all
 selected native builds pass, a final job uses `softprops/action-gh-release` to
 create the `vVERSION` tag at the built source commit and publish a GitHub Release
-containing those native archives and SHA-256 sidecars. These release assets are
+containing those native archives, SHA-256 sidecars and build manifests. These assets are
 not subject to Actions artifact retention. Wheel/source review artifacts remain
 separate and expire after seven days; they are not attached to the release.
 

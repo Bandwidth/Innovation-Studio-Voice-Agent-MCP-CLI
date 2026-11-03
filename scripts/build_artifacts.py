@@ -22,6 +22,9 @@ from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from harmony_client.build_info import stamped_version
 
 
 def target_name(system: str, machine: str) -> str:
@@ -55,6 +58,40 @@ def project_version(root: Path, requested: str | None = None) -> str:
     return version
 
 
+def source_identity(root: Path, requested: str | None = None) -> tuple[str | None, bool | None]:
+    if requested is not None and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", requested) is None:
+        raise ValueError("--source-commit must be a full hexadecimal Git commit ID.")
+    try:
+        head = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "HEAD"], cwd=root, text=True, stderr=subprocess.DEVNULL, timeout=5
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return requested, None
+    if requested is not None and requested != head:
+        raise ValueError("--source-commit does not match the checked-out commit.")
+    try:
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain", "--untracked-files=normal"],
+                cwd=root,
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            ).strip()
+        )
+    except (OSError, subprocess.SubprocessError):
+        dirty = None
+    return head, dirty
+
+
+def read_build_identity(bundle: Path, version: str) -> dict[str, Any]:
+    metadata = json.loads((bundle / "_internal/harmony_client/_build.json").read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict) or metadata.get("version") != version:
+        raise ValueError("Native build identity differs from the expected package version.")
+    stamped_version(metadata)
+    return metadata
+
+
 def clean_environment(directory: Path) -> dict[str, str]:
     environment = {
         "PATH": os.defpath,
@@ -72,7 +109,9 @@ def clean_environment(directory: Path) -> dict[str, str]:
     return environment
 
 
-async def check_stdio(executable: Path, directory: Path, environment: dict[str, str]) -> None:
+async def check_stdio(
+    executable: Path, directory: Path, environment: dict[str, str], *, expected_version: str | None = None
+) -> None:
     process = await asyncio.create_subprocess_exec(
         str(executable),
         "--profile",
@@ -109,6 +148,8 @@ async def check_stdio(executable: Path, directory: Path, environment: dict[str, 
                 "clientInfo": {"name": "harmony-runtime-check", "version": "1"},
             },
         )
+        if expected_version is not None and initialized.get("serverInfo", {}).get("version") != expected_version:
+            raise ValueError("Frozen MCP build identity differs from CLI/package metadata.")
         if "tools" not in initialized.get("capabilities", {}):
             raise ValueError("Frozen MCP did not advertise its tools capability.")
         process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
@@ -185,6 +226,7 @@ def check_runtime(bundle: Path, version: str) -> None:
         notice = bundle / "_internal" / name
         if not notice.is_file() or not notice.stat().st_size:
             raise ValueError(f"Runtime is missing its native license material: {name}")
+    expected_version = stamped_version(read_build_identity(bundle, version))
     with tempfile.TemporaryDirectory(prefix="harmony runtime check ") as temporary:
         directory = Path(temporary)
         relocated = directory / "relocated runtime"
@@ -207,8 +249,8 @@ def check_runtime(bundle: Path, version: str) -> None:
                 raise ValueError(f"Frozen command failed: {' '.join(arguments)}: {result.stderr.strip()}")
             return result.stdout
 
-        if run("--version").strip() != f"harmony {version}":
-            raise ValueError("Frozen CLI version differs from project metadata.")
+        if run("--version").strip() != f"harmony {expected_version}":
+            raise ValueError("Frozen CLI build identity differs from package metadata.")
         tools = json.loads(run("tools", "list", "--json"))["data"]
         if tools["count"] != 32 or len({tool["name"] for tool in tools["tools"]}) != 32:
             raise ValueError("Frozen CLI must expose exactly 32 operation names.")
@@ -225,7 +267,7 @@ def check_runtime(bundle: Path, version: str) -> None:
                 raise ValueError("Frozen CLI command help is incomplete.")
         if run("mcp", "serve"):
             raise ValueError("Frozen MCP EOF wrote non-protocol stdout.")
-        asyncio.run(check_stdio(executable, directory, environment))
+        asyncio.run(check_stdio(executable, directory, environment, expected_version=expected_version))
 
 
 def archive_runtime(bundle: Path, version: str, target: str) -> Path:
@@ -237,8 +279,12 @@ def archive_runtime(bundle: Path, version: str, target: str) -> Path:
     extension = ".zip" if target == "windows-x86_64" else ".tar.gz"
     archive = bundle.with_name(bundle.name + extension)
     checksum = archive.with_name(archive.name + ".sha256")
-    if archive.exists() or checksum.exists():
-        raise ValueError("The versioned archive/checksum already exists; choose another output directory.")
+    manifest = bundle.with_name(bundle.name + ".build.json")
+    if archive.exists() or checksum.exists() or manifest.exists():
+        raise ValueError("The versioned archive/checksum/manifest already exists; choose another output directory.")
+    identity = read_build_identity(bundle, version)
+    if identity["target"] != target:
+        raise ValueError("Native build identity differs from the archive target.")
     with tempfile.TemporaryDirectory(prefix="harmony-archive-", dir=bundle.parent) as temporary:
         staging = Path(temporary)
         packed = staging / archive.name
@@ -260,12 +306,29 @@ def archive_runtime(bundle: Path, version: str, target: str) -> Path:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         staged_checksum = staging / checksum.name
         staged_checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        staged_manifest = staging / manifest.name
+        staged_manifest.write_text(
+            json.dumps(
+                {
+                    **identity,
+                    "runtime_version": stamped_version(identity),
+                    "archive": archive.name,
+                    "sha256": digest,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         # Hard links publish complete files without replacing an existing version.
-        os.link(packed, archive)
+        published: list[Path] = []
         try:
-            os.link(staged_checksum, checksum)
+            for source, destination in ((packed, archive), (staged_checksum, checksum), (staged_manifest, manifest)):
+                os.link(source, destination)
+                published.append(destination)
         except OSError:
-            archive.unlink()
+            for destination in reversed(published):
+                destination.unlink()
             raise
     return archive
 
@@ -275,6 +338,7 @@ def build_artifacts(
     requested_version: str | None = None,
     *,
     requested_target: str | None = None,
+    source_commit: str | None = None,
     archive: bool = False,
 ) -> Path:
     version = project_version(PROJECT_ROOT, requested_version)
@@ -284,10 +348,17 @@ def build_artifacts(
     destination = output.resolve() / f"harmony-{version}-{target}"
     if destination.exists():
         raise ValueError("The versioned runtime directory already exists; choose another output directory.")
+    commit, dirty = source_identity(PROJECT_ROOT, source_commit)
+    identity = {"version": version, "target": target, "source_commit": commit, "source_dirty": dirty}
+    stamped_version(identity)
     build_directory = PROJECT_ROOT / "build"
     build_directory.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="harmony-freeze-", dir=build_directory) as temporary:
         staging = Path(temporary)
+        stamp = staging / "_build.json"
+        stamp.write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
+        environment = os.environ.copy()
+        environment["HARMONY_BUILD_METADATA"] = str(stamp)
         subprocess.run(
             [
                 sys.executable,
@@ -302,6 +373,7 @@ def build_artifacts(
                 str(PROJECT_ROOT / "packaging/harmony.spec"),
             ],
             cwd=PROJECT_ROOT,
+            env=environment,
             check=True,
         )
         bundle = staging / "dist/harmony"
@@ -317,6 +389,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Expected version; must match project metadata")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "dist/native")
+    parser.add_argument("--source-commit", help="Expected full Git commit; CI supplies its checked-out source SHA")
     parser.add_argument(
         "--target",
         choices=("macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"),
@@ -327,7 +400,13 @@ def main() -> int:
     )
     args = parser.parse_args()
     try:
-        destination = build_artifacts(args.output_dir, args.version, requested_target=args.target, archive=args.archive)
+        destination = build_artifacts(
+            args.output_dir,
+            args.version,
+            requested_target=args.target,
+            source_commit=args.source_commit,
+            archive=args.archive,
+        )
     except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, TimeoutError) as error:
         parser.exit(1, f"Runtime build failed: {error}\n")
     print(f"Verified runtime: {destination}")

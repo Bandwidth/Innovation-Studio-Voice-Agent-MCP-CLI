@@ -164,8 +164,9 @@ jobs:
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.sha }}
         shell: bash
-        run: uv run --frozen --no-sync python scripts/build_artifacts.py --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" --archive
+        run: uv run --frozen --no-sync python scripts/build_artifacts.py --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" --source-commit "$SOURCE_COMMIT" --archive
 
       - name: Upload native review artifacts
         uses: actions/upload-artifact@v4
@@ -175,6 +176,7 @@ jobs:
             dist/native/*.tar.gz
             dist/native/*.zip
             dist/native/*.sha256
+            dist/native/*.build.json
           if-no-files-found: error
           retention-days: 7
 

@@ -1,6 +1,7 @@
 """Native build version/platform boundaries and isolation from local credentials."""
 
 import importlib.util
+import json
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,7 @@ spec = importlib.util.spec_from_file_location("harmony_build_artifacts", SCRIPT)
 assert spec is not None and spec.loader is not None
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
+build_info = importlib.import_module("harmony_client.build_info")
 
 
 @pytest.mark.parametrize(
@@ -124,3 +126,45 @@ def test_native_verification_rejects_missing_notices_before_execution(tmp_path, 
     )
     with pytest.raises(ValueError, match="native license material"):
         build.check_runtime(tmp_path, "0.1.0")
+
+
+def test_source_identity_validates_ci_commit_and_preserves_unknown_state(tmp_path, monkeypatch):
+    commit = "a" * 40
+
+    def git(arguments, **kwargs):
+        return commit if "rev-parse" in arguments else " M source.py\n"
+
+    monkeypatch.setattr(build.subprocess, "check_output", git)
+    assert build.source_identity(tmp_path, commit) == (commit, True)
+    with pytest.raises(ValueError, match="does not match"):
+        build.source_identity(tmp_path, "b" * 40)
+    with pytest.raises(ValueError, match="full hexadecimal"):
+        build.source_identity(tmp_path, "invalid")
+
+    def unavailable(*args, **kwargs):
+        raise FileNotFoundError
+
+    monkeypatch.setattr(build.subprocess, "check_output", unavailable)
+    assert build.source_identity(tmp_path, commit) == (commit, None)
+    assert build.source_identity(tmp_path) == (None, None)
+
+
+def test_runtime_version_uses_native_stamp_and_keeps_source_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(build_info, "version", lambda _: "0.1.0")
+    monkeypatch.setattr(build_info, "files", lambda _: tmp_path)
+    monkeypatch.setattr(build_info.sys, "frozen", False, raising=False)
+    assert build_info.runtime_version() == "0.1.0"
+    identity = {"version": "0.1.0", "target": "linux-x86_64", "source_commit": "a" * 40, "source_dirty": False}
+    monkeypatch.setattr(build_info.sys, "frozen", True)
+    stamp = tmp_path / "_build.json"
+    for changes, expected in [
+        ({}, f"0.1.0+{'a' * 12}.linux-x86_64"),
+        ({"source_dirty": True}, f"0.1.0+{'a' * 12}.linux-x86_64.dirty"),
+        ({"source_commit": None, "source_dirty": None}, "0.1.0+unstamped.linux-x86_64"),
+    ]:
+        stamp.write_text(json.dumps(identity | changes))
+        assert build_info.runtime_version() == expected
+    for changes in [{"version": "0.2.0"}, {"source_commit": "bad"}, {"private_path": "/private/build"}]:
+        stamp.write_text(json.dumps(identity | changes))
+        with pytest.raises(ValueError):
+            build_info.runtime_version()

@@ -63,6 +63,7 @@ def check_package(directory: Path) -> None:
             "docs/cli.md",
             "docs/mcp.md",
             "docs/agent-definition.md",
+            "src/harmony_client/build_info.py",
             "src/harmony_client/mcp/__init__.py",
             "src/harmony_client/mcp/server.py",
             "src/harmony_client/mcp/tools.py",

@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+import os
 
 from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
@@ -7,6 +8,10 @@ root = Path(SPECPATH).parent
 sys.path.insert(0, str(root / "scripts"))
 from build_artifacts import runtime_notices
 datas = collect_data_files("harmony_client.contracts", includes=["*.json"])
+stamp = os.environ.get("HARMONY_BUILD_METADATA")
+if not stamp:
+    raise SystemExit("Build through scripts/build_artifacts.py to supply native build identity.")
+datas.append((stamp, "harmony_client"))
 
 datas += copy_metadata("innovation-studio-voice-agent-mcp-cli", recursive=True)
 
