@@ -8,7 +8,6 @@ from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, cast
-from urllib.parse import urlsplit
 
 import httpx
 from authlib.oauth2.client import OAuth2Client
@@ -17,6 +16,7 @@ from authlib.oidc.core import CodeIDToken
 from joserfc import jwt
 from joserfc.jwk import KeySet, KeySetSerialization
 
+from harmony_client.auth._metadata import trusted_endpoint
 from harmony_client.auth.loopback import LoopbackReceiver, validate_callback_url
 from harmony_client.auth.session import AccessTokenVerifier, UserSession
 from harmony_client.config import Profile
@@ -205,16 +205,7 @@ class OAuthClient:
         )
 
     def _endpoint(self, value: str) -> str:
-        issuer, endpoint = urlsplit(self._profile.issuer), urlsplit(value)
-        if (
-            (endpoint.scheme, endpoint.hostname, endpoint.port) != (issuer.scheme, issuer.hostname, issuer.port)
-            or endpoint.username is not None
-            or endpoint.password is not None
-            or endpoint.query
-            or endpoint.fragment
-        ):
-            raise ConfigurationError("Login endpoints must use the configured authentication origin.")
-        return value
+        return trusted_endpoint(self._profile.issuer, value)
 
     def http_client(self) -> httpx.AsyncClient:
         """One scoped client for a session transaction; no redirects or retries."""

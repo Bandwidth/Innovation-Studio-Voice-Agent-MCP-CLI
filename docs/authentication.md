@@ -120,7 +120,10 @@ it, and credential fields are rejected.
 
 Setup binds the registered callback before opening the browser. It checks state
 and PKCE, exchanges the authorization code once, validates the ID token, and
-uses labs-auth to verify the user access token for the existing REST audience.
+validates the user access token with joserfc for the existing REST audience.
+Signature, access-token type, issuer, audience, required user-session claims and
+time claims are checked before identity or permissions are used. Scopes and roles
+do not substitute for exact Harmony permissions.
 
 The existing `ProvisioningClient` then sends `GET /v1/agents?limit=1`, adapting
 the configured API prefix. This route requires `harmony:read` and derives tenant
@@ -139,6 +142,21 @@ successfully saved credential. A failed save after successful refresh similarly
 attempts to revoke the newly rotated credential and never replays the old one.
 Cleanup failures preserve the original operation error. Refresh revocation does
 not guarantee immediate invalidation of an already issued access JWT.
+
+## Authentication metadata caching
+
+Access-token verification caches discovery and public signing keys per verifier.
+Metadata requests use the configured auth origin, five-second timeouts and no
+redirects. Concurrent requests share metadata work; cancelling one waiter does
+not cancel the other requests. Tokens cannot select a key-fetch URL.
+
+The default cache lifetime is 15 minutes, capped at 24 hours and adjusted by
+server cache headers. ETag/Last-Modified allow conditional revalidation. A failed
+refresh may use a previously validated document for at most 24 hours beyond its
+freshness period; it does not extend token expiration. No-store/no-cache and
+must-revalidate directives restrict reuse. An unknown signing-key ID can trigger
+one forced refresh per 30 seconds; a still-unknown key is rejected. Unavailable
+metadata without a usable cache remains a service error, not a signed-out result.
 
 ## Session and output behavior
 
