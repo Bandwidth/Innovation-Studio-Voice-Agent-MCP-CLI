@@ -87,13 +87,40 @@ def test_existing_versioned_runtime_is_preserved_without_running_freezer(tmp_pat
     assert existing.read_text() == "existing runtime" and not (root / "build").exists()
 
 
-@pytest.mark.parametrize(
-    "filename", [".env", "markdown/notes.md", "sample.dist-info/direct_url.json", ".aws/credentials"]
-)
-def test_bundle_verification_rejects_local_files_before_execution(tmp_path, filename, monkeypatch):
-    target = tmp_path / filename
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("private fixture")
+def test_bundle_verification_rejects_local_files_before_execution(tmp_path, monkeypatch):
     monkeypatch.setattr(build.subprocess, "run", lambda *a, **kw: pytest.fail("An unsafe artifact must not execute."))
-    with pytest.raises(ValueError, match="local configuration"):
+    filenames = [
+        ".env",
+        "markdown/notes.md",
+        "sample.dist-info/direct_url.json",
+        ".aws/credentials",
+        ".bandwidth/component.yaml",
+        "catalog-info.yaml",
+        "tests/live-tests/runs/response.json",
+        "harmony_client/contracts/contract-reference.json",
+    ]
+    for index, filename in enumerate(filenames):
+        bundle = tmp_path / str(index)
+        target = bundle / filename
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("private fixture")
+        with pytest.raises(ValueError, match="local configuration"):
+            build.check_runtime(bundle, "0.1.0")
+        with pytest.raises(ValueError, match="local configuration"):
+            build.check_public_paths([f"source-package/{filename}"])
+    build.check_public_paths(
+        [
+            "src/harmony_client/api/catalog.py",
+            "tests/live-tests/fixtures/complete-agent.json",
+            "docs/agent-definition.md",
+            "licenses/PyInstaller/COPYING.txt",
+        ]
+    )
+
+
+def test_native_verification_rejects_missing_notices_before_execution(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda *a, **kw: pytest.fail("An incomplete artifact must not execute.")
+    )
+    with pytest.raises(ValueError, match="native license material"):
         build.check_runtime(tmp_path, "0.1.0")

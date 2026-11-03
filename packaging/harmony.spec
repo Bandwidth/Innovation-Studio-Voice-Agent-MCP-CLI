@@ -4,6 +4,8 @@ import sys
 from PyInstaller.utils.hooks import collect_data_files, copy_metadata
 
 root = Path(SPECPATH).parent
+sys.path.insert(0, str(root / "scripts"))
+from build_artifacts import runtime_notices
 datas = collect_data_files("harmony_client.contracts", includes=["*.json"])
 
 datas += copy_metadata("innovation-studio-voice-agent-mcp-cli", recursive=True)
@@ -21,11 +23,13 @@ analysis = Analysis(
     pathex=[str(root / "src")],
     datas=datas,
     hiddenimports=[backend, "anyio._backends._asyncio", "uuid_utils._uuid_utils"],
-    excludes=["pytest", "PyInstaller"],
+    # Exclude test/build helpers and the HTTP libraries' unused CLI entry points.
+    excludes=["pytest", "_pytest", "PyInstaller", "setuptools", "httpx._main", "httpx2._main"],
     noarchive=False,
 )
 # Hooks can collect metadata too; omit editable-install locations after analysis.
 analysis.datas = [entry for entry in analysis.datas if Path(entry[0]).name != "direct_url.json"]
+analysis.datas += runtime_notices(analysis.binaries)
 pyz = PYZ(analysis.pure)
 executable = EXE(
     pyz,

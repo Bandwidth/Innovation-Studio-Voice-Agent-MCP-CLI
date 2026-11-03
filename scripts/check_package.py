@@ -16,6 +16,8 @@ from zipfile import ZipFile
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from build_artifacts import check_public_paths
+
 from harmony_client.contracts.agent_definition import check_agent_definition_schema, validate_agent_definition
 from harmony_client.contracts.validation import validate_bundle
 
@@ -49,8 +51,7 @@ def check_package(directory: Path) -> None:
             != (PROJECT_ROOT / "src/harmony_client/contracts/__init__.py").read_bytes()
         ):
             raise ValueError("Wheel contract loader differs from the current source")
-        if any(name.startswith(("markdown/", ".venv/")) for name in archive.namelist()):
-            raise ValueError("Wheel contains local planning or environment files")
+        check_public_paths(archive.namelist())
 
     prefix = f"{normalized_name}-{version}/"
     with tarfile.open(source, "r:gz") as archive:
@@ -101,8 +102,7 @@ def check_package(directory: Path) -> None:
             if member is None:
                 raise ValueError("Source archive is missing a definition example")
             validate_agent_definition(json.loads(member.read()))
-        if any(name.startswith((prefix + "markdown/", prefix + ".venv/")) for name in members):
-            raise ValueError("Source archive contains local planning or environment files")
+        check_public_paths(members)
 
     # -I -S prevents imports from the checkout or editable-install startup hooks.
     dependencies = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})

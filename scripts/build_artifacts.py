@@ -10,11 +10,14 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 import tomllib
+from collections.abc import Iterable, Sequence
+from importlib.metadata import distribution
 from importlib.metadata import version as installed_version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -125,15 +128,63 @@ async def check_stdio(executable: Path, directory: Path, environment: dict[str, 
             await process.wait()
 
 
-def check_runtime(bundle: Path, version: str) -> None:
-    forbidden = {".env", ".venv", ".git", ".aws", ".codex", "markdown", "direct_url.json"}
-    unsafe = [
-        str(path.relative_to(bundle)) for path in bundle.rglob("*") if forbidden & set(path.relative_to(bundle).parts)
+def check_public_paths(names: Iterable[str]) -> None:
+    forbidden = {
+        ".env",
+        ".venv",
+        ".git",
+        ".aws",
+        ".codex",
+        ".agents",
+        ".bandwidth",
+        "AGENTS.md",
+        "markdown",
+        "direct_url.json",
+        "contract-reference.json",
+        "catalog-info.yaml",
+        "catalog-info.yml",
+    }
+    for name in names:
+        parts = PurePosixPath(name.replace("\\", "/")).parts
+        journal = any(parts[i : i + 3] == ("tests", "live-tests", "runs") for i in range(len(parts)))
+        if forbidden.intersection(parts) or journal:
+            raise ValueError(f"Package includes local configuration, journals, or internal metadata: {name}")
+
+
+def runtime_notices(binaries: Sequence[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+    if not python_license.is_file():
+        python_license = Path(sys.base_prefix) / "LICENSE.txt"
+    package = distribution("pyinstaller")
+    copying = next((item for item in package.files or () if str(item).endswith("licenses/COPYING.txt")), None)
+    if copying is None:
+        raise ValueError("The installed PyInstaller distribution is missing COPYING.txt.")
+    notices = [
+        (python_license, "licenses/CPython/LICENSE.txt"),
+        (Path(str(package.locate_file(copying))), "licenses/PyInstaller/COPYING.txt"),
     ]
-    if unsafe:
-        raise ValueError(
-            f"Runtime includes local configuration, environment, or editable-install metadata: {', '.join(unsafe)}"
+    if any(Path(name).name.startswith("libgcc_s") for name, _, _ in binaries):
+        notices.extend(
+            [
+                (Path("/usr/share/doc/libgcc-s1/copyright"), "licenses/libgcc/copyright"),
+                (Path("/usr/share/common-licenses/GPL-3"), "licenses/libgcc/GPL-3"),
+            ]
         )
+    for source, _ in notices:
+        if not source.is_file():
+            raise ValueError(f"Required native runtime notice is unavailable in the build environment: {source}")
+    return [(name, str(source), "DATA") for source, name in notices]
+
+
+def check_runtime(bundle: Path, version: str) -> None:
+    check_public_paths(path.relative_to(bundle).as_posix() for path in bundle.rglob("*"))
+    required_notices = ["licenses/CPython/LICENSE.txt", "licenses/PyInstaller/COPYING.txt"]
+    if any((bundle / "_internal").glob("libgcc_s*")):
+        required_notices.extend(["licenses/libgcc/copyright", "licenses/libgcc/GPL-3"])
+    for name in required_notices:
+        notice = bundle / "_internal" / name
+        if not notice.is_file() or not notice.stat().st_size:
+            raise ValueError(f"Runtime is missing its native license material: {name}")
     with tempfile.TemporaryDirectory(prefix="harmony runtime check ") as temporary:
         directory = Path(temporary)
         relocated = directory / "relocated runtime"

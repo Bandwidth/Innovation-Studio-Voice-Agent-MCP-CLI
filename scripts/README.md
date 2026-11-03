@@ -72,6 +72,21 @@ offline startup, not native login or live API access.
 `uv build` and `scripts/check_package.py` continue to build/check the wheel and
 source archive independently. Harness bundles remain separate.
 
+### Runtime notices and package boundaries
+
+Third-party distribution notices remain beside their metadata. Native bundles also
+carry the build interpreter's exact license and PyInstaller's runtime terms under
+`_internal/licenses/`. When libgcc is bundled, the supported Ubuntu build collects
+its installed `libgcc-s1` copyright/Runtime Library Exception and GPL-3 text from
+`/usr/share/doc/` and `/usr/share/common-licenses/`. Required missing or empty native
+notice files fail verification before the executable is run.
+
+The wheel, source and native checks reject internal `.bandwidth` catalog data,
+local configuration, live-run journals, editable-install locations and private
+contract-reference records. The source build excludes these local inputs while
+retaining public examples, live-test scripts and fixtures. Aggregate public
+contract provenance is still checked by the existing contract validator.
+
 ### Native verification coverage
 
 The version 0.1.0 review builds checked on 2026-11-03 have this coverage:

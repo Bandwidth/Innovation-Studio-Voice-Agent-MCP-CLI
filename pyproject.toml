@@ -25,6 +25,15 @@ harmony = "harmony_client.cli.main:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build]
+exclude = [
+    "/.bandwidth/",
+    "/markdown/",
+    "/tests/live-tests/runs/",
+    "/AGENTS.md",
+    "/docs/grok-security-testing.md",
+]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/harmony_client"]
 
