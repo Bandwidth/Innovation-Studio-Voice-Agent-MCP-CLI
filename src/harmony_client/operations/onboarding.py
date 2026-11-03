@@ -7,8 +7,6 @@ from dataclasses import replace
 from typing import cast
 from uuid import UUID
 
-from labs_auth import Principal
-
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.api.errors import client_error_result
 from harmony_client.api.polling import (
@@ -20,6 +18,7 @@ from harmony_client.api.polling import (
     wait_for_projection,
 )
 from harmony_client.auth.policy import require_tool_permissions
+from harmony_client.auth.session import Principal
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import effective_agent_type_metadata, validate_agent_definition
 from harmony_client.operations.base import _from_api, _Workflow

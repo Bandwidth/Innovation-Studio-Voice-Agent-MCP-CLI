@@ -6,11 +6,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from jsonschema import Draft202012Validator, FormatChecker
-from labs_auth import Principal
 
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.api.errors import client_error_result
 from harmony_client.auth.policy import require_tool_permissions
+from harmony_client.auth.session import Principal
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.validation import WORKFLOW_OPERATIONS
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME

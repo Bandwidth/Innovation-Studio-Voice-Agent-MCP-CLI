@@ -1,8 +1,6 @@
-"""Exact Harmony grants for the reviewed tool inventory, using Labs policy."""
+"""Exact Harmony grants for the reviewed tool inventory."""
 
-from labs_auth import AuthenticationError, AuthorizationError, Principal
-from labs_auth.resource_server import policy as labs_policy
-
+from harmony_client.auth.session import Principal
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME, ToolSpec
 from harmony_client.results import ClientError, ErrorCode
 
@@ -11,13 +9,11 @@ _TOOL_PERMISSIONS = frozenset({"harmony:read", "harmony:write"})
 
 def has_tool_permission(principal: Principal | None, required_permission: str) -> bool:
     """Check an exact permission grant on an already verified user principal."""
-    if principal is None or required_permission not in _TOOL_PERMISSIONS:
-        return False
-    try:
-        labs_policy.require_permission(principal, required_permission)
-    except (AuthenticationError, AuthorizationError):
-        return False
-    return True
+    return (
+        principal is not None
+        and required_permission in _TOOL_PERMISSIONS
+        and required_permission in principal.permissions
+    )
 
 
 def permitted_tools(principal: Principal | None) -> tuple[ToolSpec, ...]:

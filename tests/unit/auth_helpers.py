@@ -12,11 +12,10 @@ from uuid import uuid4
 import httpx
 from joserfc import jwt
 from joserfc.jwk import RSAKey
-from labs_auth import FetchResponse, Principal
 
 from harmony_client.auth.manager import SessionManager
 from harmony_client.auth.oauth_client import LoginResult, OAuthClient
-from harmony_client.auth.session import AccessTokenVerifier, UserSession, VerifiedSession
+from harmony_client.auth.session import AccessTokenVerifier, FetchResponse, Principal, UserSession, VerifiedSession
 from harmony_client.auth.store import CredentialStore, StoredCredentials
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ErrorCode

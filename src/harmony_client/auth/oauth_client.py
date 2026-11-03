@@ -1,4 +1,4 @@
-"""OAuth flows using Authlib for OIDC and labs-auth for access-token verification."""
+"""OAuth flows using Authlib for OIDC and verified Harmony user sessions."""
 
 import asyncio
 import math

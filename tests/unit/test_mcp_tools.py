@@ -352,8 +352,7 @@ _STDIO_BOOTSTRAP = """
 import sys
 from datetime import UTC, datetime, timedelta
 import httpx
-from labs_auth import Principal
-from harmony_client.auth.session import VerifiedSession
+from harmony_client.auth.session import Principal, VerifiedSession
 from harmony_client.cli import main as cli
 from harmony_client.config import Profile
 from harmony_client.mcp import server

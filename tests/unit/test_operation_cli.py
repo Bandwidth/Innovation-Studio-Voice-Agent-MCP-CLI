@@ -83,7 +83,7 @@ async def test_dispatch_preserves_validation_permissions_login_and_uncertain_wri
     sessions = UserSessions(profile)
     requests = []
     if mode == "permission":
-        from labs_auth import Principal
+        from harmony_client.auth.session import Principal
 
         sessions.principal = Principal(subject="user-1", subject_type="user", permissions=frozenset({"harmony:read"}))
     if mode == "login":

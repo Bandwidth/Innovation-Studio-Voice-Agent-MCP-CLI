@@ -8,11 +8,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-from labs_auth import Principal
 
 from harmony_client.api.client import ProvisioningClient
 from harmony_client.api.polling import PollPolicy
-from harmony_client.auth.session import UserSession, VerifiedSession
+from harmony_client.auth.session import Principal, UserSession, VerifiedSession
 from harmony_client.config import Profile
 from harmony_client.operations import OperationContext
 from harmony_client.results import ClientError

@@ -1,22 +1,21 @@
-"""Browser callbacks, OAuth exchanges, and Labs access-token/permission checks."""
+"""Browser callbacks, OAuth exchanges, and user access-token/permission checks."""
 
 import asyncio
 import base64
 import hashlib
 import time
 from collections.abc import Mapping
-from dataclasses import replace
+from dataclasses import FrozenInstanceError, replace
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 import pytest
 from joserfc.jwk import RSAKey
-from labs_auth import FetchResponse, Principal
 
 from harmony_client.auth.loopback import LoopbackReceiver
 from harmony_client.auth.oauth_client import BrowserLogin
 from harmony_client.auth.policy import has_tool_permission, permitted_tools, require_tool_permissions
-from harmony_client.auth.session import AccessTokenVerifier
+from harmony_client.auth.session import AccessTokenVerifier, FetchResponse, Principal
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode
 
@@ -229,11 +228,23 @@ async def test_metadata_outage_is_not_an_invalid_user(auth_env: AuthEnvironment)
 
 
 async def test_access_verifier_accepts_signed_user_session(auth_env: AuthEnvironment) -> None:
-    token = auth_env.access_token()
-    session = await AccessTokenVerifier(auth_env.profile, fetcher=auth_env.fetch).verify(token)
+    verifier = AccessTokenVerifier(auth_env.profile, fetcher=auth_env.fetch)
+    token = auth_env.access_token(changes={"bwl_meta": {"debug": "private-claim-canary"}})
+    session = await verifier.verify(token)
+    assert type(session.principal) is Principal
     assert session.principal.subject == "user-1"
+    assert session.principal.client_id == auth_env.profile.client_id
+    assert session.principal.scopes == frozenset(auth_env.profile.scopes)
     assert session.principal.permissions == frozenset({"harmony:read", "harmony:write"})
+    assert session.principal.expires_at == session.expires_at
     assert session.access_token == token and token not in repr(session)
+    assert "private-claim-canary" not in repr(session.principal)
+    with pytest.raises(FrozenInstanceError):
+        session.principal.__setattr__("permissions", frozenset({"harmony:admin"}))
+    unprivileged = await verifier.verify(
+        auth_env.access_token(changes={"scope": "harmony:write", "roles": ["admin"], "permissions": ["harmony:*"]})
+    )
+    assert not permitted_tools(unprivileged.principal)
 
 
 @pytest.mark.parametrize(
@@ -268,11 +279,12 @@ def test_permissions_are_exact_and_visibility_does_not_bypass_dispatch() -> None
         subject="user",
         subject_type="user",
         scopes=frozenset({"harmony:write"}),
-        roles=frozenset({"admin"}),
         permissions=frozenset({"harmony:*"}),
     )
     assert has_tool_permission(read, "harmony:read") and not has_tool_permission(read, "harmony:write")
     assert not has_tool_permission(promoted, "harmony:write") and not permitted_tools(promoted)
+    assert not has_tool_permission(None, "harmony:read")
+    assert not has_tool_permission(read, "harmony:admin")
     assert "get_agent" in {tool.name for tool in permitted_tools(read)}
     assert "create_agent" not in {tool.name for tool in permitted_tools(read)}
     with pytest.raises(ClientError) as error:

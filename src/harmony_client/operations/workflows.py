@@ -7,11 +7,10 @@ from typing import cast
 from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
-from labs_auth import Principal
-
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.api.polling import PollPolicy, PollStatus, has_skill_ids, resource_ready, wait_for_projection
 from harmony_client.auth.policy import require_tool_permissions
+from harmony_client.auth.session import Principal
 from harmony_client.contracts import load_contracts
 from harmony_client.operations.base import _from_api, _Workflow, _WorkflowStep
 from harmony_client.results import (
