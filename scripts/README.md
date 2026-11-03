@@ -72,6 +72,21 @@ offline startup, not native login or live API access.
 `uv build` and `scripts/check_package.py` continue to build/check the wheel and
 source archive independently. Harness bundles remain separate.
 
+### Native verification coverage
+
+The version 0.1.0 review builds checked on 2026-11-03 have this coverage:
+
+| Target | Offline runtime/archive checks | Browser login and saved-session acceptance |
+| --- | --- | --- |
+| macOS arm64 | Passed | Passed API access, CLI/MCP reads and MCP restart/session reuse |
+| Linux x86_64 | Passed, including a network-disabled Ubuntu 22.04 container without external Python | Reported passed on Grok Bot: login/keyring, CLI/MCP read parity, restart, logout/recovery and natural expiry |
+
+Other targets have not been revalidated with this auth build. The Grok account
+had no agents, so its read check used matching empty lists and an existing
+knowledge base. Live refresh and direct API token replay after logout were not
+tested; controlled tests cover refresh/rotation. Check existing sessions with
+`harmony auth status --verify --json` after installing a new build.
+
 ### Linux runtime
 
 Run the existing builder inside a matching Linux environment, not directly with

@@ -212,8 +212,12 @@ still receive an API rejection, so these fields are reported separately.
 
 Login results include `session_saved`. Logout results report local removal and
 remote revocation separately. Failed remote revocation emits a warning while
-local logout remains successful. Local logout does not clear browser cookies;
-an already dispatched API request may still finish.
+local logout remains successful. Remote revocation is attempted only when a
+refresh credential is stored; `revocation: not_attempted` means no such attempt
+was made. Subsequent CLI/MCP account calls require a saved session, but local
+logout does not guarantee immediate invalidation of an access JWT copied
+elsewhere. Access-token lifetime is determined by the issuer. Local logout does
+not clear browser cookies; an already dispatched API request may still finish.
 
 No access/refresh tokens, authorization codes, state, PKCE verifiers, or backend
 agent records appear in result envelopes or diagnostics. Do not enable external

@@ -29,6 +29,14 @@ harmony --profile production setup
 harmony --profile production mcp serve
 ```
 
+MCP discovery is permission-filtered and requires a verified saved session.
+A signed-out server can initialize, but `tools/list` returns JSON-RPC `-32001`
+with setup instructions. Hosts may display this as no callable tools. Complete
+`harmony --profile production setup` first, then refresh tools or reconnect.
+The CLI's static `harmony tools list` and schema commands work without login.
+A host may retain cached tool names after logout; new account calls still require
+an active session.
+
 For development after synchronizing dependencies:
 
 ```bash
