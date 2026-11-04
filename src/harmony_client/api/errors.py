@@ -72,10 +72,21 @@ def failed_request(
 
 
 def _validation_response(data: Any) -> JsonValue:
-    # Keep only loc/type: FastAPI's other validation fields can echo user input.
+    # Retain field/rule identifiers only; messages and values can echo input.
+    detail = data.get("detail") if isinstance(data, dict) else None
+    if isinstance(detail, dict) and isinstance(detail.get("errors"), list):
+        errors: list[JsonValue] = []
+        for item in detail["errors"]:
+            issue: dict[str, JsonValue] = {"code": "validation_error"}
+            if isinstance(item, dict):
+                for key in ("path", "code"):
+                    if isinstance(item.get(key), str):
+                        issue[key] = item[key]
+            errors.append(issue)
+        return {"error": ErrorCode.INVALID_ARGUMENTS.value, "detail": {"errors": errors}}
     details: list[JsonValue] = []
-    if isinstance(data, dict) and isinstance(data.get("detail"), list):
-        for item in data["detail"]:
+    if isinstance(detail, list):
+        for item in detail:
             issue: dict[str, JsonValue] = {"type": "validation_error"}
             if isinstance(item, dict):
                 location = item.get("loc")

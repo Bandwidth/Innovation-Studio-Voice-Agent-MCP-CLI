@@ -16,9 +16,13 @@ shared sessions, refresh, and read-only API verification. See
 [Authentication](docs/authentication.md) for configuration and development acceptance.
 
 The shared HTTP adapter includes request correlation, safe result/error mapping,
-and bounded projection polling. Business CLI commands, MCP serving, complete
-agent creation, and marketplace packages are not implemented yet. The selected
-transport design is local stdio with outbound HTTPS to Harmony.
+and bounded projection polling. All 18 direct agent, skill, knowledge, connection,
+call, and lead operations use the public schemas and permission policy through
+that client. See
+[Shared operation parity](docs/tool-parity.md) for the mappings and result behavior.
+Business CLI commands, MCP serving, complete agent creation, and marketplace
+packages are not implemented yet. The selected transport design is local stdio
+with outbound HTTPS to Harmony.
 
 ## Development setup
 
@@ -138,6 +142,11 @@ The session provider is responsible for verification and refresh. This adapter
 does not initiate login or accept tokens/tenant identifiers as operation input.
 It rejects a session for another profile. Initializing the adapter creates no
 session, browser interaction, or API request.
+
+Shared operations validate the public input schema, then supply a permission
+callback to the adapter. The callback checks the verified principal associated
+with the actual outbound token before a request is sent. Existing private
+callers can omit this callback; the provisioning API remains authoritative.
 
 The source comparison is the provisioning API's `mcp_server/adapter.py` flow:
 

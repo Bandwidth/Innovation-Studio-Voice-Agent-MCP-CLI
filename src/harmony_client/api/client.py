@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from types import TracebackType
@@ -154,6 +154,8 @@ class ProvisioningClient[PrincipalT]:
         name: str,
         arguments: Mapping[str, JsonValue],
         invocation: Invocation | None = None,
+        *,
+        authorize: Callable[[PrincipalT], None] | None = None,
     ) -> ApiResult:
         """Validate, authenticate, and send once; share Invocation across dependent steps."""
         client = self._client
@@ -190,6 +192,8 @@ class ProvisioningClient[PrincipalT]:
                 raise ClientError(
                     ErrorCode.AUTHENTICATION_REQUIRED, "The available session belongs to another profile."
                 )
+            if authorize is not None:
+                authorize(session.principal)
             token = session.access_token
             if not isinstance(token, str) or not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
                 raise ClientError(

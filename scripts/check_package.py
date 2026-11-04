@@ -53,6 +53,7 @@ def check_package(directory: Path) -> None:
         required = {
             "README.md",
             "docs/authentication.md",
+            "docs/tool-parity.md",
             "pyproject.toml",
             "uv.lock",
             "scripts/check_contract.py",
@@ -86,12 +87,35 @@ if mode == "contracts":
     if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
         raise SystemExit("Loading client contracts imported provisioning runtime modules")
     print("Wheel contracts load independently of the provisioning application.")
+elif mode == "operations":
+    from inspect import iscoroutinefunction
+    from harmony_client.operations import OperationContext, agents, calls, connections, knowledge, skills
+    functions = (
+        agents.describe_agent_types, agents.get_agent, agents.create_agent, agents.route_calls_to_agent,
+        skills.get_skill, skills.describe_skill_configuration, skills.add_agent_skill, skills.update_skill,
+        knowledge.create_knowledge_base, knowledge.get_knowledge_base, knowledge.list_faqs, knowledge.remove_faq,
+        connections.list_connections, connections.list_calendars, connections.list_call_routes,
+        calls.find_calls, calls.get_call_recordings, calls.find_leads,
+    )
+    if not all(iscoroutinefunction(function) for function in functions):
+        raise SystemExit("Packaged direct operations are missing")
+    if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
+        raise SystemExit("Loading client operations imported provisioning runtime modules")
+    print("Wheel direct operations load independently of provisioning.")
 else:
     sys.argv = ["harmony", *mode.split()]
     runpy.run_module("harmony_client", run_name="__main__")
 """
     with tempfile.TemporaryDirectory(prefix="harmony-package-") as workdir:
-        for mode in ("contracts", "--help", "--version", "setup --help", "auth --help", "auth status --help"):
+        for mode in (
+            "contracts",
+            "operations",
+            "--help",
+            "--version",
+            "setup --help",
+            "auth --help",
+            "auth status --help",
+        ):
             result = subprocess.run(
                 [sys.executable, "-I", "-S", "-B", "-c", code, str(wheel.resolve()), json.dumps(dependencies), mode],
                 cwd=workdir,

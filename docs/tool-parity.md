@@ -1,0 +1,242 @@
+# Shared operation parity
+
+The functions below are available to internal Python callers in the local
+MCP/CLI package. Business CLI commands and MCP registration are separate
+adapters. All 18 directly dispatched tools are implemented. The 14 composed
+workflows remain separate work; the public catalog remains the same 32 names.
+
+## Implemented agent and skill operations
+
+Paths below use the default `/v1` prefix; the shared client applies the selected
+profile's prefix and API origin.
+
+| Function | Private binding | Permission | Existing REST request | Behavior retained |
+| --- | --- | --- | --- | --- |
+| `agents.describe_agent_types` | `list_agent_types` | `harmony:read` | `GET /v1/agents/types` | Return supported types and their configuration metadata |
+| `agents.get_agent` | `get_agent` | `harmony:read` | `GET /v1/agents/{agent_id}` | Preserve configuration, multiple skill IDs, routes, readiness, blockers, and projection state |
+| `agents.create_agent` | `create_agent` | `harmony:write` | `POST /v1/agents` | Submit primitive agent fields once; preserve resource/event IDs and pending status |
+| `agents.route_calls_to_agent` | `activate_agent` | `harmony:write` | `POST /v1/agents/{agent_id}/activate` | Send the selected existing endpoint; processing configuration remains backend-owned |
+| `skills.get_skill` | `get_skill` | `harmony:read` | `GET /v1/skills/{skill_id}` | Preserve integration settings, type, tags, projection status, and last event |
+| `skills.describe_skill_configuration` | `get_skill_integration_config_schema` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Return the backend's current skill configuration metadata |
+| `skills.add_agent_skill` | `create_and_attach_skill` | `harmony:write` | `POST /v1/agents/{agent_id}/skills` | One backend create-and-attach request; preserve skill and agent IDs and both event IDs |
+| `skills.update_skill` | `update_skill` | `harmony:write` | `PATCH /v1/skills/{skill_id}` | Forward supplied fields only; preserve backend integration-config merge and nonempty tag-list replacement semantics |
+
+## Implemented knowledge and connection operations
+
+| Function | Private binding | Permission | Existing REST request | Behavior retained |
+| --- | --- | --- | --- | --- |
+| `knowledge.create_knowledge_base` | `create_knowledge_base` | `harmony:write` | `POST /v1/knowledgeBases` | Submit the supplied name/tags once; preserve resource/event IDs and pending status |
+| `knowledge.get_knowledge_base` | `get_knowledge_base` | `harmony:read` | `GET /v1/knowledgeBases/{knowledge_base_id}` | Preserve projected metadata, readiness status, and last event |
+| `knowledge.list_faqs` | `list_knowledge_base_faqs` | `harmony:read` | `GET /v1/knowledgeBases/{knowledge_base_id}/faqs` | Preserve FAQ text, answers, chunk IDs/tags, and cursor pagination |
+| `knowledge.remove_faq` | `delete_knowledge_chunk` | `harmony:write` | `DELETE /v1/knowledgeBases/{knowledge_base_id}/chunks/{chunk_id}` | Preserve non-UUID chunk IDs and asynchronous deletion acceptance; never retry or infer projection completion |
+| `connections.list_connections` | `list_credentials` | `harmony:read` | `GET /v1/credentials` | Return the backend's metadata-only credential page; no credential-management or secret-read request |
+| `connections.list_calendars` | `list_connected_calendars` | `harmony:read` | `GET /v1/integrations/calendars/{credential_id}/list` | Preserve provider calendar metadata; backend owns credential resolution, refresh, and persistence |
+| `connections.list_call_routes` | `list_endpoints` | `harmony:read` | `GET /v1/endpoints` | Preserve phone/SIP route metadata and cursor pagination without allocating, activating, or releasing routes |
+
+Pagination is explicit: forward `cursor` and `limit` when supplied and return
+`items`/`next_cursor` unchanged. Omitted limits retain backend defaults; null
+cursors are omitted, and empty strings are forwarded. The client does not decode
+cursors, follow pages, or impose stricter domain limits than the bundled schema.
+
+Connection metadata is selected by the backend's tenant-scoped projection query
+and `CredentialListItem` response model (ID, name, tags, timestamps). The local
+wrapper preserves this response; it does not decrypt credentials or add a
+parallel secret store. Calendar listing similarly returns `CalendarListResponse`
+metadata, while provider tokens remain in the backend.
+
+Calendar listing requires `harmony:read` but is not classified as read-only or
+idempotent in the private binding: its GET can refresh and persist credentials.
+It consumes a mutation event ID, is excluded from projection polling, is never
+automatically retried, and returns `outcome_unknown` on an ambiguous transport
+failure. This preserves the reference catalog's distinction between permissions
+and side effects.
+
+FAQ deletion checks knowledge-base/chunk ownership in the backend, removes the
+vector entry, then publishes an asynchronous deletion event. A 202 retains the
+chunk `resource_id`, backend `event_id`, message, and pending status. Projection
+may still list the FAQ afterward; the wrapper does not add a polling loop,
+rollback, retry, or speculative success. An uncertain response requires inspection
+before another write, even though the existing binding has an idempotent hint.
+
+## Implemented call and lead reads
+
+| Function | Private binding | Permission | Existing REST request | Behavior retained |
+| --- | --- | --- | --- | --- |
+| `calls.find_calls` | `list_cdrs` | `harmony:read` | `GET /v1/cdrs` | Forward caller/direction filters and cursor pagination; preserve call metadata, feedback ratings, and backend order |
+| `calls.get_call_recordings` | `get_call_recording_urls` | `harmony:read` | `POST /v1/cdrs/recordings` | Forward call IDs, optional expiry/verification; return temporary signed links and per-call `not_found` results |
+| `calls.find_leads` | `list_leads` | `harmony:read` | `GET /v1/api/calls/leads` | Forward inclusive date and agent filters plus pagination; preserve completed-result metadata, review state, and typed response previews |
+
+Unfiltered call/lead reads accept omitted arguments. Supplied query fields are
+forwarded without inventing defaults; null filters/cursors are omitted and
+non-null strings are preserved. Pagination remains explicit. The backend owns
+cursor decoding, date-order checks, domain limits, filtering, and newest-first
+selection. The wrapper does not sort, deduplicate, or combine results. In
+particular, lead listing retains the backend's newest valid completed result
+per tenant-owned call; it does not expand the response to one entry per skill.
+
+The recording request is a read-only, idempotent POST. It requires the existing
+public tool's `harmony:read` permission, does not consume a mutation event ID,
+and is not eligible for the GET-only projection poller. Timeouts are failed reads
+without `outcome_unknown` or automatic retries. The underlying CDR list/recording
+REST routes require an authenticated principal; the local operations retain the
+reference MCP facade's additional exact read-permission check.
+
+Recording input preserves the supplied call ID order and optional fields. The
+backend applies its default 900-second expiry and `verify: false` when omitted;
+the bundled schema enforces the existing 60–3600-second expiry range and nonempty
+call-ID array. The configured batch-size limit and tenant ownership checks remain
+backend-owned. No S3 access, recording download, URL rewriting, or caching is added.
+
+A successful recording response can contain both `items` and `not_found`. The
+operation returns the completed read with both collections unchanged, including
+signed URLs, `expires_in`, filenames, content types, and missing-recording reasons.
+Completion does not imply that every requested recording exists or that a link
+will remain valid. A caller can request fresh links using the same operation.
+
+The function names, targets, permissions, hidden fields, HTTP methods, route
+templates, parameter locations, and response IDs were compared against the
+reference facade, catalog, adapter/server dispatch, REST handlers, and schemas.
+All eighteen direct tools match the current router-derived bindings in full:
+method/path, input schema and definitions, parameter locations, and required body.
+Their public schemas match after removing the existing hidden activation parameter;
+facade targets, permissions, descriptions, and annotations also match.
+Runtime uses bundled contracts and the existing `ProvisioningClient`; it does
+not import or modify the provisioning application.
+
+## Validation and authorization
+
+`OperationContext` validates a detached copy of the arguments against the public
+tool schema before credential access. The shared HTTP client also validates the
+private REST binding and handles path/query/body serialization. Unknown fields,
+including `processing_config_id`, tenant overrides, arbitrary URLs, and an
+immutable `skill_type` on updates, are rejected at the public boundary.
+
+The reference server checks its request-bound principal before schema
+validation. The standalone package retains its existing validation-before-
+credential-access behavior and checks tool permissions on the actual session
+returned for the outbound request. The optional authorization callback in the
+shared client runs after session acquisition and before sending or consuming a
+mutation event ID. It does not launch login or change backend authorization.
+
+There is no local integration-config merge, skill deduplication by type,
+processing-config lookup, or read/patch substitute for create-and-attach.
+Detailed skill configuration, ownership, combined greeting constraints, and
+other domain rules remain server-authoritative.
+
+Skill PATCH behavior follows the existing backend: integration settings merge
+shallowly at the top level. A supplied nested object or array replaces that value;
+the client does not recursively merge or append items. Nonempty tag lists replace
+tags; omitted, null, and empty tag lists produce no tag replacement in the backend.
+The client forwards these distinct inputs unchanged. Invalid combined settings
+remain a backend rejection rather than triggering a client-side read/merge/write.
+
+## Deliberate adapter differences
+
+| Concern | Hosted reference | Local client |
+| --- | --- | --- |
+| Execution boundary | Private in-process ASGI application with a context-bound principal | Configured HTTPS REST API with the existing verified user session; no application imports |
+| Validation order | Request authentication/permission check before schema validation | Public schema validation before credential access; permissions checked on the actual outbound session |
+| Result envelope | API status/data | `OperationResult` adds completion, pending/unknown outcome, resources, and separate request correlation; successful API data is retained |
+| Error output | Structured API data, with FastAPI validation-list sanitization | Normalized safe auth/error messages; 5xx responses retain known IDs rather than raw details; ambiguous consequential requests are unknown outcomes |
+| Domain validation | `detail.errors` includes field/rule information and explanatory messages | Preserve string `path` and `code` only; FastAPI lists preserve `loc`/`type`; unstructured validation messages are omitted |
+| Path handling | Validate literal identifiers before ASGI dispatch | Also validate repeatedly decoded forms because remote gateways can add URL-decoding hops |
+
+These changes reuse the shared client/result boundary. They do not change server
+permissions, domain validation, tenant ownership, or event publication. The
+read-only POST for recordings and consequential GET for calendars keep their
+reference classifications; HTTP method alone never determines side effects.
+
+## Results and asynchronous behavior
+
+Each function returns `OperationResult`, retaining the shared client's HTTP
+status and API data. Server-returned IDs populate `resource_id`, `resources`,
+and `event_ids` when present. `request_event_id` is request correlation (reserved
+if rejected before sending) and remains separate from backend event IDs.
+
+A 202 response is `accepted` with `pending: true`; it does not prove projection
+or provisioning has finished. A successful GET is `complete` because the read
+finished, while its data retains the resource's readiness/status. A read of a
+pending resource also retains `pending: true`. Read success does not imply that
+an agent is ready for calls or that a failed resource has recovered.
+
+Skill creation/attachment preserves both backend event IDs. When adding several
+skills to an agent, follow the existing tool guidance: serialize additions and
+wait for the relevant skill/agent projections before the next dependent change.
+Multiple Lead Qualification skills are forwarded independently.
+
+Timeouts and ambiguous mutation failures return `outcome_unknown`, preserve
+known IDs, and never trigger retries or rollback. Known API rejections retain
+their status and safe validation details. No resource or backend event ID is
+invented from caller input or the request header.
+
+## Internal use
+
+```python
+from harmony_client.api.client import ProvisioningClient
+from harmony_client.auth.manager import SessionManager
+from harmony_client.config import load_profile
+from harmony_client.operations import OperationContext, agents
+
+
+async def inspect_types():
+    profile = load_profile()
+    async with ProvisioningClient(profile, SessionManager(profile)) as client:
+        context = OperationContext(client)
+        return await agents.describe_agent_types(context)
+```
+
+Use one client/context per application lifecycle. Pass the same `Invocation`
+through dependent operations when they belong to one logical action. Prerequisite
+reads preserve the first mutation's event ID; subsequent mutations receive
+distinct UUIDv7 IDs. Operations do not implicitly poll, allocate phone numbers,
+or perform complete-definition onboarding.
+
+Offline tests use controlled user sessions and HTTPX responses to check all eighteen
+request mappings, omitted/null/empty values, hidden-field rejection, permission
+changes, two Lead Qualification additions, pagination, metadata preservation, async
+IDs, readiness preservation, uncertain outcomes, calendar polling exclusion,
+call/lead filters, temporary recording links, mixed recording results, read-only
+POST behavior, and correlation.
+Real resource writes, provider refresh, recording signing, and projection remain
+development acceptance work.
+
+## Review evidence and checks
+
+The read-only comparison on 2026-10-27 used the voice-agent checkout at revision
+`119739d1f106179fee1f7203bd2b00ed115d8d12`. Following that repository's
+`tests/mcp/test_schema.py` pattern, the review built a FastAPI route collection
+without starting application lifespan, generated bindings with its schema
+builder, and compared every direct binding and public schema field with the
+bundle. Source inspection covered the complete facade → adapter → REST handler
+path, its request/response schemas, and the owning services/projections. The
+reference repository and authentication implementation were not modified.
+
+| Coverage | Owning offline tests |
+| --- | --- |
+| Eight agent/skill mappings, multiple Lead Qualification skills, PATCH omission/null/list semantics, async IDs, readiness | [test_agent_operations.py](../tests/unit/test_agent_operations.py) |
+| Seven knowledge/connection/route mappings, pagination, metadata, FAQ deletion, calendar refresh classification | [test_knowledge_connection_operations.py](../tests/unit/test_knowledge_connection_operations.py) |
+| Three call/lead mappings, filters, pagination, recording expiry/options and mixed results, read-only POST | [test_call_operations.py](../tests/unit/test_call_operations.py) |
+| Exact 18-function coverage, private/workflow rejection, session failures, unusable responses, domain errors, encoded-path rejection | [test_direct_operations.py](../tests/unit/test_direct_operations.py) |
+| Shared HTTP serialization, correlation, permission/validation failure sanitization, transport outcomes | [test_api_client.py](../tests/unit/test_api_client.py) |
+
+Run the operation review without an API account or reference checkout:
+
+```bash
+uv run --frozen --no-sync pytest tests/unit/test_agent_operations.py tests/unit/test_knowledge_connection_operations.py tests/unit/test_call_operations.py tests/unit/test_direct_operations.py
+uv run --frozen --no-sync python scripts/check_contract.py
+```
+
+Use the [standard quality checks](../README.md#local-quality-checks) for the full
+suite, lint/type checks, builds, and isolated wheel validation. The package check
+loads all eighteen named operation functions from the wheel independently of
+provisioning. Contract checks without explicit reference inputs validate bundle
+integrity; they do not repeat the source comparison. See
+[contract regeneration](../scripts/README.md) for optional source-drift checks.
+
+These are offline client checks and a source comparison. Real account
+permissions, ownership/projection behavior, native credential storage, recording
+signing, and provider refresh still require development acceptance. The operations
+are internal Python callables; business CLI/MCP adapters and the fourteen composed
+workflows are not included in this checkpoint. No skill-deletion tool, private
+credential-management operation, automatic rollback, or raw-HTTP public escape
+hatch is added.
