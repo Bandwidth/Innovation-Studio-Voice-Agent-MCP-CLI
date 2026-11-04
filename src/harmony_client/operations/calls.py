@@ -1,4 +1,4 @@
-"""Call records, temporary recording links, and completed lead results."""
+"""Call inspection, analytics, recordings, and lead review operations."""
 
 from collections.abc import Mapping
 
@@ -23,3 +23,29 @@ async def find_leads(
     context: OperationContext, arguments: Mapping[str, JsonValue] | None = None, *, invocation: Invocation | None = None
 ) -> OperationResult:
     return await context.execute_direct("find_leads", {} if arguments is None else arguments, invocation=invocation)
+
+
+async def inspect_call(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("inspect_call", arguments, invocation=invocation)
+
+
+async def get_call_analytics(
+    context: OperationContext, arguments: Mapping[str, JsonValue] | None = None, *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow(
+        "get_call_analytics", {} if arguments is None else arguments, invocation=invocation
+    )
+
+
+async def set_call_feedback(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("set_call_feedback", arguments, invocation=invocation)
+
+
+async def set_lead_reviewed(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("set_lead_reviewed", arguments, invocation=invocation)

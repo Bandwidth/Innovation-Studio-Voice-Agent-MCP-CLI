@@ -95,9 +95,12 @@ class ResultStatus(StrEnum):
     INCOMPLETE = "incomplete"
     OUTCOME_UNKNOWN = "outcome_unknown"
     UNATTEMPTED = "unattempted"
+    REQUIRES_BROWSER_AUTHORIZATION = "requires_browser_authorization"
 
 
-_SUCCESS_STATUSES = frozenset({ResultStatus.COMPLETE, ResultStatus.ACCEPTED, ResultStatus.PENDING})
+_SUCCESS_STATUSES = frozenset(
+    {ResultStatus.COMPLETE, ResultStatus.ACCEPTED, ResultStatus.PENDING, ResultStatus.REQUIRES_BROWSER_AUTHORIZATION}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +115,7 @@ class OperationStep:
     input_index: int | None = None
     outcome_unknown: bool = False
     error: ClientError | None = None
+    expected_absence: bool = False
 
     def as_dict(self) -> dict[str, JsonValue]:
         result: dict[str, JsonValue] = {"name": self.name, "status": self.status.value}
@@ -125,6 +129,8 @@ class OperationStep:
             result["outcome_unknown"] = True
         if self.error is not None:
             result["error"] = self.error.as_dict()
+        if self.expected_absence:
+            result["expected_absence"] = True
         return result
 
 

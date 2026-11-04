@@ -31,3 +31,33 @@ async def route_calls_to_agent(
     context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
 ) -> OperationResult:
     return await context.execute_direct("route_calls_to_agent", arguments, invocation=invocation)
+
+
+async def find_agents(
+    context: OperationContext, arguments: Mapping[str, JsonValue] | None = None, *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("find_agents", {} if arguments is None else arguments, invocation=invocation)
+
+
+async def update_agent(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("update_agent", arguments, invocation=invocation)
+
+
+async def go_live_agent(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("go_live_agent", arguments, invocation=invocation)
+
+
+async def pause_agent(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("pause_agent", arguments, invocation=invocation)
+
+
+async def retire_agent(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("retire_agent", arguments, invocation=invocation)

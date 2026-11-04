@@ -90,18 +90,29 @@ if mode == "contracts":
 elif mode == "operations":
     from inspect import iscoroutinefunction
     from harmony_client.operations import OperationContext, agents, calls, connections, knowledge, skills
+    from harmony_client.operations.workflows import _RUNNERS
+    from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
     functions = (
         agents.describe_agent_types, agents.get_agent, agents.create_agent, agents.route_calls_to_agent,
         skills.get_skill, skills.describe_skill_configuration, skills.add_agent_skill, skills.update_skill,
         knowledge.create_knowledge_base, knowledge.get_knowledge_base, knowledge.list_faqs, knowledge.remove_faq,
         connections.list_connections, connections.list_calendars, connections.list_call_routes,
         calls.find_calls, calls.get_call_recordings, calls.find_leads,
+        agents.find_agents, skills.find_skills, knowledge.find_knowledge_bases, agents.update_agent,
+        agents.go_live_agent, agents.pause_agent, agents.retire_agent,
+        knowledge.add_faq, knowledge.replace_faq, connections.connect_calendar,
+        calls.inspect_call, calls.get_call_analytics, calls.set_call_feedback, calls.set_lead_reviewed,
     )
+    if len(functions) != 32 or {function.__name__ for function in functions} != set(PUBLIC_TOOLS_BY_NAME):
+        raise SystemExit("Packaged named operations must match the 32-tool public inventory")
     if not all(iscoroutinefunction(function) for function in functions):
-        raise SystemExit("Packaged direct operations are missing")
+        raise SystemExit("Packaged operation functions are missing")
+    workflows = {PUBLIC_TOOLS_BY_NAME[function.__name__].workflow for function in functions}
+    if workflows - {None} != set(_RUNNERS):
+        raise SystemExit("Packaged workflow runners differ from the named operations")
     if any(name in sys.modules for name in ("fastapi", "mcp_server", "api.main")):
         raise SystemExit("Loading client operations imported provisioning runtime modules")
-    print("Wheel direct operations load independently of provisioning.")
+    print("Wheel direct operations and workflow runners load independently of provisioning.")
 else:
     sys.argv = ["harmony", *mode.split()]
     runpy.run_module("harmony_client", run_name="__main__")
@@ -134,7 +145,7 @@ else:
                 raise ValueError("Packaged CLI help is missing")
             if mode == "auth status --help" and "--verify" not in result.stdout:
                 raise ValueError("Packaged auth status help is missing API verification")
-    print("Wheel metadata, 32-tool contracts, CLI help/version, and source archive are valid.")
+    print("Wheel metadata, 32-tool contracts, operation modules, CLI help/version, and source archive are valid.")
 
 
 def main() -> int:

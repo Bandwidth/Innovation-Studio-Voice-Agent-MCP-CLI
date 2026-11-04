@@ -29,3 +29,9 @@ async def update_skill(
     context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
 ) -> OperationResult:
     return await context.execute_direct("update_skill", arguments, invocation=invocation)
+
+
+async def find_skills(
+    context: OperationContext, arguments: Mapping[str, JsonValue] | None = None, *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("find_skills", {} if arguments is None else arguments, invocation=invocation)

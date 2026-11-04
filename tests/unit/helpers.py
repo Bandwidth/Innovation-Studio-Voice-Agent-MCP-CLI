@@ -67,8 +67,14 @@ class UserSessions:
 def make_context(
     handler: Callable[[httpx.Request], httpx.Response]
     | Callable[[httpx.Request], Coroutine[None, None, httpx.Response]],
+    *,
+    profile: Profile | None = None,
 ) -> tuple[ProvisioningClient[Principal], OperationContext, UserSessions]:
-    profile = Profile(name="unit", api_url="https://provisioning.unit.test", api_prefix="/custom/v1")
+    profile = (
+        profile
+        if profile is not None
+        else Profile(name="unit", api_url="https://provisioning.unit.test", api_prefix="/custom/v1")
+    )
     sessions = UserSessions(profile)
     client = ProvisioningClient(profile, sessions, transport=httpx.MockTransport(handler))
     return client, OperationContext(client), sessions

@@ -29,3 +29,23 @@ async def remove_faq(
     context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
 ) -> OperationResult:
     return await context.execute_direct("remove_faq", arguments, invocation=invocation)
+
+
+async def find_knowledge_bases(
+    context: OperationContext, arguments: Mapping[str, JsonValue] | None = None, *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow(
+        "find_knowledge_bases", {} if arguments is None else arguments, invocation=invocation
+    )
+
+
+async def add_faq(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("add_faq", arguments, invocation=invocation)
+
+
+async def replace_faq(
+    context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+) -> OperationResult:
+    return await context.execute_workflow("replace_faq", arguments, invocation=invocation)

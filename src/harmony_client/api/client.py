@@ -17,7 +17,7 @@ from uuid_utils import uuid7
 
 from harmony_client.api.catalog import load_catalog
 from harmony_client.api.errors import client_error_result, failed_request, response_result, retry_after_seconds
-from harmony_client.auth.session import SessionProvider
+from harmony_client.auth.session import SessionProvider, VerifiedSession
 from harmony_client.config import Profile
 from harmony_client.contracts.schema import OperationBinding
 from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, ValidationIssue
@@ -121,6 +121,34 @@ class ProvisioningClient[PrincipalT]:
         }
         self._client: httpx.AsyncClient | None = None
 
+    @property
+    def profile(self) -> Profile:
+        return self._profile
+
+    async def _get_session(self, authorize: Callable[[PrincipalT], None] | None = None) -> VerifiedSession[PrincipalT]:
+        session = await self._sessions.get_session(self._profile)
+        if session.profile != self._profile:
+            raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "The available session belongs to another profile.")
+        if authorize is not None:
+            authorize(session.principal)
+        token = session.access_token
+        if not isinstance(token, str) or not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
+            raise ClientError(
+                ErrorCode.AUTHENTICATION_REQUIRED, "The session provider returned an invalid access token."
+            )
+        return session
+
+    async def check_session(self, authorize: Callable[[PrincipalT], None]) -> None:
+        """Authorize local-only operations through the same verified session boundary."""
+        try:
+            await self._get_session(authorize)
+        except ClientError:
+            raise
+        except Exception:
+            raise ClientError(
+                ErrorCode.AUTHENTICATION_UNAVAILABLE, "Harmony session verification is unavailable."
+            ) from None
+
     async def __aenter__(self) -> ProvisioningClient[PrincipalT]:
         if self._client is not None:
             raise RuntimeError("A provisioning client lifecycle can only be entered once.")
@@ -187,18 +215,8 @@ class ProvisioningClient[PrincipalT]:
             path = _request_path(binding, supplied)
             query = _query_parameters(binding, supplied)
             body = {key: supplied[key] for key in binding.body_parameters if key in supplied}
-            session = await self._sessions.get_session(self._profile)
-            if session.profile != self._profile:
-                raise ClientError(
-                    ErrorCode.AUTHENTICATION_REQUIRED, "The available session belongs to another profile."
-                )
-            if authorize is not None:
-                authorize(session.principal)
+            session = await self._get_session(authorize)
             token = session.access_token
-            if not isinstance(token, str) or not token or any(ord(char) < 33 or ord(char) > 126 for char in token):
-                raise ClientError(
-                    ErrorCode.AUTHENTICATION_REQUIRED, "The session provider returned an invalid access token."
-                )
             kwargs: dict[str, Any] = {"params": query}
             if body or binding.body_required:
                 kwargs["json"] = body

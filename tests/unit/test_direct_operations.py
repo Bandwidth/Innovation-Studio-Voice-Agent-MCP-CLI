@@ -29,6 +29,8 @@ def test_named_implementations_cover_exactly_the_direct_facade() -> None:
         for module in MODULES
         for name, function in inspect.getmembers(module, inspect.iscoroutinefunction)
         if function.__module__ == module.__name__
+        and name in PUBLIC_TOOLS_BY_NAME
+        and PUBLIC_TOOLS_BY_NAME[name].operation is not None
     ]
     direct_names = {spec.name for spec in PUBLIC_TOOLS if spec.operation is not None}
     assert len(names) == len(set(names)) == len(direct_names) == 18

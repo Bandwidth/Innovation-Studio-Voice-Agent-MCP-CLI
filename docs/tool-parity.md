@@ -2,8 +2,10 @@
 
 The functions below are available to internal Python callers in the local
 MCP/CLI package. Business CLI commands and MCP registration are separate
-adapters. All 18 directly dispatched tools are implemented. The 14 composed
-workflows remain separate work; the public catalog remains the same 32 names.
+adapters. All 18 directly dispatched tools and all 14 composed workflows are
+implemented under the existing 32 public names. The shared-operation source and
+offline parity review is complete. Native/live acceptance and the interface
+adapters remain separate work.
 
 ## Implemented agent and skill operations
 
@@ -103,6 +105,149 @@ facade targets, permissions, descriptions, and annotations also match.
 Runtime uses bundled contracts and the existing `ProvisioningClient`; it does
 not import or modify the provisioning application.
 
+## Implemented resource and lifecycle workflows
+
+| Function | Workflow target | Permission | Ordered private bindings | Behavior retained |
+| --- | --- | --- | --- | --- |
+| `agents.find_agents` | `find_agents` | `harmony:read` | `list_agents` or `search_agents` | List without tags; search all supplied tags; return one page |
+| `skills.find_skills` | `find_skills` | `harmony:read` | `list_skills` or `search_skills` | Same search intent and pagination for skills |
+| `knowledge.find_knowledge_bases` | `find_knowledge_bases` | `harmony:read` | `list_knowledge_bases` or `search_knowledge_bases` | Same search intent and pagination for knowledge bases |
+| `agents.update_agent` | `update_agent_configuration` | `harmony:read` and `harmony:write` | `update_agent` | One PATCH of supplied fields; backend checks ownership and merges current state |
+| `agents.go_live_agent` | `go_live_agent` | `harmony:write` | `allocate_endpoint` | One allocation request; backend claims a number, creates the endpoint, and activates the agent |
+| `agents.pause_agent` | `pause_agent` | `harmony:read` and `harmony:write` | `get_agent`, then `deactivate_agent` per unique projected route | Validate the entire snapshot, preserve route order, stop on failure, and require later verification |
+| `agents.retire_agent` | `delete_agent_and_release_endpoint` | `harmony:write` | Optional `release_endpoint`, then `delete_agent` | Request deletion only after release succeeds; retain accepted release if deletion fails |
+
+Searches treat missing, null, and empty tags as listing intent. Nonempty tags
+select the corresponding read-only POST search; tags go in the body while
+cursor/limit go in the query. Null query values are omitted, cursors are trimmed,
+and the workflow's strict integer limit is 1–100. Pages and backend ordering are
+retained; each invocation fetches one page.
+
+Agent updates require at least one supplied configuration field and preserve
+omission, explicit null, false, and replacement arrays. The **current reference
+runner sends a single PATCH**; older reference tests and earlier planning text
+still describe a read/copy-greeting sequence. Provisioning itself checks tenant
+ownership from persisted state and validates combined greeting segments. The
+local helper follows the current runner's request sequence and leaves field
+normalization/domain validation in the existing REST handler. Variables merge
+by key; supplied skill lists replace the selection. The backend treats empty or
+null tags as no replacement, even though a nonempty supplied tag list replaces
+the current list. Explicit null clears are preserved for the fields the backend
+supports, including notification email, time zone, and fallback destination.
+
+Go-live supplies `endpoint_channel: VOICE`, `is_test_mode: false`,
+`passthrough: false`, and `passthrough_destination: null`. It forwards optional
+area code and retains the returned phone number/event ID. Allocation and
+activation already happen inside the backend allocation operation. Its 202 is
+pending acceptance, and a lost response requires inspecting current state before
+another allocation. The client adds neither a second activation nor a retry.
+
+Pause uses one projected agent read. It validates every endpoint ID before
+requesting any deactivation, removes duplicates while keeping order, and sends
+deactivations sequentially. Missing/malformed snapshots return
+`agent_endpoints_unavailable`. An empty snapshot is a no-op that still requires
+verification: recently activated routes may not have projected. Results retain
+`verification_required`, follow-up guidance, the snapshot, requested routes, and
+unattempted routes. Successful deactivations remain pending after a later
+failure. Pause preserves the phone numbers and does not run a release operation.
+
+Retirement with an omitted/null phone number requests agent deletion directly.
+With a number, release is requested first and deletion follows accepted release
+without waiting for projection, matching the reference. Rejected, uncertain, or
+body-reported release failure stops deletion. A later deletion failure retains
+the release response and event. This is ordered orchestration, not an atomic
+transaction; there is no client rollback or automatic retry.
+
+`OperationContext.execute_workflow` selects only implemented public workflow
+names. Its private execution helper restricts steps to the existing reviewed
+dependency list and rechecks **all of the public tool's permissions on each
+outbound session**, including before pause's initial read. Refresh/revocation
+between steps therefore cannot silently bypass permissions. Validation uses a
+detached argument snapshot, shared bundled schemas, and workflow-only intent
+checks rather than a second backend validation model.
+
+Composed calls return the shared `OperationResult`. Its `data` retains the
+reference workflow summary and full attempted response envelopes; a single-step
+search/update response is under `data.data`. Typed `steps`, known resource and
+event IDs, and request correlation are also available in the outer result.
+Accepted mutations produce `pending`; failure after an accepted mutation produces
+`partial_failure` with `pending: true`. Uncertain writes set `outcome_unknown`.
+An ownership/snapshot read is never counted as an accepted mutation. Session
+failure before sending is a known failure, unlike a lost consequential response.
+Only server-returned phone/resource/event IDs populate the outer result metadata;
+the requested agent/phone also remain explicit workflow input context in `data`.
+
+## Implemented FAQ, calendar, and call workflows
+
+| Function | Permission | Private workflow and requests | Behavior retained |
+| --- | --- | --- | --- |
+| `knowledge.add_faq` | `harmony:write` | `create_faq` → `create_knowledge_chunk` | Authored question/answer, empty chunk tags, `human_entered` strategy, pending chunk/event IDs |
+| `knowledge.replace_faq` | `harmony:write` | `update_faq` → `delete_knowledge_chunk`, then `create_knowledge_chunk` | Validate replacement first; stop on failed deletion; retain accepted deletion if creation fails |
+| `connections.connect_calendar` | `harmony:write` | `connect_calendar` → configured Harmony browser consent link | Check the shared session; return a browser-required result without creating provider credentials |
+| `calls.inspect_call` | `harmony:read` | `inspect_call` → `get_cdr`, then optional `get_call_events`/`get_lead` | Establish ownership before related reads; keep sections and expected lead absence |
+| `calls.get_call_analytics` | `harmony:read` | `get_cdr_analytics` → six reads plus optional `get_top_callers` | Parallel section reads, typed filters/defaults, and retained partial results |
+| `calls.set_call_feedback` | `harmony:write` | `set_call_feedback` → `save_call_feedback` or `clear_call_feedback` | Explicit up/down/null intent; category deduplication and trimmed comments; pending response |
+| `calls.set_lead_reviewed` | `harmony:write` | `set_lead_reviewed` → `mark_lead_reviewed` or `clear_lead_review` | Required boolean selects PUT/DELETE; retain asynchronous event response |
+
+FAQ creation forwards the user's question and answer unchanged with
+`chunk_tags: []` and `chunking_strategy: human_entered`. The backend owns indexing,
+chunk IDs, and address normalization. Replacement validates the entire new input
+before sending DELETE, then POSTs only after deletion succeeds. The two requests
+use distinct mutation event IDs. A rejected/uncertain deletion prevents creation;
+a later creation failure returns a partial failure with the deletion event and
+previous chunk context. Existing content is not recreated automatically.
+
+Calendar connection validates only the selected provider (`google` or `outlook`)
+and builds its URL from the selected profile's `web_url` origin:
+`/integrations/calendars/{provider}/oauth/start?return_to=%2Fskills%2Fcreate`.
+Caller-controlled redirects, URLs, OAuth state/codes, and tokens are rejected.
+The user opens that URL in a browser signed into the same Harmony account and
+completes the existing provider consent flow. The returned instructions explain
+how to use `list_calendars` after Harmony supplies the credential ID.
+
+This zero-request workflow still checks the existing session, profile binding,
+and exact write grant. `ProvisioningClient.check_session()` reuses the same
+session checks as outbound requests without returning credentials. It makes no
+provisioning/provider request, launches no browser, and creates no credential.
+The successful result status is `requires_browser_authorization` with
+`pending: false`: link preparation succeeded, while provider consent remains a
+user action. The existing Profile requires HTTPS except loopback HTTP; the
+calendar origin check also rejects malformed/backslash/control-character origins.
+
+Call inspection reads the tenant-owned CDR before requesting related data.
+A failed or unusable ownership response stops the workflow. Optional event and
+lead reads can run concurrently after that gate. A lead 404 is marked
+`expected_absence: true` in both the retained response and typed step, retains
+its original status/body, and supplies
+`lead: null` without failing an otherwise successful inspection. Other related
+read failures remain partial failures; call data and successful sections survive.
+Recording links remain the separate `get_call_recordings` operation.
+
+Analytics reads `get_cdr_stats`, `get_call_volume_stats`, `get_peak_call_times`,
+`get_sip_status_stats`, `get_termination_reason_stats`, and
+`get_call_feedback_stats`, plus optional `get_top_callers`. It retains the current
+UI result shape: `stats`, `volume`, `peakHours`, `peakDays`, `sipStatus`,
+`terminations`, `feedbackStats`, and `topCallers`. Failed sections return null
+while successful sections and every attempted response remain available.
+An intentionally skipped top-callers section returns `[]` and is listed in
+`skipped_sections`.
+
+Dates must be valid YYYY-MM-DD values with start no later than end. Caller
+filters are trimmed. Granularity defaults to `day`; top-callers limit defaults
+to 10 and is a strict integer from 1–100. Top callers default to included when
+no caller is selected, and skipped for a selected caller unless explicitly
+requested. All filters are validated before launching any reads. Parallel
+execution preserves requested section order in both the summary and typed steps,
+even when responses complete in another order; it is restricted to reviewed
+read-only dependencies.
+
+Lead review requires an explicit true/false value. Feedback requires an explicit
+rating: `up`, `down`, or null to clear. Supplied categories are deduplicated;
+comments are trimmed and blank comments become null. Categories are allowed only
+for down ratings. Clearing feedback rejects nonempty categories/comments before
+any write. Omitted optional fields stay omitted. Both review operations retain
+the backend's pending event response and do not retry an uncertain mutation.
+
 ## Validation and authorization
 
 `OperationContext` validates a detached copy of the arguments against the public
@@ -139,6 +284,8 @@ remain a backend rejection rather than triggering a client-side read/merge/write
 | Result envelope | API status/data | `OperationResult` adds completion, pending/unknown outcome, resources, and separate request correlation; successful API data is retained |
 | Error output | Structured API data, with FastAPI validation-list sanitization | Normalized safe auth/error messages; 5xx responses retain known IDs rather than raw details; ambiguous consequential requests are unknown outcomes |
 | Domain validation | `detail.errors` includes field/rule information and explanatory messages | Preserve string `path` and `code` only; FastAPI lists preserve `loc`/`type`; unstructured validation messages are omitted |
+| Agent-update normalization | Workflow validates/normalizes fields before its single PATCH; the REST schema validates again | Workflow checks schema and supplied-change intent; the existing REST schema owns email/time-zone/phone/greeting normalization and domain rejection |
+| Unknown outcomes | Workflow summary conservatively treats failed mutation steps with 5xx as uncertain | Use the shared client's sent-request classification; session/permission failure before send remains known |
 | Path handling | Validate literal identifiers before ASGI dispatch | Also validate repeatedly decoded forms because remote gateways can add URL-decoding hops |
 
 These changes reuse the shared client/result boundary. They do not change server
@@ -188,8 +335,8 @@ async def inspect_types():
 Use one client/context per application lifecycle. Pass the same `Invocation`
 through dependent operations when they belong to one logical action. Prerequisite
 reads preserve the first mutation's event ID; subsequent mutations receive
-distinct UUIDv7 IDs. Operations do not implicitly poll, allocate phone numbers,
-or perform complete-definition onboarding.
+distinct UUIDv7 IDs. Workflows return without projection polling. Number allocation
+is explicit through `go_live_agent`; complete-definition onboarding remains planned.
 
 Offline tests use controlled user sessions and HTTPX responses to check all eighteen
 request mappings, omitted/null/empty values, hidden-field rejection, permission
@@ -202,41 +349,80 @@ development acceptance work.
 
 ## Review evidence and checks
 
-The read-only comparison on 2026-10-27 used the voice-agent checkout at revision
-`119739d1f106179fee1f7203bd2b00ed115d8d12`. Following that repository's
-`tests/mcp/test_schema.py` pattern, the review built a FastAPI route collection
-without starting application lifespan, generated bindings with its schema
-builder, and compared every direct binding and public schema field with the
-bundle. Source inspection covered the complete facade → adapter → REST handler
-path, its request/response schemas, and the owning services/projections. The
-reference repository and authentication implementation were not modified.
+The source/offline review is complete for all 32 public names: 18 direct
+operations and 14 composed workflows. The tables above record each dispatch
+target, exact permission set, request path or step order, and retained behavior.
+The local adapter differences are explicit rather than inferred as byte-for-byte
+hosted-server response equivalence.
+
+The read-only review on 2026-10-27 used the voice-agent checkout at revision
+`119739d1f106179fee1f7203bd2b00ed115d8d12`. It followed that repository's
+`tests/mcp/test_schema.py` pattern to build a FastAPI route collection and its
+OpenAPI document **without starting application lifespan**. The existing
+`scripts/check_contract.py` source-comparison mode passed against those inputs,
+including selected schemas, facade metadata, parameter bindings, workflow
+annotations, and captured source fingerprints. All 32 public schemas and all
+45 reachable private bindings match current reference definitions.
+
+The execution review covered facade → adapter → REST handler → owning
+service/projection behavior. Forty-four fresh controlled scenarios ran against
+both the current reference runners and the local implementations. Request
+arguments/order, pending and partial-failure states, expected lead absence,
+consent URLs, and analytics sections matched. Error-body sanitization, request
+correlation, browser instruction wording, and deferred agent-field normalization
+retain the documented local-adapter differences. Older reference tests that
+expect greeting-copy reads are stale relative to the current single-PATCH runner.
+
+The full offline suite has **460 passing cases**. The final regression pass adds
+11 cases for cancellation, per-step permission changes, parallel dependency
+guards, and failure signals inside successful HTTP responses. It required no
+runtime changes. The reference and auth-server repositories remain unchanged.
 
 | Coverage | Owning offline tests |
 | --- | --- |
 | Eight agent/skill mappings, multiple Lead Qualification skills, PATCH omission/null/list semantics, async IDs, readiness | [test_agent_operations.py](../tests/unit/test_agent_operations.py) |
 | Seven knowledge/connection/route mappings, pagination, metadata, FAQ deletion, calendar refresh classification | [test_knowledge_connection_operations.py](../tests/unit/test_knowledge_connection_operations.py) |
 | Three call/lead mappings, filters, pagination, recording expiry/options and mixed results, read-only POST | [test_call_operations.py](../tests/unit/test_call_operations.py) |
-| Exact 18-function coverage, private/workflow rejection, session failures, unusable responses, domain errors, encoded-path rejection | [test_direct_operations.py](../tests/unit/test_direct_operations.py) |
+| Direct-function inventory, private/workflow rejection, session failures, unusable responses, domain errors, encoded-path rejection | [test_direct_operations.py](../tests/unit/test_direct_operations.py) |
 | Shared HTTP serialization, correlation, permission/validation failure sanitization, transport outcomes | [test_api_client.py](../tests/unit/test_api_client.py) |
+| Search/list routing, PATCH intent, detached inputs, and rejecting a complete invalid parallel batch before any request starts | [test_resource_workflows.py](../tests/unit/test_resource_workflows.py) |
+| Allocation defaults/no retries, pause snapshot/partial results, ordered retirement, and body-reported release failures | [test_lifecycle_workflows.py](../tests/unit/test_lifecycle_workflows.py) |
+| FAQ replacement/failure retention and cancellation; calendar URL, permissions, profile/session checks, and no-token behavior | [test_faq_calendar_workflows.py](../tests/unit/test_faq_calendar_workflows.py) |
+| Exact 32-function inventory, owned-call gate, expected absence, parallel ordering/cancellation, analytics partial results, and feedback/review intent | [test_call_workflows.py](../tests/unit/test_call_workflows.py) |
 
-Run the operation review without an API account or reference checkout:
+Cancellation propagates to the caller and cancels outstanding read requests.
+Cancelling after an accepted write does not retry or undo it. No aggregate success
+is fabricated on cancellation. A call-ownership read that succeeds before a
+permission change is retained, while follow-up reads are denied on their current
+sessions. A body-reported failed release stops retirement even when HTTP is 200.
+Parallel batches validate every dependency before launching any request and
+cannot contain mutations or another workflow's private reads.
+
+Run the complete offline review without an API account or reference checkout:
 
 ```bash
-uv run --frozen --no-sync pytest tests/unit/test_agent_operations.py tests/unit/test_knowledge_connection_operations.py tests/unit/test_call_operations.py tests/unit/test_direct_operations.py
+uv run --frozen --no-sync pytest
 uv run --frozen --no-sync python scripts/check_contract.py
 ```
 
-Use the [standard quality checks](../README.md#local-quality-checks) for the full
-suite, lint/type checks, builds, and isolated wheel validation. The package check
-loads all eighteen named operation functions from the wheel independently of
-provisioning. Contract checks without explicit reference inputs validate bundle
-integrity; they do not repeat the source comparison. See
-[contract regeneration](../scripts/README.md) for optional source-drift checks.
+The [standard quality checks](../README.md#local-quality-checks) also run lint,
+formatting, type checks, builds, and isolated wheel validation. The package check
+loads exactly the 32 named operation functions and all 14 workflow runners from
+the wheel independently of provisioning. Default contract checks validate bundle
+integrity; they do not repeat the source comparison. For a fresh comparison,
+use the [existing reference/OpenAPI options](../scripts/README.md), for example:
 
-These are offline client checks and a source comparison. Real account
-permissions, ownership/projection behavior, native credential storage, recording
-signing, and provider refresh still require development acceptance. The operations
-are internal Python callables; business CLI/MCP adapters and the fourteen composed
-workflows are not included in this checkpoint. No skill-deletion tool, private
-credential-management operation, automatic rollback, or raw-HTTP public escape
-hatch is added.
+```bash
+uv run --frozen --no-sync python scripts/check_contract.py \
+  --openapi-file "/path/to/development-openapi.json" \
+  --source-dir "/path/to/voice-agent/provisioning/provisioning_api" \
+  --source-revision "<full-reference-revision>"
+```
+
+These results establish source and offline client parity, not production or
+native-platform acceptance. Real account permissions/tenant isolation,
+projection, native credential storage/refresh, provider consent, and recording
+signing still require development acceptance. The operations are internal Python
+callables; business CLI commands, MCP serving, complete-definition onboarding,
+and release/plugin distribution follow separately. The catalog remains at 32:
+no skill deletion, private credential management, or raw-HTTP public operation.

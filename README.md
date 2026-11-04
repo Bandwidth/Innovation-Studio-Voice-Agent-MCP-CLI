@@ -18,8 +18,11 @@ shared sessions, refresh, and read-only API verification. See
 The shared HTTP adapter includes request correlation, safe result/error mapping,
 and bounded projection polling. All 18 direct agent, skill, knowledge, connection,
 call, and lead operations use the public schemas and permission policy through
-that client. See
-[Shared operation parity](docs/tool-parity.md) for the mappings and result behavior.
+that client. All 14 composed workflows cover resource search, agent updates,
+lifecycle changes, FAQs, calendar consent links, call inspection/analytics, and
+feedback/review with retained step results. See
+[Shared operation parity](docs/tool-parity.md) for the completed source/offline
+review, operation mappings, result behavior, and development acceptance limits.
 Business CLI commands, MCP serving, complete agent creation, and marketplace
 packages are not implemented yet. The selected transport design is local stdio
 with outbound HTTPS to Harmony.
