@@ -3,6 +3,26 @@ name: Build and release native runtime
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Build review artifacts or publish an already reviewed Linux build
+        required: true
+        type: choice
+        default: build
+        options:
+          - build
+          - publish
+      review_run_id:
+        description: Publish only - successful reviewed native build run ID
+        required: false
+        type: string
+      tag:
+        description: Publish only - unused release tag matching vVERSION
+        required: false
+        type: string
+      archive_sha256:
+        description: Publish only - owner-approved Linux archive SHA-256
+        required: false
+        type: string
       version:
         description: Expected pyproject.toml version (no leading v)
         required: true
@@ -53,6 +73,11 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_TARGET: ${{ inputs.target }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
+          REVIEW_RUN_ID: ${{ inputs.review_run_id }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+          SOURCE_COMMIT: ${{ github.sha }}
         run: |
           python - <<'PY'
           import json
@@ -66,6 +91,13 @@ jobs:
           from build_artifacts import source_version
 
           version = source_version(Path.cwd(), os.environ["RELEASE_VERSION"])
+          if os.environ["RELEASE_OPERATION"] == "publish":
+              from release_artifacts import validate_request
+
+              validate_request(
+                  version, os.environ["RELEASE_TARGET"], os.environ["SOURCE_COMMIT"],
+                  os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"], os.environ["ARCHIVE_SHA256"],
+              )
           targets = [
               {"target": "macos-arm64", "runner": "macos-15", "architecture": "arm64"},
               {"target": "macos-x86_64", "runner": "macos-15-intel", "architecture": "x64"},
@@ -83,6 +115,7 @@ jobs:
           PY
 
   quality:
+    if: inputs.operation == 'build'
     name: Full locked package checks
     needs: prepare
     runs-on: ubuntu-24.04
@@ -133,6 +166,7 @@ jobs:
           retention-days: 7
 
   native:
+    if: inputs.operation == 'build'
     name: Build ${{ matrix.target }}
     needs: [prepare, quality]
     runs-on: ${{ matrix.runner }}
@@ -180,47 +214,91 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-
   publish:
-    name: Publish tagged GitHub release
-    needs: [prepare, native]
+    name: Promote reviewed Linux runtime
+    if: inputs.operation == 'publish'
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      SOURCE_COMMIT: ${{ github.sha }}
+      REVIEW_RUN_ID: ${{ inputs.review_run_id }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
     steps:
-      - name: Checkout release source
+      - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          fetch-depth: 0
 
-      - name: Check existing release tag
-        env:
-          RELEASE_TAG: v${{ needs.prepare.outputs.version }}
-        shell: bash
-        run: |
-          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            tag_commit=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
-            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
-              echo "::error::The release tag already points to a different source commit. Use a new version."
-              exit 1
-            fi
-          fi
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
 
-      - name: Download native release assets
+      - name: Download only the reviewed Linux artifact
         uses: actions/download-artifact@v4
         with:
-          pattern: harmony-${{ needs.prepare.outputs.version }}-*-${{ github.sha }}
-          path: dist/native
-          merge-multiple: true
+          name: harmony-${{ needs.prepare.outputs.version }}-linux-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/reviewed-runtime
+          run-id: ${{ inputs.review_run_id }}
+          github-token: ${{ github.token }}
 
-      - name: Publish native archives and checksums
+      - name: Validate the exact reviewed files
+        shell: bash
+        run: |
+          python scripts/release_artifacts.py \
+            --directory "$RUNNER_TEMP/reviewed-runtime" \
+            --version "$RELEASE_VERSION" \
+            --source-commit "$SOURCE_COMMIT" \
+            --run-id "$REVIEW_RUN_ID" \
+            --tag "$RELEASE_TAG" \
+            --archive-sha256 "$ARCHIVE_SHA256" \
+            --repository "$RELEASE_REPOSITORY" \
+            --default-branch "$DEFAULT_BRANCH"
+
+      - name: Create the reviewed release tag
+        shell: bash
+        run: |
+          gh api --method POST "repos/$RELEASE_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$RELEASE_TAG" \
+            -f "sha=$SOURCE_COMMIT" > /dev/null
+
+      - name: Create draft release and upload reviewed assets
+        id: release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.prepare.outputs.version }}
+          tag_name: ${{ inputs.tag }}
           target_commitish: ${{ github.sha }}
           name: Harmony ${{ needs.prepare.outputs.version }}
-          files: dist/native/*
+          draft: true
+          prerelease: false
+          files: |
+            ${{ runner.temp }}/reviewed-runtime/harmony-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz
+            ${{ runner.temp }}/reviewed-runtime/harmony-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz.sha256
+            ${{ runner.temp }}/reviewed-runtime/harmony-${{ needs.prepare.outputs.version }}-linux-x86_64.build.json
           fail_on_unmatched_files: true
           overwrite_files: false
+
+      - name: Verify uploaded assets and publish
+        env:
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        shell: bash
+        run: |
+          python scripts/release_artifacts.py \
+            --directory "$RUNNER_TEMP/reviewed-runtime" \
+            --version "$RELEASE_VERSION" \
+            --source-commit "$SOURCE_COMMIT" \
+            --run-id "$REVIEW_RUN_ID" \
+            --tag "$RELEASE_TAG" \
+            --archive-sha256 "$ARCHIVE_SHA256" \
+            --repository "$RELEASE_REPOSITORY" \
+            --default-branch "$DEFAULT_BRANCH" \
+            --release-id "$RELEASE_ID"

@@ -62,7 +62,7 @@ jobs:
         run: .venv/bin/python scripts/check_contract.py
 
       - name: Test dependency-independent build helpers
-        run: .venv/bin/python -m pytest tests/unit/test_runtime_build.py tests/unit/test_runtime_archives.py
+        run: .venv/bin/python -m pytest tests/unit/test_runtime_build.py tests/unit/test_runtime_archives.py tests/unit/test_release_delivery.py
 
       - name: Record check scope
         run: echo 'Public checks exclude auth-dependent tests and full type/package checks; those run in the trusted runtime build.' >> "$GITHUB_STEP_SUMMARY"

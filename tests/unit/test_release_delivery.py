@@ -1,0 +1,316 @@
+"""Release promotion rejects drift and publishes only the reviewed asset set."""
+
+import hashlib
+import importlib
+import io
+import json
+import subprocess
+import sys
+import tarfile
+from copy import deepcopy
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parents[2] / "scripts"))
+release = importlib.import_module("release_artifacts")
+SOURCE = "a" * 40
+
+
+def candidate(directory, *, stamp_changes=None):
+    directory.mkdir()
+    stem = "harmony-0.1.0-linux-x86_64"
+    identity = {"version": "0.1.0", "target": "linux-x86_64", "source_commit": SOURCE, "source_dirty": False}
+    archive = directory / (stem + ".tar.gz")
+    with tarfile.open(archive, "w:gz") as packed:
+        for name, data in {
+            "harmony": b"runtime fixture",
+            "_internal/harmony_client/_build.json": json.dumps(identity | (stamp_changes or {})).encode(),
+        }.items():
+            member = tarfile.TarInfo(stem + "/" + name)
+            member.size = len(data)
+            packed.addfile(member, io.BytesIO(data))
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    (directory / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
+    (directory / (stem + ".build.json")).write_text(
+        json.dumps(
+            {
+                **identity,
+                "runtime_version": release.stamped_version(identity),
+                "archive": archive.name,
+                "sha256": digest,
+            }
+        )
+    )
+    return {
+        "directory": directory,
+        "version": "0.1.0",
+        "source": SOURCE,
+        "run_id": "42",
+        "tag": "v0.1.0",
+        "digest": digest,
+        "repository": "example/harmony",
+        "branch": "main",
+    }
+
+
+@pytest.fixture
+def delivery(tmp_path, monkeypatch):
+    args = candidate(tmp_path / "candidate")
+    (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.1.0"\n')
+    monkeypatch.setattr(release, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(release, "source_identity", lambda *args: (SOURCE, False))
+    state = {
+        "run": {
+            "id": 42,
+            "event": "workflow_dispatch",
+            "path": ".github/workflows/release.yml",
+            "head_branch": "main",
+            "head_sha": SOURCE,
+            "status": "completed",
+            "conclusion": "success",
+            "repository": {"full_name": "example/harmony"},
+        },
+        "calls": [],
+        "uploads": [],
+        "existing": None,
+        "upload_error": False,
+        "wrong_digest": False,
+        "tag_moved": False,
+        "wrong_release_tag": False,
+    }
+
+    def github(path, *, payload=None, missing_ok=False, method="POST"):
+        state["calls"].append((path, payload, method))
+        if path.endswith("/actions/runs/42"):
+            return state["run"]
+        if missing_ok:
+            return {"id": 1} if state["existing"] is not None and state["existing"] in path else None
+        if path.endswith("/releases"):
+            assert payload is not None
+            assert payload["draft"] is True and payload["target_commitish"] == SOURCE
+            return {"id": 7}
+        if path.endswith("/releases/7") and payload is None:
+            return {
+                "draft": True,
+                "tag_name": "v0.2.0" if state["wrong_release_tag"] else args["tag"],
+                "assets": [
+                    {
+                        "name": path.name,
+                        "size": path.stat().st_size,
+                        "state": "uploaded",
+                        "digest": "sha256:"
+                        + ("bad" if state["wrong_digest"] else hashlib.sha256(path.read_bytes()).hexdigest()),
+                    }
+                    for path in args["directory"].iterdir()
+                ],
+            }
+        if path.endswith("/git/ref/tags/v0.1.0"):
+            return {"object": {"type": "commit", "sha": "b" * 40 if state["tag_moved"] else SOURCE}}
+        if path.endswith("/releases/7") and payload is not None:
+            assert method == "PATCH" and payload["draft"] is False
+        return {}
+
+    def upload(arguments, **kwargs):
+        state["uploads"].append(arguments)
+        if state["upload_error"]:
+            raise subprocess.CalledProcessError(1, arguments)
+        return subprocess.CompletedProcess(arguments, 0)
+
+    monkeypatch.setattr(release, "github", github)
+    monkeypatch.setattr(release.subprocess, "run", upload)
+    return args, state
+
+
+def mutations(state):
+    return [(path, payload, method) for path, payload, method in state["calls"] if payload is not None]
+
+
+def test_default_delivery_is_read_only(delivery):
+    args, state = delivery
+    state["existing"] = "never-match"
+    assets = release.deliver(**args)
+    assert len(assets) == 3 and not mutations(state) and not state["uploads"]
+
+
+def test_promotion_uploads_exact_assets_before_publishing(delivery):
+    args, state = delivery
+    state["existing"] = "never-match"
+    assets = release.deliver(**args, publish=True)
+    writes = mutations(state)
+    assert writes[0][1] == {"ref": "refs/tags/v0.1.0", "sha": SOURCE}
+    assert writes[1][1]["draft"] is True
+    assert writes[-1][1] == {"draft": False, "make_latest": "true"} and writes[-1][2] == "PATCH"
+    assert state["uploads"] == [
+        [
+            "gh",
+            "release",
+            "upload",
+            "v0.1.0",
+            "--repo",
+            "example/harmony",
+            *(str(path.resolve()) for path in assets),
+        ]
+    ]
+
+
+def test_request_identifiers_cannot_select_an_unreviewed_release():
+    valid = {
+        "version": "0.1.0",
+        "target": "linux-x86_64",
+        "source": SOURCE,
+        "run_id": "42",
+        "tag": "v0.1.0",
+        "digest": "c" * 64,
+    }
+    release.validate_request(**valid)
+    for changes in (
+        {"target": "all"},
+        {"source": "main"},
+        {"run_id": "../42"},
+        {"run_id": "0"},
+        {"tag": "latest"},
+        {"tag": "v0.2.0"},
+        {"digest": "c" * 63},
+    ):
+        with pytest.raises(ValueError):
+            release.validate_request(**(valid | changes))
+
+
+def test_asset_drift_fails_before_github(delivery):
+    args, state = delivery
+    directory = args["directory"]
+    originals = {path: path.read_bytes() for path in directory.iterdir()}
+    archive = next(path for path in originals if path.name.endswith(".tar.gz"))
+    manifest = next(path for path in originals if path.name.endswith(".build.json"))
+    sidecar = next(path for path in originals if path.name.endswith(".sha256"))
+    baseline = json.loads(originals[manifest])
+    alterations = [
+        lambda: archive.write_bytes(b"changed"),
+        lambda: archive.unlink(),
+        lambda: sidecar.write_text("wrong checksum"),
+        lambda: (directory / "stale.zip").write_bytes(b"old"),
+    ] + [
+        lambda changes=changes: manifest.write_text(json.dumps(baseline | changes))
+        for changes in (
+            {"version": "0.2.0"},
+            {"target": "linux-arm64"},
+            {"source_commit": "b" * 40},
+            {"source_dirty": True},
+            {"source_dirty": None},
+            {"runtime_version": "0.1.0"},
+            {"sha256": "b" * 64},
+            {"archive": "other.tar.gz"},
+        )
+    ]
+    for alter in alterations:
+        for path in directory.iterdir():
+            path.unlink()
+        for path, data in originals.items():
+            path.write_bytes(data)
+        alter()
+        with pytest.raises(ValueError):
+            release.deliver(**args, publish=True)
+        assert not state["calls"] and not state["uploads"]
+
+
+def test_archived_identity_must_match_the_manifest(tmp_path):
+    for index, changes in enumerate(({"source_commit": "b" * 40}, {"target": "linux-arm64"}, {"source_dirty": True})):
+        args = candidate(tmp_path / str(index), stamp_changes=changes)
+        with pytest.raises(ValueError, match="archived build identity"):
+            release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"])
+
+
+def test_wrong_checkout_version_or_dirty_source_never_calls_github(delivery, monkeypatch):
+    args, state = delivery
+    with pytest.raises(ValueError, match="version must match"):
+        release.deliver(**(args | {"version": "0.2.0", "tag": "v0.2.0"}), publish=True)
+    for identity in ((SOURCE, True), (SOURCE, None)):
+        monkeypatch.setattr(release, "source_identity", lambda *args, identity=identity: identity)
+        with pytest.raises(ValueError, match="unchanged checkout"):
+            release.deliver(**args, publish=True)
+    assert not state["calls"] and not state["uploads"]
+
+
+def test_untrusted_run_or_existing_tag_release_never_mutates(delivery):
+    args, state = delivery
+    baseline = deepcopy(state["run"])
+    for changes in (
+        {"id": 43},
+        {"event": "pull_request"},
+        {"head_branch": "other"},
+        {"path": ".github/workflows/other.yml"},
+        {"head_sha": "b" * 40},
+        {"status": "in_progress"},
+        {"conclusion": "failure"},
+        {"repository": {"full_name": "other/harmony"}},
+    ):
+        state["run"] = baseline | changes
+        with pytest.raises(ValueError):
+            release.deliver(**args, publish=True)
+        assert not mutations(state) and not state["uploads"]
+    state["run"] = baseline
+    for existing in ("/releases/tags/", "/git/ref/tags/"):
+        state["existing"] = existing
+        with pytest.raises(ValueError, match="already exists"):
+            release.deliver(**args, publish=True)
+        assert not mutations(state) and not state["uploads"]
+
+
+def test_upload_failure_or_post_upload_drift_never_publishes(delivery):
+    args, state = delivery
+    state["existing"] = "never-match"
+    for failure in ("upload_error", "wrong_digest", "tag_moved", "wrong_release_tag"):
+        state["calls"].clear()
+        state[failure] = True
+        with pytest.raises((ValueError, subprocess.CalledProcessError)):
+            release.deliver(**args, publish=True)
+        assert mutations(state)[-1][1]["draft"] is True
+        state[failure] = False
+
+
+def test_github_adapter_uses_patch_and_only_accepts_404_as_absent(monkeypatch):
+    actual = []
+
+    def run(arguments, **kwargs):
+        actual.append((arguments, kwargs))
+        return subprocess.CompletedProcess(arguments, 0, '{"id": 7}', "")
+
+    monkeypatch.setattr(release.subprocess, "run", run)
+    assert release.github("repos/example/harmony/releases/7", payload={"draft": False}, method="PATCH") == {"id": 7}
+    assert actual[0][0][-4:] == ["--method", "PATCH", "--input", "-"]
+    assert json.loads(actual[0][1]["input"]) == {"draft": False}
+    for status in (404, 403, 500):
+        monkeypatch.setattr(
+            release.subprocess,
+            "run",
+            lambda *a, status=status, **kw: subprocess.CompletedProcess(a, 1, "", f"gh: failure (HTTP {status})"),
+        )
+        if status == 404:
+            assert release.github("repos/example/harmony/releases/tags/v0.1.0", missing_ok=True) is None
+        else:
+            with pytest.raises(ValueError, match="GitHub request failed"):
+                release.github("repos/example/harmony/releases/tags/v0.1.0", missing_ok=True)
+
+
+def test_action_created_draft_is_verified_without_another_upload(delivery):
+    args, state = delivery
+    assets = release.deliver(**args, release_id=7)
+    assert len(assets) == 3 and not state["uploads"]
+    assert mutations(state) == [("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")]
+
+
+def test_action_created_draft_drift_never_publishes(delivery):
+    args, state = delivery
+    for failure in ("wrong_digest", "tag_moved", "wrong_release_tag"):
+        state["calls"].clear()
+        state[failure] = True
+        with pytest.raises(ValueError):
+            release.deliver(**args, release_id=7)
+        assert not mutations(state) and not state["uploads"]
+        state[failure] = False
+    for changes in ({"release_id": 0}, {"release_id": 7, "publish": True}):
+        state["calls"].clear()
+        with pytest.raises(ValueError, match="positive draft release ID"):
+            release.deliver(**args, **changes)
+        assert not state["calls"]

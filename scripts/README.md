@@ -1,8 +1,9 @@
 # Developer build and contract scripts
 
 These scripts maintain the versioned client inputs and build/check distributable
-packages. They do not publish releases or mutate platform resources. The public
-inventory remains the 32 declarations in `harmony_client.registry`.
+packages. The release helper publishes only when explicitly invoked with
+`--publish`; normal build/check commands do not publish. The public inventory
+remains the 32 declarations in `harmony_client.registry`.
 
 ## Native runtime build
 
@@ -159,8 +160,9 @@ full type, runtime-test, or package validation. Its public transitive dependenci
 are resolved by pip/uv; the full project lock remains authoritative for releases.
 
 `release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from the
-repository's default branch with a `version` matching `pyproject.toml` and a
-target (default `linux-x86_64`, optional `linux-arm64`, `macos-arm64`,
+repository's default branch with `operation=build` (the default), a `version`
+matching `pyproject.toml` and a target (default `linux-x86_64`, optional
+`linux-arm64`, `macos-arm64`,
 `macos-x86_64`, `windows-x86_64`, or `all`).
 It rejects other source refs/version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
@@ -168,8 +170,8 @@ All jobs use GitHub-hosted machines.
 The workflow installs the frozen runtime/development graph from public PyPI.
 Dependency sync and wheel/source builds require no repository/organization
 registry secrets. Its default-branch restriction and artifact handling remain
-in place. The manually dispatched release workflow publishes after all selected
-builds pass.
+in place. Build mode never publishes a release. A separate explicit promotion
+mode reuses an already reviewed Linux build without running the builders again.
 
 A hosted Ubuntu job runs the full frozen-lock lint/format/types/contracts/tests
 and wheel/source checks before native builds. The selected hosted target uses:
@@ -183,38 +185,98 @@ and wheel/source checks before native builds. The selected hosted target uses:
 | Linux arm64 | `ubuntu-22.04-arm` | `arm64` | `.tar.gz` |
 
 Each target builds the current source and verifies its extracted runtime before
-uploading its archive, checksum and build manifest as seven-day Actions transfer
-artifacts. After all
-selected native builds pass, a final job uses `softprops/action-gh-release` to
-create the `vVERSION` tag at the built source commit and publish a GitHub Release
-containing those native archives, SHA-256 sidecars and build manifests. These assets are
-not subject to Actions artifact retention. Wheel/source review artifacts remain
-separate and expire after seven days; they are not attached to the release.
-
-For Grok Bot, select `linux-x86_64`. Select another target or `all` to publish the
-corresponding distributions under the same versioned release. Same-version runs
-are serialized, an existing tag must identify the same source commit, and existing
-release assets are preserved. Use a new project version to replace a runtime.
-Only the publishing job receives `contents: write`, using GitHub's normal workflow
-token; build jobs retain read-only repository access. No additional token secret
-is required. Repository policy must permit the workflow to create tags/releases.
-
-Downloads use the normal versioned GitHub Release URLs, for example:
-
-```text
-https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz
-https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz.sha256
-```
-
-Release visibility follows repository visibility. Publishing does not sign with
-distribution credentials or establish marketplace/clean-machine acceptance.
-Current macOS outputs use PyInstaller's ad-hoc signing. Native interactive
-acceptance remains required on each target before claiming support.
+uploading the archive/checksum/build manifest as a seven-day Actions review artifact.
+Names include the project version, target, and source SHA. Wheel/source artifacts
+are uploaded separately. Build mode does not create tags or GitHub Releases.
+Promotion copies the reviewed Linux files into a tagged GitHub Release using
+`softprops/action-gh-release`; release assets do not expire with Actions artifacts.
+Neither mode signs with distribution credentials or claims marketplace/clean-machine
+acceptance. Current macOS outputs use PyInstaller's ad-hoc signing. Native
+interactive acceptance remains required on each target before claiming support.
 
 The images are selected from [GitHub's hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 Shipping the native tar/zip inside the Actions artifact preserves its internal
 permissions/links; uploading a bare directory would lose permissions, as described
 in [upload-artifact's documentation](https://github.com/actions/upload-artifact#permission-loss).
+
+## Promoting a reviewed Linux build
+
+The same `release.yml` workflow supports explicit `operation=publish`. This mode
+uses only the Linux x86_64 archive, its checksum sidecar and build manifest from
+an earlier successful default-branch build in the same repository. It does not
+rebuild or upload wheel/source packages. The default remains `operation=build`.
+Only the promotion job receives `contents: write` and `actions: read`; other jobs
+retain read-only contents permission. It uses the built-in workflow token, not
+customer credentials or a new publishing service.
+
+After the code is merged and publication is approved:
+
+1. Dispatch **Build and release native runtime** on the default branch with `operation=build`,
+   `version=0.1.0` (or the current project version), and `target=linux-x86_64`.
+2. Download the native review artifact. Review the archive, notices, build
+   manifest, native checks and acceptance results. Record the build run ID and
+   archive SHA-256 from that exact set. Review artifacts expire after seven days.
+3. Dispatch the same workflow on the same default-branch commit with
+   `operation=publish`, that version/target, `review_run_id`, the unused tag
+   `vVERSION`, and `archive_sha256` set to the reviewed checksum. If the default
+   branch has advanced, build/review a new candidate; source mismatches fail.
+4. Promotion downloads the single named artifact from that run. It checks the
+   successful trusted workflow, clean source identity, version/target, closed
+   three-file allowlist, archive checksum, sidecar and embedded/manifest identity.
+   The workflow creates the reviewed source tag, then `softprops/action-gh-release`
+   creates a draft release and uploads only those three files. The helper verifies
+   GitHub's
+   asset names, sizes, SHA-256 digests, release tag and source commit before
+   publishing the draft with `--release-id`. Existing tags/releases are never
+   overwritten.
+
+Owner command example, after approval and with reviewed values substituted:
+
+```bash
+gh workflow run release.yml --ref main \
+  -f operation=publish -f version=0.1.0 -f target=linux-x86_64 \
+  -f review_run_id=REVIEWED_RUN_ID -f tag=v0.1.0 \
+  -f archive_sha256=REVIEWED_ARCHIVE_SHA256
+```
+
+Use the repository's actual default branch if it differs from `main`. This
+workflow does not change visibility, create commits or choose a version bump.
+If upload or post-upload verification fails, the tag/draft may remain for owner
+inspection; it is not published or automatically deleted/replaced. Inspect and
+resolve that partial state before retrying. Publication is deliberately not an
+automatic retry or a second build of the reviewed candidate.
+
+The maintainer helper also supports a read-only validation run. From a clean
+checkout of the exact reviewed source, place only the three candidate files in
+a separate directory and run:
+
+```bash
+python scripts/release_artifacts.py \
+  --directory /path/to/reviewed-runtime \
+  --version 0.1.0 --source-commit FULL_REVIEWED_SHA \
+  --run-id REVIEWED_RUN_ID --tag v0.1.0 \
+  --archive-sha256 REVIEWED_ARCHIVE_SHA256 \
+  --repository OWNER/REPOSITORY --default-branch main
+```
+
+Local maintainer validation needs Python 3.13 and an authenticated GitHub CLI;
+Harmony runtime users do not need these release tools. Without `--publish` or
+`--release-id`, the helper reads metadata but creates, uploads and publishes nothing.
+`--release-id` explicitly verifies and publishes the action-created draft; it
+never creates another tag or uploads another copy. The offline tests mock those
+GitHub calls; no public repository or anonymous download is required to verify the decision paths. Native freeze,
+archive extraction, relocation, CLI and MCP checks remain in the existing builder.
+The final anonymous GitHub download and plugin-launcher checks happen after
+visibility approval. Their expected asset layout is:
+
+```text
+https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-linux-x86_64.tar.gz
+https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-linux-x86_64.tar.gz.sha256
+https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-linux-x86_64.build.json
+```
+
+This follows [GitHub's draft-first release guidance](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+and [cross-run artifact download support](https://github.com/actions/download-artifact/tree/v4#download-artifacts-from-other-workflow-runs-or-repositories).
 
 ## Contract maintenance prerequisites
 

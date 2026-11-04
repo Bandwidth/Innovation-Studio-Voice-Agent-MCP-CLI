@@ -78,6 +78,8 @@ def check_package(directory: Path) -> None:
             "scripts/check_contract.py",
             "scripts/check_package.py",
             "scripts/build_artifacts.py",
+            "scripts/release_artifacts.py",
+            "tests/unit/test_release_delivery.py",
             "tests/unit/test_runtime_archives.py",
             ".github/workflows/quality.yml",
             ".github/workflows/release.yml",
