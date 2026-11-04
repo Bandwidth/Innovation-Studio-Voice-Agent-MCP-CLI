@@ -10,6 +10,7 @@ class ErrorCode(StrEnum):
     CONFIGURATION_ERROR = "configuration_error"
     INVALID_ARGUMENTS = "invalid_arguments"
     AUTHENTICATION_REQUIRED = "authentication_required"
+    AUTHENTICATION_UNAVAILABLE = "authentication_unavailable"
     INSUFFICIENT_PERMISSIONS = "insufficient_permissions"
     UNKNOWN_TOOL = "unknown_tool"
     PROVISIONING_ERROR = "provisioning_operation_failed"
@@ -58,11 +59,9 @@ class ConfigurationError(ClientError):
 
 @dataclass(frozen=True, slots=True)
 class ApiResult:
-    """Keep API data intact, with separate request/outcome metadata.
+    """API data with request correlation and mutation-outcome metadata.
 
-    request_event_id is the outbound header (or reserved ID if rejected locally),
-    never an overwrite of a backend event_id. Failed responses may follow an
-    accepted mutation.
+    request_event_id is outbound correlation, separate from the backend's event_id.
     """
 
     status_code: int
@@ -131,11 +130,9 @@ class OperationStep:
 
 @dataclass(frozen=True, slots=True)
 class OperationResult:
-    """Shared aggregate result; accepted work need not have finished projecting.
+    """Aggregate progress, resource IDs, and errors across an operation's steps.
 
-    Keep pending independent of status: a partial failure can still contain
-    accepted writes awaiting projection. Unknown outcomes never imply a retry.
-    Resource maps contain IDs/status only, never tokens or credential values.
+    Pending is independent of status: a partial failure can include accepted writes.
     """
 
     operation: str

@@ -6,19 +6,19 @@ user session.
 
 ## Current implementation
 
-Phase 1 provides the Python package, `harmony --help` / `--version`, typed
+The package includes `harmony --help` / `--version`, typed
 profiles/results/session interfaces, and bundled contracts for the existing
 **32 public tools**. The 45 private REST bindings support those tools and
 read-only onboarding preflight; they are not additional public tools.
 
-Interactive login, live API operations, MCP serving, complete agent creation,
-and marketplace packages arrive in subsequent phases. The selected design uses
-stdio between the harness and local process, HTTPS to Harmony, and one explicit
-browser login shared by MCP and CLI.
+`harmony setup` and `auth login/status/logout` provide browser sign-in, secure
+shared sessions, refresh, and read-only API verification. See
+[Authentication](docs/authentication.md) for configuration and development acceptance.
 
-Phase 2 now includes the HTTP adapter, invocation correlation, and shared
-response/error mapping and bounded projection polling described below. These
-remain private; CLI business commands and MCP tools arrive in later phases.
+The shared HTTP adapter includes request correlation, safe result/error mapping,
+and bounded projection polling. Business CLI commands, MCP serving, complete
+agent creation, and marketplace packages are not implemented yet. The selected
+transport design is local stdio with outbound HTTPS to Harmony.
 
 ## Development setup
 
@@ -43,10 +43,10 @@ If your approved credential setup exposes the UV index environment variables,
 this index is named `pypi`: `UV_INDEX_PYPI_USERNAME` and `UV_INDEX_PYPI_PASSWORD`.
 
 The package version is declared once in `pyproject.toml`; CLI output reads
-installed package metadata. HTTPX, JSON Schema validation, and UUIDv7 generation use the same
+installed package metadata. Labs auth, HTTPX, JSON Schema validation, and UUIDv7 generation use the same
 versions resolved in the provisioning API's lockfile. Ruff and Pyright are
 development dependencies pinned to versions already resolved in that lockfile,
-alongside pytest and pytest-asyncio for offline adapter/polling coverage.
+alongside pytest and pytest-asyncio for offline adapter, polling, and auth coverage.
 
 ## Local quality checks
 
@@ -74,15 +74,14 @@ client must come from the wheel. These local checks require no API stack,
 browser login, reference checkout, or account mutations.
 
 Build outputs are a Python wheel and source archive in `dist/`. Self-contained
-downloadable executables belong to the later packaging phase.
+downloadable executables are not included yet.
 
 ## Profiles and contracts
 
 Profile selection is defined as explicit name, then `HARMONY_PROFILE`, then the
 saved default, then `production`. An unknown selected profile fails rather than
 silently selecting production. Profile files contain public endpoints and OAuth
-application metadata; the session-provider interface reserves credentials for
-the later secure session implementation.
+application metadata; credentials stay in the OS credential store.
 
 Nonsecret configuration locations:
 
@@ -92,8 +91,8 @@ Nonsecret configuration locations:
 | Windows | `%LOCALAPPDATA%\Harmony\config.json` |
 | Linux | `$XDG_CONFIG_HOME/harmony/config.json`, otherwise `~/.config/harmony/config.json` |
 
-Configuration types exist now; CLI profile editing and setup commands are added
-with their implementation phases.
+Configure profiles in this file, then run `harmony --profile NAME setup`.
+The CLI selects profiles without rewriting the configuration file.
 
 See [scripts/README.md](scripts/README.md) for contract regeneration and optional
 source-drift comparison. The installed client loads `operations.json` and
@@ -161,7 +160,45 @@ standalone-client adaptations. They require no provisioning auth, gateway, or
 shared infrastructure changes. Additional result metadata separates client
 correlation from authoritative server IDs. Error sanitization also covers the
 external gateway boundary. Business permission policy and the public tool
-dispatcher remain in their owning phases.
+dispatcher are separate from the HTTP adapter.
+
+## Labs token verification and permissions
+
+`AccessTokenVerifier(profile).verify(access_token)` is the internal boundary
+that turns an acquired access token into `UserSession`, a profile-bound
+`VerifiedSession[labs_auth.Principal]`. `UserSessionProvider` names the concrete
+application provider interface; the generic interfaces remain usable by
+controlled transport tests. `auth/manager.py` now supplies the concrete
+`SessionManager` implementation using OS storage and automatic refresh.
+
+The released `labs-auth==2.0.0` base package is pinned without FastAPI extras.
+Its verifier/policy/runtime modules were compared with the supplied SDK source
+and provisioning's existing auth configuration before integration. A verifier
+instance is reused per profile so discovery/JWKS caches stay SDK-owned.
+
+| Concern | Existing provisioning / Labs behavior | Local integration |
+| --- | --- | --- |
+| Identity verification | LabsAuth/LabsAuthSettings and SDK token verifier | Same public SDK APIs, not copied JWT or claim parsing |
+| Issuer/audience | Existing REST issuer audience by default | profile.issuer and profile.resource; default resource is the same REST issuer |
+| JWT checks | RS256, access-token typ/use, signature, standard claims, JTI and user-session contract | SDK-owned rules and clock-skew handling retained; expiry comes from the verified principal |
+| Permissions | Exact harmony:read / harmony:write grants through Labs policy | Same grants and helpers; scopes, roles, wildcard strings, and identity type add no implied access |
+| Local login identity | Workstation user flow | SDK require_user rejects client-credentials principals; API-key verification is disabled locally |
+
+`auth/policy.py` checks a permission, filters the canonical 32 declarations, or
+requires all grants for a named tool. These helpers do not register tools or
+invoke REST operations. Future dispatchers must check permissions as well as
+tool visibility. The backend remains authoritative for ownership and access.
+
+Verifier construction performs no network request. `verify` may fetch public
+OIDC/JWKS metadata; tokens and principal claims are not included in errors or
+session representations. Invalid/expired/non-user tokens produce
+`authentication_required`. Verification infrastructure failures produce
+`authentication_unavailable` (503), with no login or mutation retry. The verifier
+stores no credentials on disk and performs no token acquisition or refresh.
+
+The Python SDK excludes interactive OAuth login/code exchange. The narrow OAuth
+adapter supplies those mechanics using the same auth service, leaving token
+verification and permissions in labs-auth.
 
 ## Prerequisite polling
 
@@ -198,6 +235,120 @@ for the standalone request boundary. It does not add a background service.
 `tests/unit/` covers the adapter and polling with controlled HTTPX transports
 and session stubs. No running API, real tokens, reference runtime, or backend
 mutations are involved. CI runs this suite using the existing quality job.
+
+## Browser-login implementation
+
+`BrowserLogin(profile).login()` in `auth/oauth_client.py` is the private,
+explicit browser-login entrypoint. No import, constructor, API request, or MCP
+startup invokes it. CLI setup/login commands call it explicitly.
+
+The profile must supply the existing service registration's public `client_id`,
+approved `scopes` including `openid` and `profile`, REST `resource`, and exact `callback_url`.
+Production defaults intentionally contain no guessed client ID/scopes. There
+is no client secret, manual bearer-token input, or new API audience.
+
+The implementation reads issuer discovery, requires the advertised public
+authorization-code/S256 flow, and accepts login endpoints on that issuer's
+origin. It binds the registered callback before opening the default browser,
+sends independent state/nonce/PKCE values, and exchanges the code once. Both
+authorization and token requests include the configured resource; the token
+request repeats the exact callback URI and supplies the public client ID.
+
+`auth/loopback.py` accepts a single matching GET callback on HTTP loopback and
+checks its path, Host, state, and response issuer when supplied/advertised.
+Duplicate parameters and malformed responses cannot consume the login. The
+default callback is `http://127.0.0.1:8765/callback`; this exact URI must be
+registered. IPv6 loopback is supported; `localhost` binds IPv4 loopback. A fixed
+registered port has a temporary listener lifetime. Bind failure, browser-launch
+failure, denial, timeout (180 seconds by default), and cancellation all close
+the listener. Responses contain fixed text and never echo credentials.
+
+[Authlib](https://github.com/authlib/authlib/tree/v1.9.1) provides the
+transport-independent OAuth helpers and authorization-code ID-token claims
+checks; [joserfc](https://jose.authlib.org/en/guide/jwt/) verifies the RS256 ID
+token signature. These use the existing HTTPX stack rather than a second HTTP
+transport. ID-token checks cover issuer, client audience, expiry/issued-at,
+nonce, authorized party, and access-token hash when present. The access token
+is verified separately by labs-auth using the unchanged REST audience; its
+subject and client must match this login.
+
+`LoginResult` carries the verified session, optional refresh token, and login
+nonce privately in memory, with credentials omitted from representations. It
+is not an output envelope. `BrowserLogin` remains available for a login without
+persistence; `SessionManager.login()` saves the result securely. CLI setup/login
+also verify a read-only account-scoped API request before saving the new session.
+
+## Secure shared workstation session
+
+`auth/store.py` stores tokens together in one OS credential entry, keyed by a
+hash of the complete profile: environment name, endpoints, issuer, resource,
+client ID, scopes, and callback. Changing those settings selects a different
+session. Tokens are never written to config, plugin directories, or a plaintext
+fallback. Backend selection is explicitly macOS Keychain, Windows Credential
+Manager, or Linux Secret Service; environment-selected third-party/null/file
+backends are ignored. Locked, denied, unavailable, or oversized OS-store writes
+fail with a safe error. Platform support still requires native release checks.
+
+`auth/manager.py` keeps session orchestration separate from the existing
+verifier/provider interfaces in `auth/session.py`. Its internal methods are:
+
+- `login()`: explicit browser sign-in followed by verified secure persistence.
+- `save_login(result)`: persist a previously acquired login result after access-token verification.
+- `get_session(profile)`: reread the shared store, verify the token with labs-auth,
+  and refresh when within 60 seconds of expiry and a refresh token is available.
+- `status()`: return safe subject/expiry/permission metadata, refreshing when
+  needed. Metadata/storage outages remain errors. This does not prove online
+  revocation status or provisioning access.
+- `logout()`: delete local credentials and attempt refresh-token revocation
+  when discovery advertises a compatible public-client endpoint. The return
+  value distinguishes local deletion from a failed/unsupported remote attempt.
+
+These methods form the shared core behind the auth commands. `get_session()` and
+`status()` never open a browser. No in-memory token cache bypasses a later
+logout; every new request rereads the store. An already dispatched API request
+may still complete after logout.
+
+Transactions use a native `filelock` lock shared across processes. Lock files
+contain no tokens and are retained to avoid unlink races. Browser consent runs
+outside the lock; refresh rereads the latest credentials while holding it and
+persists rotation before releasing it. Cancellation waits for an in-progress
+credential transaction to settle before releasing the lock. Discovery and the
+refresh exchange share a 30-second time budget, and lock acquisition waits at
+most 40 seconds. OS credential writes finish before unlocking even if a caller
+cancels or an OS approval dialog delays completion.
+
+Before an exchange is sent, the old refresh token is removed from the stored
+record. A successful, verified response restores the current credential pair.
+A crash or uncertain response cannot replay the rotating token; another login
+is required if refresh cannot be completed safely. Discovery failure before
+exchange preserves the unspent token. The implementation makes no automatic
+refresh/revocation retries. Refreshed access tokens must retain the original
+subject and client; returned ID tokens are also validated, including nonce
+when supplied. Scope changes cannot broaden the original grant.
+
+Automatic refresh requires the auth service to issue a refresh token. Enable
+the registered refresh grant and request approved `offline_access` where
+required. The `profile` scope includes the existing user's roles/permission claims
+for regular managed clients. Without refresh access, another explicit login is
+needed at access-token expiry.
+
+After configuring the registered public client:
+
+```bash
+uv run --frozen harmony setup
+uv run --frozen harmony auth status --verify --json
+uv run --frozen harmony auth logout
+```
+
+OS credential access may prompt for user approval/unlock. Later processes using
+the same profile can call `get_session()`/`status()` without another browser
+login. Never print `LoginResult`, stored records, or access tokens. Offline
+session tests use an in-memory backend and controlled HTTP responses; they
+cover rotation, failures, cancellation/logout races, and actual process lock
+exclusion without touching the user's OS credential store or account. Callback,
+signed-token, permission, and auth CLI checks also run offline. Native storage,
+live refresh/revocation, and gateway/API acceptance use the procedure in
+[Authentication](docs/authentication.md#development-acceptance).
 
 ## CI and reference conventions
 

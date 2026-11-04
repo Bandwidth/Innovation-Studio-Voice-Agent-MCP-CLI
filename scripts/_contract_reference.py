@@ -29,11 +29,7 @@ def read_calls(path: Path, constructor: str) -> list[dict[str, Any]]:
 
 
 def capture_workflows(source_dir: Path, interpreter: Path) -> dict[str, Any]:
-    """Load only reference workflow models using that checkout's development env.
-
-    No app is instantiated, no workflow executes, and bytecode writes are
-    disabled. The subprocess isolates provisioning dependencies from the client.
-    """
+    """Capture workflow schemas in a subprocess that isolates provisioning dependencies."""
     code = r"""
 import hashlib
 import json

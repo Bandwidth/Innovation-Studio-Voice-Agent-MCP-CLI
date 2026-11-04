@@ -1,0 +1,188 @@
+# Harmony authentication
+
+Sign in explicitly through the normal Harmony browser flow. The local CLI and
+MCP process share the resulting session through the OS credential store. Users
+do not create API keys, copy tokens, or provide credentials to the model.
+
+## Commands
+
+Run these from the repository root with `uv run --frozen harmony`, or use
+`harmony` directly after activating the project environment.
+
+| Command | Behavior |
+| --- | --- |
+| `harmony setup` | Browser sign-in, token validation, account-scoped API verification, then secure persistence |
+| `harmony auth login` | Same sign-in and verification flow as setup |
+| `harmony auth status` | Verify the saved session, refreshing when needed; never opens a browser |
+| `harmony auth status --verify` | Also check account-scoped provisioning API access |
+| `harmony auth logout` | Remove the local session and attempt compatible server-side refresh-token revocation |
+
+`--profile NAME` and `--json` can appear before or after the command.
+`setup` and `auth login` accept `--timeout SECONDS` for browser sign-in; the
+default is 180 seconds. Progress and diagnostics go to stderr; command results
+go to stdout. JSON mode emits one `OperationResult` envelope.
+
+```bash
+uv run --frozen harmony setup
+uv run --frozen harmony auth status --verify --json
+uv run --frozen harmony --profile local auth login
+uv run --frozen harmony --profile local auth logout
+```
+
+## Public application registration
+
+An operator registers the distributed application once in the existing Harmony
+service. Ordinary users then sign in with their accounts. The application uses:
+
+- A public OAuth client, with no client secret.
+- Authorization code with S256 PKCE.
+- The exact redirect URI `http://127.0.0.1:8765/callback`.
+- Approved scopes including `openid` and `profile`.
+- The refresh-token grant and approved `offline_access` scope when refresh is enabled.
+- The existing provisioning REST resource audience:
+
+```text
+https://auth.labs.bandwidth.com/services/9cbe4266-2685-4367-82bd-902e04ee41f6
+```
+
+The registered client and signed-in user must be allowed `harmony:read` for the
+API verification. `harmony:read` and `harmony:write` are permission claims; they
+are not automatically added as OAuth scopes. No auth-server or provisioning
+audience-check changes are required.
+
+For regular managed user clients, this auth service includes roles and permission
+claims when `profile` is requested. `openid` alone signs the user in but omits
+those claims. If permissions remain empty after requesting `profile`, check the
+user's Harmony service roles and the client's permission restrictions/mappings.
+
+## Developer configuration
+
+The current source defaults contain the production URLs but no guessed client
+ID or scope set. Configure the registered application in the OS-specific
+nonsecret configuration file:
+
+| OS | File |
+| --- | --- |
+| macOS | `~/Library/Application Support/Harmony/config.json` |
+| Windows | `%LOCALAPPDATA%\Harmony\config.json` |
+| Linux | `$XDG_CONFIG_HOME/harmony/config.json`, defaulting to `~/.config/harmony/config.json` |
+
+Create the parent directory if needed. For production:
+
+```json
+{
+  "default_profile": "production",
+  "profiles": {
+    "production": {
+      "client_id": "<registered-public-client-id>",
+      "scopes": ["openid", "profile", "offline_access"],
+      "callback_url": "http://127.0.0.1:8765/callback"
+    }
+  }
+}
+```
+
+Only include scopes approved for that client. If refresh access is not enabled,
+use `openid` and `profile` without `offline_access`; another login is needed after the access
+token expires.
+
+For an auth-enabled local REST stack, add a `local` entry under `profiles`:
+
+```json
+{
+  "client_id": "<registered-public-client-id>",
+  "scopes": ["openid", "profile", "offline_access"],
+  "api_url": "http://localhost:8100",
+  "web_url": "http://localhost:3002",
+  "callback_url": "http://127.0.0.1:8765/callback"
+}
+```
+
+Unspecified issuer/resource settings retain the production auth service and
+existing REST audience. The local API must accept tokens from that issuer.
+Point `api_url` at the REST API origin, not an MCP endpoint. A successful read
+against an auth-bypassed stack does not establish authentication compatibility.
+
+Profile selection is explicit `--profile`, then `HARMONY_PROFILE`, then the
+saved default, then `production`. Unknown profiles fail rather than falling
+back to another account/environment. Configuration is read without rewriting
+it, and credential fields are rejected.
+
+## What setup verifies
+
+Setup binds the registered callback before opening the browser. It checks state
+and PKCE, exchanges the authorization code once, validates the ID token, and
+uses labs-auth to verify the user access token for the existing REST audience.
+
+The existing `ProvisioningClient` then sends `GET /v1/agents?limit=1`, adapting
+the configured API prefix. This route requires `harmony:read` and derives tenant
+scope from the token subject. An empty agent list is a valid success. Returned
+agent records are discarded; output contains only session and verification
+metadata. No agent or other account resource is created or modified.
+
+Only after verification succeeds is the new session saved. A failed sign-in or
+API check leaves an existing saved session unchanged. If secure storage fails,
+the command fails rather than saving credentials to a file.
+
+## Session and output behavior
+
+Native storage uses macOS Keychain, Windows Credential Manager, or Linux Secret
+Service. OS access may require approval or unlocking. Credentials are bound to
+the complete profile, so changes to endpoints, client ID, scopes, or callback
+select a different saved session.
+
+CLI and MCP requests reread the shared session. Refresh starts near access-token
+expiry when a refresh token exists. Cross-process locks protect rotation and
+logout. An uncertain refresh exchange is never replayed; it requires another
+explicit login. An API failure never automatically launches a browser.
+
+`auth status` may fetch public discovery/JWKS metadata, but does not contact the
+provisioning API unless `--verify` is present. `authenticated: true` means the
+saved JWT passed local verification. `api_verified: true` additionally confirms
+the current API read; `null` means no API check was performed. A valid JWT can
+still receive an API rejection, so these fields are reported separately.
+
+Login results include `session_saved`. Logout results report local removal and
+remote revocation separately. Failed remote revocation emits a warning while
+local logout remains successful. Local logout does not clear browser cookies;
+an already dispatched API request may still finish.
+
+No access/refresh tokens, authorization codes, state, PKCE verifiers, or backend
+agent records appear in result envelopes or diagnostics. Do not enable external
+HTTP tracing that records authorization headers or token-exchange bodies.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Successful command |
+| 2 | Invalid invocation or configuration |
+| 3 | Missing/unusable session or unsuccessful login |
+| 4 | Missing Harmony permission or API access denied |
+| 5 | Metadata, credential-store, API, or transport failure |
+| 130 | User interruption |
+
+Argument-parser errors use stderr and exit 2, including in JSON mode. Parsed
+commands return structured errors in JSON mode. Raw exception messages and
+rejected command arguments are not echoed.
+
+## Development acceptance
+
+Use an explicit development account/profile for live acceptance:
+
+1. Run `harmony --profile local setup --json`. Confirm `ok`, `authenticated`,
+   `api_verified`, and `session_saved` are true. Record the subject and expiry.
+2. Start a second terminal process and run
+   `harmony --profile local auth status --verify --json`. Confirm the same subject
+   and API access without another browser login.
+3. With refresh enabled, run status again near/after access-token expiry. Confirm
+   a later expiry and the same subject without a browser. Do not edit stored
+   credentials to simulate expiry.
+4. Run `harmony --profile local auth logout --json`, then status. Confirm the
+   saved session is absent and status exits 3 without opening a browser.
+
+Offline tests cover callback validation/cleanup, signed token checks, exact
+permissions, API 401/403 handling, secure-storage failures, expiry, refresh
+rotation/rejection, cross-process locking, cancellation, and CLI output. These
+use generated test credentials, temporary loopback ports, and an in-memory
+credential backend. They do not open the real browser or modify account data.
+Native OS storage, live refresh/revocation, and the real gateway/API read remain
+separate development acceptance checks.

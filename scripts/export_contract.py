@@ -1,8 +1,4 @@
-"""Export the reviewed facade and reachable REST inputs from development OpenAPI.
-
-Requires the reference checkout and its installed development Python environment
-only while regenerating contracts. The distributed client needs neither.
-"""
+"""Export public tool schemas and their REST bindings from development OpenAPI."""
 
 import argparse
 import hashlib

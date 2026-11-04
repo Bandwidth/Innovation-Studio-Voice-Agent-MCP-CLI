@@ -70,5 +70,4 @@ The schema transformation follows the reference flat input format, including
 required fields, nullable properties, `$defs`, and path/query/body membership.
 It rejects unsupported body-root constraints rather than discarding them.
 Custom backend validators remain authoritative; structural JSON Schema does
-not reproduce every Pydantic/domain rule. Runtime input validation and operation
-handlers belong to later phases.
+not reproduce every Pydantic/domain rule.

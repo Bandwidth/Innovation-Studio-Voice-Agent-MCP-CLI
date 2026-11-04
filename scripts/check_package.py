@@ -47,26 +47,27 @@ def check_package(directory: Path) -> None:
         if any(name.startswith(("markdown/", ".venv/")) for name in archive.namelist()):
             raise ValueError("Wheel contains local planning or environment files")
 
-    # Inspect the source archive without extracting or executing its contents.
     prefix = f"{normalized_name}-{version}/"
     with tarfile.open(source, "r:gz") as archive:
         members = set(archive.getnames())
         required = {
             "README.md",
+            "docs/authentication.md",
             "pyproject.toml",
             "uv.lock",
             "scripts/check_contract.py",
             "scripts/check_package.py",
             "src/harmony_client/contracts/operations.json",
             "src/harmony_client/contracts/provenance.json",
+            "src/harmony_client/cli/commands.py",
+            "src/harmony_client/cli/output.py",
         }
         if not {prefix + name for name in required} <= members:
             raise ValueError("Source archive is missing package/development inputs")
         if any(name.startswith((prefix + "markdown/", prefix + ".venv/")) for name in members):
             raise ValueError("Source archive contains local planning or environment files")
 
-    # -I -S disables cwd/PYTHONPATH and editable .pth startup. Put the wheel
-    # first, then the current environment's locked dependency directories.
+    # -I -S prevents imports from the checkout or editable-install startup hooks.
     dependencies = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
     code = r"""
 import json
@@ -86,11 +87,11 @@ if mode == "contracts":
         raise SystemExit("Loading client contracts imported provisioning runtime modules")
     print("Wheel contracts load independently of the provisioning application.")
 else:
-    sys.argv = ["harmony", mode]
+    sys.argv = ["harmony", *mode.split()]
     runpy.run_module("harmony_client", run_name="__main__")
 """
     with tempfile.TemporaryDirectory(prefix="harmony-package-") as workdir:
-        for mode in ("contracts", "--help", "--version"):
+        for mode in ("contracts", "--help", "--version", "setup --help", "auth --help", "auth status --help"):
             result = subprocess.run(
                 [sys.executable, "-I", "-S", "-B", "-c", code, str(wheel.resolve()), json.dumps(dependencies), mode],
                 cwd=workdir,
@@ -105,8 +106,10 @@ else:
                 )
             if mode == "--version" and result.stdout.strip() != f"harmony {version}":
                 raise ValueError("Packaged CLI version does not match project metadata")
-            if mode == "--help" and "usage: harmony" not in result.stdout:
+            if mode.endswith("--help") and "usage: harmony" not in result.stdout:
                 raise ValueError("Packaged CLI help is missing")
+            if mode == "auth status --help" and "--verify" not in result.stdout:
+                raise ValueError("Packaged auth status help is missing API verification")
     print("Wheel metadata, 32-tool contracts, CLI help/version, and source archive are valid.")
 
 
