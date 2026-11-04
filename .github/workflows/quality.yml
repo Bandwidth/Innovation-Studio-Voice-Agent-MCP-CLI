@@ -52,6 +52,9 @@ jobs:
           uv venv --no-config
           uv pip install --no-config --python .venv/bin/python --default-index https://pypi.org/simple --requirements "$RUNNER_TEMP/public-requirements.txt"
 
+      - name: Check launcher syntax
+        run: sh -n plugins/harmony/bin/harmony
+
       - name: Lint
         run: .venv/bin/ruff check .
 

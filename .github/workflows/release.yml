@@ -141,6 +141,7 @@ jobs:
 
       - name: Check source and contracts
         run: |
+          sh -n plugins/harmony/bin/harmony
           uv run --frozen --no-sync ruff check .
           uv run --frozen --no-sync ruff format --check .
           uv run --frozen --no-sync pyright

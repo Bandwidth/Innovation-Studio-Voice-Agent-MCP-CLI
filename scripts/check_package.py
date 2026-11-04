@@ -84,6 +84,8 @@ def check_package(directory: Path) -> None:
             ".github/workflows/quality.yml",
             ".github/workflows/release.yml",
             "packaging/harmony.spec",
+            "plugins/harmony/bin/harmony",
+            "plugins/harmony/runtime.tsv",
             "src/harmony_client/contracts/operations.json",
             "src/harmony_client/contracts/provenance.json",
             "src/harmony_client/contracts/agent-definition.schema.json",

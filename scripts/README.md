@@ -278,6 +278,58 @@ https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-l
 This follows [GitHub's draft-first release guidance](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 and [cross-run artifact download support](https://github.com/actions/download-artifact/tree/v4#download-artifacts-from-other-workflow-runs-or-repositories).
 
+## Plugin runtime launcher
+
+`plugins/harmony/bin/harmony` runs the downloaded native executable with the
+caller's arguments, working directory, environment and stdin/stdout. It requires
+Linux x86_64 with glibc 2.35 or newer. It does not open a browser or authenticate
+on its own; explicit `setup` and `auth` arguments reach the ordinary native CLI.
+For the stdio server the command is:
+
+```bash
+plugins/harmony/bin/harmony --profile production mcp serve
+```
+
+The launcher uses Linux shell utilities, `flock` from util-linux, and GNU tar.
+Cold installation additionally needs curl, sha256sum, timeout and mktemp. It
+does not require external Python, jq, a compiler, package-registry credentials or
+customer GitHub credentials. The installed plugin does not need to be writable.
+
+`plugins/harmony/runtime.tsv` contains four tab-separated fields per runtime:
+version, target, SHA-256 and HTTPS URL. Only the matching Linux x86_64 row is used;
+duplicate selections or invalid values fail. The URL must match the versioned
+archive in this repository's GitHub Releases. There is no URL/catalog override
+through CLI arguments or environment variables, and no unpinned latest lookup.
+The `unreleased` checksum value deliberately stops before any download. Replace
+it only with the final approved clean build's checksum, updating version and URL
+together when necessary. A local review archive is not an approved release pin.
+
+The same wrapper supports explicit human commands once a release is pinned:
+
+```bash
+plugins/harmony/bin/harmony --profile production setup
+plugins/harmony/bin/harmony --profile production auth status --verify --json
+```
+
+Runtimes live under `${XDG_CACHE_HOME:-$HOME/.cache}/harmony/runtimes/`, keyed by
+version, target and SHA-256. The cache is private to the current user. A bounded
+per-runtime lock serializes installation; its inode remains in place and the lock
+is released before exec, so a running MCP server does not block another launch.
+
+On a cache miss, curl downloads only the pinned HTTPS archive with bounded
+connection/transfer/redirect handling. SHA-256 is checked before GNU tar lists
+and extracts its single versioned runtime directory into private staging.
+The executable and its `_internal` directory are kept together. Installation
+becomes visible by one rename after validation, with a completion marker for the
+pinned checksum. Failed/interrupted work is removed and never executed.
+
+Cache hits use the completed user-owned installation without another download.
+The cache relies on the current account's filesystem permissions; it is not a
+boundary against that same account editing its own executable or launcher.
+Bootstrap diagnostics use stderr. After exec, CLI output/exit codes and MCP
+protocol traffic are the native executable's own. Auth/session/keyring behavior
+and the existing 32 tools are unchanged.
+
 ## Contract maintenance prerequisites
 
 - Use the project's Python 3.13 environment. These reference inputs are needed
