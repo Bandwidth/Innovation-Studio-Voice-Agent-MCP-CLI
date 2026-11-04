@@ -1,0 +1,253 @@
+# Harmony CLI
+
+Use the installed `harmony` command after activating `.venv`, or
+`uv run --frozen --no-sync harmony`. `python -m harmony_client` runs the same
+entry point. Python 3.13 and the locked environment are required for source use.
+See the [README](../README.md) for build and quality-check commands.
+
+## Login and profiles
+
+```bash
+harmony setup
+harmony auth status --verify --json
+harmony --profile local setup
+```
+
+Setup opens the browser and saves the session after API verification. Business
+commands reuse that session and permitted refresh. They do not initiate login or
+accept token flags. See [authentication](authentication.md) for registered client
+settings, endpoints, scopes, permissions, and native credential storage.
+
+Selection is `--profile NAME`, then `HARMONY_PROFILE`, the saved default, and
+finally `production`. Unknown profiles fail. Configuration stays in the
+OS-specific Harmony config file; selecting a profile does not rewrite it.
+`--profile` and `--json` can appear at any command depth:
+
+```bash
+harmony --profile local agents get '<agent-id>' --json
+harmony agents --profile local get '<agent-id>' --json
+harmony agents get '<agent-id>' --profile local --json
+```
+
+## Offline discovery
+
+```bash
+harmony tools list
+harmony tools list --json
+harmony schema create_agent > agent-input.schema.json
+harmony schema add_agent_skill --json
+harmony agents skills add --help
+```
+
+`tools list` reports the local 32-tool catalog, CLI paths, permissions, and
+annotations. This inventory is not filtered by a login and does not establish
+that the account has a listed permission. Runtime authorization remains enforced
+by the shared operations and provisioning API.
+
+`schema TOOL` prints that public tool's bundled input JSON Schema. Its default
+stdout is an exportable JSON Schema document; `--json` wraps it in the ordinary
+result envelope at `data.input_schema`. Discovery and help need no profile,
+credentials, browser, or API request. Private REST bindings are not exposed.
+
+The bundled schema describes operation arguments. `harmony skills schema
+LEAD_QUALIFICATION --json` instead makes an authenticated read of the server's
+current skill configuration fields. Use it to design `integration_config`.
+The server remains authoritative for domain and ownership validation.
+
+## Inputs and omission
+
+Use kebab-case flags for the schema's snake_case fields. For example,
+`knowledge_base_id` becomes `--knowledge-base-id`. Primary IDs shown in help may
+be positional, flags, or JSON fields. Required fields are checked by the shared
+operation schema after the input sources are combined.
+
+```bash
+harmony agents get '<agent-id>' --json
+harmony agents get --agent-id '<agent-id>' --json
+harmony agents get --file get-agent.json --json
+harmony agents update '<agent-id>' --file patch.json --json
+harmony faqs add --knowledge-base-id '<knowledge-base-id>' --file faq.json --json
+```
+
+`--file -` explicitly reads a UTF-8 JSON object from stdin:
+
+```bash
+printf '%s\n' '{"limit":10}' | harmony agents find --file - --json
+```
+
+Files and flags can supply distinct fields. Supplying a field in more than one
+source, including a positional ID and its flag, fails before session/API access
+for the operation. Duplicate JSON keys and nonfinite numbers are rejected.
+No file means an empty argument object; stdin is not consumed implicitly.
+
+Omitted optional fields stay omitted. Booleans support both forms, such as
+`--recording-enabled` / `--no-recording-enabled` and `--reviewed` / `--no-reviewed`.
+Array/object flags take JSON, such as `--skill-ids '[]'`, `--variables '{}'`, or
+`--call-sids '["<call-id>"]'`. Use a JSON document for explicit nulls. Nullable
+enum flags also accept the word `null`, notably `--rating null` to clear feedback.
+A literal string field such as `--name null` remains the string `null`.
+
+An example `patch.json`:
+
+```json
+{
+  "notification_email": null,
+  "recording_enabled": false,
+  "skill_ids": []
+}
+```
+
+Here `false`, null, and the empty list are intentional supplied values. Agent
+skill lists replace the existing list; inspect it before choosing a replacement.
+Variables merge by key. Existing skill/tag update semantics remain in the shared
+operations; see [operation parity](tool-parity.md).
+
+## Create, configure, and activate
+
+First create a knowledge base and save its returned resource ID:
+
+```bash
+harmony knowledge create --name 'Example FAQs' --json
+```
+
+An example primitive `agent.json`, replacing the knowledge-base placeholder with
+the returned UUID:
+
+```json
+{
+  "name": "Example Receptionist",
+  "agent_type": "SCHEDULING",
+  "voice": "bw/jane.wav",
+  "greeting": "Hello, thank you for calling Example Company. How can I help?",
+  "knowledge_base_id": "<knowledge-base-id>",
+  "timezone": "America/New_York",
+  "variables": {
+    "business_name": "Example Company",
+    "business_type": "Home services",
+    "business_description": "Example Company helps customers with home service requests.",
+    "agent_role": "Answer company questions and collect service requests for team follow-up."
+  }
+}
+```
+
+```bash
+harmony agents types --json
+harmony agents create-basic --file agent.json --json
+harmony agents get '<agent-id>' --json
+```
+
+Read the knowledge base and agent until their projected status is ready before
+dependent writes. `agents types` supplies current type/variable metadata.
+`create-basic` accepts primitive agent fields; complete-definition `agents create`
+is not implemented yet.
+
+A minimal `skill.json` for the existing create-and-attach operation:
+
+```json
+{
+  "skill_name": "General Intake",
+  "description": "Collect the caller's name for team follow-up.",
+  "skill_type": "LEAD_QUALIFICATION",
+  "integration_config": {
+    "schema_version": 1,
+    "information_gathering": {
+      "items": [{
+        "key": "21ed3415-940b-4216-80c2-0c6c7f31f052",
+        "type": "full_name",
+        "label": "Caller name",
+        "question": "May I have your full name?",
+        "required": true
+      }]
+    }
+  }
+}
+```
+
+```bash
+harmony agents skills add --agent-id '<agent-id>' --file skill.json --json
+harmony skills get '<skill-id>' --json
+harmony agents get '<agent-id>' --json
+```
+
+For multiple skills, wait for each skill and its agent attachment to project
+before the next addition. Additions to the same agent must be sequential.
+
+An example `faq.json`:
+
+```json
+{"question":"How can I request service?","answer":"Leave your contact details and describe the service needed; our team will follow up."}
+```
+
+```bash
+harmony faqs add --knowledge-base-id '<knowledge-base-id>' --file faq.json --json
+harmony faqs list '<knowledge-base-id>' --limit 100 --json
+harmony agents go-live '<agent-id>' --json
+harmony agents get '<agent-id>' --json
+```
+
+Go-live explicitly allocates a number and requests activation. An optional
+`--area-code 919` asks for an available number in that area. Check the subsequent
+agent read for `ready_for_calls`, readiness blockers, and assigned endpoints.
+`status: ready` alone is resource readiness, not proof that calls can be received.
+The operation does not poll automatically or retry allocation.
+
+The [manual live runners](../tests/live-tests/README.md) exercise creation with
+two qualification skills and 24 website-based FAQs through shared Python and
+CLI interfaces. They retain IDs and stop on failure.
+
+## Reads, consent, and reviews
+
+```bash
+harmony agents find --limit 20 --json
+harmony agents find --tags '[{"key":"team","value":"sales"}]' --json
+harmony calls find --direction inbound --limit 20 --json
+harmony calls inspect '<call-id>' --no-include-events --json
+harmony calls recordings --call-sids '["<call-id>"]' --expires-in 300 --json
+harmony calls analytics --start-date 2026-10-01 --end-date 2026-10-27 --json
+harmony calls feedback set '<call-id>' --rating up --json
+harmony calls feedback set '<call-id>' --rating null --json
+harmony leads reviewed set '<call-id>' --reviewed --json
+harmony leads reviewed set '<call-id>' --no-reviewed --json
+harmony calendars connect google --json
+```
+
+Pagination is explicit: supply the returned `next_cursor` with `--cursor` to fetch
+another page. Search without tags uses ordinary listing. Calendar connect
+returns the existing Harmony browser consent link with
+`requires_browser_authorization`; follow the link to finish provider consent.
+Preparing that link does not mean the calendar is connected. Recording links
+expire and can be requested again.
+
+## Results and failure handling
+
+Stdout contains the result; progress and diagnostics use stderr. `--json` emits
+one `OperationResult` envelope with status, data, known resource/event IDs, step
+results, and pending/unknown indicators. Inspect nested workflow results for the
+underlying backend responses.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Successful read, prepared browser-consent link, or accepted writes; processing may still be pending |
+| 2 | Invalid invocation/configuration/arguments |
+| 3 | Login required or unusable session |
+| 4 | Permission denied |
+| 5 | API, transport, metadata, or credential-store failure without retained successful workflow work |
+| 6 | Partial workflow failure; inspect retained steps |
+| 7 | Incomplete work, deadline, or unknown mutation outcome |
+| 130 | User interruption |
+
+Unknown outcomes take precedence over partial failure; partial failure takes
+precedence over a later validation or permission error. Parser errors use stderr
+and exit 2 even with `--json`. JSON errors after parsing use the result envelope.
+
+Accepted writes do not prove final provisioning or indexing succeeded. A timeout
+or 5xx after a mutation may mean it was accepted. Inspect known IDs and backend
+state before another write. Commands perform no automatic mutation retries or
+rollback. Preserve resource IDs when completing a partially configured agent.
+
+`faqs replace` deletes the old entry and then creates its replacement. If creation
+fails after deletion is accepted, the old FAQ may already be gone; the retained
+step results identify what happened. Replacement is non-atomic. `agents retire`
+with `--phone-number` releases that route before deletion and stops if release
+fails. `agents pause` preserves allocated numbers. These keep existing backend
+and shared-workflow semantics.
