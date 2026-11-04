@@ -69,7 +69,6 @@ async def test_catalog_preserves_all_public_schemas_annotations_and_metadata() -
         assert tool.output_schema is not None
         Draft202012Validator.check_schema(tool.input_schema)
         Draft202012Validator.check_schema(tool.output_schema)
-        assert not set(spec.hidden_parameters) & set(tool.input_schema.get("properties", {}))
 
 
 async def test_list_returns_full_catalog_and_copies_schema_objects() -> None:
@@ -186,7 +185,7 @@ async def test_calls_recheck_the_outbound_session_and_public_schema(kind) -> Non
         else:
             name, args = (
                 "route_calls_to_agent",
-                {"agent_id": AGENT_ID, "endpoint_id": "+15555550100", "processing_config_id": "private-hidden-input"},
+                {"agent_id": AGENT_ID, "endpoint_id": "+15555550100", "server_only_option": "private-hidden-input"},
             )
         result = await adapter.call_tool(context, types.CallToolRequestParams(name=name, arguments=args))
     body = assert_result(result)

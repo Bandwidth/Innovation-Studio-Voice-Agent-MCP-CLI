@@ -87,10 +87,7 @@ class _SchemaBuilder:
 def build_bindings(
     document: dict[str, Any], operations: Iterable[Operation], api_prefix: str = "/v1"
 ) -> dict[str, OperationBinding]:
-    """Flatten selected operations' path, query, and body inputs into closed schemas.
-
-    Bindings retain argument locations; auth and headers stay outside the schema.
-    """
+    """Flatten URL and body fields into closed schemas with fixed parameter locations."""
     paths = document.get("paths", {})
     components = document.get("components", {}).get("schemas", {})
     if not isinstance(paths, dict) or not isinstance(components, dict):

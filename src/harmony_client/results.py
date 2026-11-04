@@ -59,10 +59,7 @@ class ConfigurationError(ClientError):
 
 @dataclass(frozen=True, slots=True)
 class ApiResult:
-    """API data with request correlation and mutation-outcome metadata.
-
-    request_event_id is outbound correlation, separate from the backend's event_id.
-    """
+    """Keep request correlation distinct from response events and mutation outcomes."""
 
     status_code: int
     data: JsonValue
@@ -138,10 +135,7 @@ class OperationStep:
 
 @dataclass(frozen=True, slots=True)
 class OperationResult:
-    """Aggregate progress, resource IDs, and errors across an operation's steps.
-
-    Pending is independent of status: a partial failure can include accepted writes.
-    """
+    """Report step results and pending writes independently of overall status."""
 
     operation: str
     status: ResultStatus

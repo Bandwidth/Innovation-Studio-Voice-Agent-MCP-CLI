@@ -104,10 +104,7 @@ def profile_key(profile: Profile) -> str:
 
 
 class CredentialStore:
-    """Synchronous native-keyring operations, dispatched to a thread by the manager.
-
-    Hold locked(profile) across each read/modify/write transaction, including logout.
-    """
+    """Read and write native credentials under the profile transaction lock."""
 
     def __init__(self, *, backend: PasswordBackend | None = None, lock_directory: Path | None = None) -> None:
         self._backend = backend

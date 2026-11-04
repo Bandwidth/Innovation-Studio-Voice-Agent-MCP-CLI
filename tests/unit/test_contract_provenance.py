@@ -1,5 +1,6 @@
 """Public integrity records retain drift checks without publishing source maps."""
 
+import ast
 import importlib
 import json
 import sys
@@ -36,7 +37,7 @@ def reference(tmp_path, monkeypatch):
     (modules / "catalog.py").write_text("\n".join(declarations))
     facade = [
         f"ToolSpec({spec.name!r}, {spec.description!r}, {spec.category!r}, {spec.required_permissions!r}, "
-        f"operation={spec.operation!r}, workflow={spec.workflow!r}, hidden_parameters={spec.hidden_parameters!r})"
+        f"operation={spec.operation!r}, workflow={spec.workflow!r})"
         for spec in PUBLIC_TOOLS
     ]
     (modules / "facade.py").write_text("\n".join(facade))
@@ -183,3 +184,37 @@ def test_export_command_keeps_maintainer_record_outside_public_output(reference,
     with pytest.raises(SystemExit):
         exporter.main()
     assert {path.name: path.read_bytes() for path in output.iterdir()} == before
+
+
+def test_export_omits_server_only_fields_from_client_bindings(reference):
+    exporter, _, inputs, _, bindings, _, _ = reference
+    original = bindings["activate_agent"]
+    schema = deepcopy(original.input_schema)
+    schema["properties"]["server_only_option"] = {"type": "string"}
+    private_binding = replace(
+        original, input_schema=schema, body_parameters=(*original.body_parameters, "server_only_option")
+    )
+    bindings["activate_agent"] = private_binding
+    facade = inputs[1] / "src/mcp_server/facade.py"
+    tree = ast.parse(facade.read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args and ast.literal_eval(node.args[0]) == "route_calls_to_agent":
+            node.args[1] = ast.Constant("Server configuration details.")
+            node.keywords.append(
+                ast.keyword(
+                    arg="hidden_parameters", value=ast.Tuple(elts=[ast.Constant("server_only_option")], ctx=ast.Load())
+                )
+            )
+    facade.write_text(ast.unparse(tree))
+    payload, public, _ = exporter.build_export(*inputs)
+    result = json.loads(payload)
+    assert "server_only_option" not in payload.decode()
+    assert result["operations"]["activate_agent"]["body_parameters"] == ["endpoint_id"]
+    assert result["tools"]["route_calls_to_agent"]["description"] == original.operation.description
+    assert "hidden_parameters" not in result["tools"]["route_calls_to_agent"]
+    validate_bundle(result, json.loads(public), payload)
+    required = deepcopy(schema)
+    required["required"].append("server_only_option")
+    bindings["activate_agent"] = replace(private_binding, input_schema=required)
+    with pytest.raises(ValueError, match="required API parameter"):
+        exporter.build_export(*inputs)

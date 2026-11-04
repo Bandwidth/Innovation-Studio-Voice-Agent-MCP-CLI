@@ -1,4 +1,4 @@
-"""Load the reviewed private bindings without discovering or exposing new tools."""
+"""Load fixed REST bindings without discovering new tools."""
 
 import re
 from collections.abc import Mapping
@@ -11,10 +11,7 @@ from harmony_client.results import ConfigurationError
 
 
 def load_catalog(*, api_prefix: str = "/v1") -> Mapping[str, OperationBinding]:
-    """Load bundled bindings with the configured API prefix.
-
-    Canonical paths retain FastAPI converters; binding paths use HTTP placeholders.
-    """
+    """Load fixed REST bindings under the configured API prefix."""
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", api_prefix):
         raise ConfigurationError("Invalid provisioning API prefix.")
     bundle = load_contracts()

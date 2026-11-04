@@ -23,7 +23,7 @@ profile's prefix and API origin.
 | `agents.describe_agent_types` | `list_agent_types` | `harmony:read` | `GET /v1/agents/types` | Return supported types and their configuration metadata |
 | `agents.get_agent` | `get_agent` | `harmony:read` | `GET /v1/agents/{agent_id}` | Preserve configuration, multiple skill IDs, routes, readiness, blockers, and projection state |
 | `agents.create_agent` | `create_agent` | `harmony:write` | `POST /v1/agents` | Submit primitive agent fields once; preserve resource/event IDs and pending status |
-| `agents.route_calls_to_agent` | `activate_agent` | `harmony:write` | `POST /v1/agents/{agent_id}/activate` | Send the selected existing endpoint; processing configuration remains backend-owned |
+| `agents.route_calls_to_agent` | `activate_agent` | `harmony:write` | `POST /v1/agents/{agent_id}/activate` | Activate on the selected existing endpoint |
 | `skills.get_skill` | `get_skill` | `harmony:read` | `GET /v1/skills/{skill_id}` | Preserve integration settings, type, tags, projection status, and last event |
 | `skills.describe_skill_configuration` | `get_skill_integration_config_schema` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Preserve server metadata; augment Lead Qualification v1 with a payload schema and compatible example |
 | `skills.add_agent_skill` | `create_and_attach_skill` | `harmony:write` | `POST /v1/agents/{agent_id}/skills` | One backend create-and-attach request; preserve skill and agent IDs and both event IDs |
@@ -257,8 +257,7 @@ the backend's pending event response and do not retry an uncertain mutation.
 `OperationContext` validates a detached copy of the arguments against the public
 tool schema before credential access. The shared HTTP client also validates the
 private REST binding and handles path/query/body serialization. Unknown fields,
-including `processing_config_id`, tenant overrides, arbitrary URLs, and an
-immutable `skill_type` on updates, are rejected at the public boundary.
+including tenant overrides, arbitrary URLs, and an immutable `skill_type` on updates, are rejected at the public boundary.
 
 The reference server checks its request-bound principal before schema validation.
 The standalone package validates public inputs before acquiring credentials and
@@ -266,7 +265,7 @@ forwards opaque access tokens. Permission checks belong to the backend; the
 client does not duplicate the reference server's local authorization layer.
 
 There is no local integration-config merge, skill deduplication by type,
-processing-config lookup, or read/patch substitute for create-and-attach.
+extra routing lookup, or read/patch substitute for create-and-attach.
 Detailed skill configuration, ownership, combined greeting constraints, and
 other domain rules remain server-authoritative.
 

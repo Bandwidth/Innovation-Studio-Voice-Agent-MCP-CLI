@@ -139,7 +139,7 @@ async def test_direct_operation_request_and_response_parity(operation, arguments
         (agents.get_agent, {"agent_id": "not-a-uuid"}),
         (
             agents.route_calls_to_agent,
-            {"agent_id": AGENT_ID, "endpoint_id": "+15555550100", "processing_config_id": "private-internal-config"},
+            {"agent_id": AGENT_ID, "endpoint_id": "+15555550100", "server_only_option": "private-internal-config"},
         ),
         (skills.update_skill, {"skill_id": SKILL_ID, "skill_type": "SCHEDULING"}),
         (skills.add_agent_skill, {**ADD_SKILL, "skill_type": "UNKNOWN"}),
@@ -349,7 +349,7 @@ async def test_arguments_are_snapshotted_before_session_lookup() -> None:
     async with client:
         task = asyncio.create_task(agents.route_calls_to_agent(context, arguments))
         await asyncio.wait_for(sessions.entered.wait(), 1)
-        arguments["processing_config_id"] = "unreviewed-config"
+        arguments["endpoint_id"] = "+15555550200"
         sessions.release.set()
         assert (await task).ok
     assert json.loads(requests[0].content) == {"endpoint_id": "+15555550100"}

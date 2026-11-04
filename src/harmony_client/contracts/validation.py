@@ -41,7 +41,6 @@ def tool_metadata(spec: ToolSpec) -> dict[str, Any]:
         "required_permissions": list(spec.required_permissions),
         "operation": spec.operation,
         "workflow": spec.workflow,
-        "hidden_parameters": list(spec.hidden_parameters),
         "annotations": spec.annotations.as_dict(),
     }
 
@@ -141,8 +140,6 @@ def validate_bundle(bundle: Any, provenance: Any, payload: bytes) -> None:
         } != tool_metadata(spec):
             raise ValueError(f"Public metadata differs from registry for {spec.name}")
         validate_schema(tool.get("input_schema"))
-        if set(spec.hidden_parameters) & set(tool["input_schema"]["properties"]):
-            raise ValueError(f"Hidden parameters leaked into {spec.name}")
     for name, binding in operations.items():
         if not isinstance(binding, dict) or not isinstance(binding.get("operation"), dict):
             raise ValueError("Malformed operation binding")

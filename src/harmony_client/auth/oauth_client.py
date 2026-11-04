@@ -214,10 +214,7 @@ class OAuthClient:
         scopes: tuple[str, ...],
         nonce: str | None,
     ) -> LoginResult:
-        """Exchange once; the caller holds the session lock and persists rotation.
-
-        The old refresh credential must be marked consumed before this call.
-        """
+        """Exchange once under the session lock, after marking the old refresh token consumed."""
         if not metadata.refresh_supported or not self._profile.client_id:
             raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "This session requires another browser sign-in.")
         try:

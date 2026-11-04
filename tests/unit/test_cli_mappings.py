@@ -278,7 +278,7 @@ def test_json_document_and_flags_preserve_null_false_and_empty_lists(monkeypatch
         ["agents", "create"],
         ["skills", "delete", SKILL_ID],
         ["tools", "run", "list_agents"],
-        ["agents", "route", AGENT_ID, "--processing-config-id", SKILL_ID],
+        ["agents", "route", AGENT_ID, "--server-only-option", SKILL_ID],
         ["agents", "get", "--token", "private-token"],
         ["routes", "list", "--limit", "private-number"],
         ["skills", "update", SKILL_ID, "--tags", '{"private-key":NaN}'],

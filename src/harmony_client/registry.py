@@ -10,7 +10,7 @@ ToolCategory = Literal["primitive", "workflow"]
 
 @dataclass(frozen=True, slots=True)
 class ToolAnnotations:
-    """SDK-independent representation of the reference MCP annotations."""
+    """MCP tool behavior annotations."""
 
     read_only_hint: bool
     destructive_hint: bool
@@ -28,7 +28,7 @@ class ToolAnnotations:
 
 @dataclass(frozen=True, slots=True)
 class ToolSpec:
-    """One public MCP capability and its private dispatch target."""
+    """One public MCP capability and its fixed dispatch target."""
 
     name: str
     description: str
@@ -37,7 +37,6 @@ class ToolSpec:
     annotations: ToolAnnotations
     operation: str | None = None
     workflow: str | None = None
-    hidden_parameters: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if (self.operation is None) == (self.workflow is None):
@@ -102,11 +101,10 @@ PUBLIC_TOOLS: tuple[ToolSpec, ...] = (
     ),
     ToolSpec(
         "route_calls_to_agent",
-        "Activate an agent on an existing call route. The change is asynchronous; the server supplies the internal processing configuration.",
+        "Activate an agent on an endpoint so it can handle calls there. This publishes an asynchronous event and returns event_id with pending status.",
         "primitive",
         WRITE,
         operation="activate_agent",
-        hidden_parameters=("processing_config_id",),
         annotations=ToolAnnotations(
             read_only_hint=False,
             destructive_hint=False,

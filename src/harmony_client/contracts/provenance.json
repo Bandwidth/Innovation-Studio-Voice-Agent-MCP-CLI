@@ -53,7 +53,7 @@
     "Custom Pydantic/backend validators are not reproduced by JSON Schema; server validation remains authoritative."
   ],
   "openapi_sha256": "3dfe272066ce8c55ed1fe0a0825e2f1d748114a26e072ccfca8cf71d935e08de",
-  "operations_sha256": "cb86b40e5b865c209f3e55e8311683e3aa55d6a6f723ae3080ddfa2a78354703",
+  "operations_sha256": "5b2339cf0d192d1e5d3cadeb2a0d0f8aa0c0c0ed1d11740b63ce129a54c1f269",
   "public_tools": [
     "add_agent_skill",
     "add_faq",

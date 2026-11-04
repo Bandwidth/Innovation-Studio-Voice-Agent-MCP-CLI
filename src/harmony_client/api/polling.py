@@ -94,10 +94,7 @@ async def wait_for_projection[PrincipalT](
     invocation: Invocation | None = None,
     policy: PollPolicy | None = None,
 ) -> PollResult:
-    """Poll safe GET reads until the state predicate succeeds or the deadline expires.
-
-    Expiry means pending. Retry-After is honored without extending the deadline.
-    """
+    """Poll eligible reads within the deadline; expiry remains pending."""
     selected = policy if policy is not None else PollPolicy()
     loop = asyncio.get_running_loop()
     started = loop.time()
