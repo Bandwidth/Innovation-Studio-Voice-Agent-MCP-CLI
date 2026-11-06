@@ -4,12 +4,16 @@ import hashlib
 import importlib.util
 import json
 import os
+import shutil
 import stat
+import sys
 from pathlib import Path
 
 import pytest
 
 SCRIPT = Path(__file__).parents[2] / "scripts/build_artifacts.py"
+sys.path.insert(0, str(SCRIPT.parent))
+release = importlib.import_module("release_artifacts")
 spec = importlib.util.spec_from_file_location("harmony_archive_build", SCRIPT)
 assert spec is not None and spec.loader is not None
 build = importlib.util.module_from_spec(spec)
@@ -67,6 +71,14 @@ def test_platform_archives_extract_complete_runtime_and_exact_checksum(tmp_path,
         "archive": archive.name,
         "sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
     }
+    reviewed = tmp_path / "reviewed"
+    reviewed.mkdir()
+    assets = (archive, checksum, bundle.with_name(bundle.name + ".build.json"))
+    for path in assets:
+        shutil.copy2(path, reviewed / path.name)
+    assert release.validate_assets(reviewed, "0.1.0", "a" * 40, manifest["sha256"], target=target) == tuple(
+        reviewed / path.name for path in assets
+    )
     assert executable.exists() and not list(tmp_path.glob("harmony-archive-*"))
 
 

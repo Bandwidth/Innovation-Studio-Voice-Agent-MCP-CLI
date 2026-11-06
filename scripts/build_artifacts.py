@@ -26,6 +26,14 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from harmony_client.build_info import stamped_version
 
+NATIVE_TARGETS = ("macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64")
+
+
+def archive_extension(target: str) -> str:
+    if target not in NATIVE_TARGETS:
+        raise ValueError("Select a supported native runtime target.")
+    return ".zip" if target == "windows-x86_64" else ".tar.gz"
+
 
 def target_name(system: str, machine: str) -> str:
     architecture = {"arm64": "arm64", "aarch64": "arm64", "amd64": "x86_64", "x86_64": "x86_64"}.get(machine.lower())
@@ -274,12 +282,9 @@ def check_runtime(bundle: Path, version: str) -> None:
 
 
 def archive_runtime(bundle: Path, version: str, target: str) -> Path:
-    if (
-        target not in {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"}
-        or bundle.name != f"harmony-{version}-{target}"
-    ):
+    if target not in NATIVE_TARGETS or bundle.name != f"harmony-{version}-{target}":
         raise ValueError("The runtime directory must match its version and target.")
-    extension = ".zip" if target == "windows-x86_64" else ".tar.gz"
+    extension = archive_extension(target)
     archive = bundle.with_name(bundle.name + extension)
     checksum = archive.with_name(archive.name + ".sha256")
     manifest = bundle.with_name(bundle.name + ".build.json")
@@ -395,7 +400,7 @@ def main() -> int:
     parser.add_argument("--source-commit", help="Expected full Git commit; CI supplies its checked-out source SHA")
     parser.add_argument(
         "--target",
-        choices=("macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"),
+        choices=NATIVE_TARGETS,
         help="Expected native target",
     )
     parser.add_argument(

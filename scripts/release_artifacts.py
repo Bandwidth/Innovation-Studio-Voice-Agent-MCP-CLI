@@ -1,16 +1,18 @@
-"""Validate reviewed Linux artifacts and explicitly promote them to GitHub Releases."""
+"""Validate native runtime artifacts and explicitly promote reviewed Linux releases."""
 
 import argparse
 import hashlib
 import json
 import re
+import stat
 import subprocess
 import sys
 import tarfile
 from pathlib import Path, PurePosixPath
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
-from build_artifacts import check_public_paths, source_identity, source_version
+from build_artifacts import NATIVE_TARGETS, archive_extension, check_public_paths, source_identity, source_version
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -21,8 +23,8 @@ TARGET = "linux-x86_64"
 
 
 def validate_request(version: str, target: str, source: str, run_id: str, tag: str, digest: str) -> None:
-    if target != TARGET:
-        raise ValueError("Release promotion currently supports only linux-x86_64.")
+    if target not in NATIVE_TARGETS:
+        raise ValueError("Select a supported native runtime target.")
     if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source):
         raise ValueError("Supply the full reviewed source commit.")
     if not re.fullmatch(r"[1-9][0-9]*", run_id):
@@ -49,9 +51,54 @@ def validate_run(run: dict[str, Any], repository: str, branch: str, source: str,
         raise ValueError("The reviewed build belongs to another repository.")
 
 
-def validate_assets(directory: Path, version: str, source: str, digest: str) -> tuple[Path, ...]:
-    stem = f"harmony-{version}-{TARGET}"
-    archive = directory / f"{stem}.tar.gz"
+def check_archive_paths(names: list[str], stem: str) -> None:
+    check_public_paths(names)
+    if len(names) != len(set(names)) or any(
+        PurePosixPath(name).is_absolute()
+        or ".." in PurePosixPath(name).parts
+        or "\\" in name
+        or PurePosixPath(name).parts[:1] != (stem,)
+        for name in names
+    ):
+        raise ValueError("The archive must contain only its versioned runtime directory.")
+
+
+def archived_identity(archive: Path, stem: str, target: str) -> Any:
+    stamp_path = f"{stem}/_internal/harmony_client/_build.json"
+    if archive_extension(target) == ".zip":
+        with ZipFile(archive) as packed:
+            members = packed.infolist()
+            check_archive_paths([member.filename for member in members], stem)
+            if any(
+                stat.S_IFMT(member.external_attr >> 16) not in {0, stat.S_IFREG, stat.S_IFDIR} for member in members
+            ):
+                raise ValueError("Windows ZIP runtimes must not contain symbolic links or special files.")
+            member = packed.getinfo(stamp_path)
+            if (
+                member.is_dir()
+                or stat.S_IFMT(member.external_attr >> 16) not in {0, stat.S_IFREG}
+                or member.file_size > 16384
+            ):
+                raise ValueError("The archived build identity must be a small regular file.")
+            with packed.open(member) as stamp:
+                return json.load(stamp)
+    with tarfile.open(archive, "r:gz") as packed:
+        check_archive_paths([member.name for member in packed.getmembers()], stem)
+        member = packed.getmember(stamp_path)
+        if not member.isfile() or member.size > 16384:
+            raise ValueError("The archived build identity must be a small regular file.")
+        stamp = packed.extractfile(member)
+        if stamp is None:
+            raise ValueError("The archived build identity is unavailable.")
+        with stamp:
+            return json.load(stamp)
+
+
+def validate_assets(
+    directory: Path, version: str, source: str, digest: str, *, target: str = TARGET
+) -> tuple[Path, ...]:
+    stem = f"harmony-{version}-{target}"
+    archive = directory / f"{stem}{archive_extension(target)}"
     checksum = directory / f"{archive.name}.sha256"
     manifest_file = directory / f"{stem}.build.json"
     assets = (archive, checksum, manifest_file)
@@ -63,32 +110,17 @@ def validate_assets(directory: Path, version: str, source: str, digest: str) -> 
     if checksum.read_text(encoding="utf-8") != f"{digest}  {archive.name}\n":
         raise ValueError("The checksum sidecar does not match the approved archive.")
     manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-    identity = {"version": version, "target": TARGET, "source_commit": source, "source_dirty": False}
+    identity = {"version": version, "target": target, "source_commit": source, "source_dirty": False}
     expected = {**identity, "runtime_version": stamped_version(identity), "archive": archive.name, "sha256": digest}
     if not isinstance(manifest, dict) or manifest != expected or manifest.get("source_dirty") is not False:
         raise ValueError("The manifest must identify the clean reviewed source, version, target and archive.")
-    with tarfile.open(archive, "r:gz") as packed:
-        members = packed.getmembers()
-        check_public_paths(member.name for member in members)
-        names = [member.name for member in members]
-        if len(names) != len(set(names)) or any(
-            PurePosixPath(name).is_absolute()
-            or ".." in PurePosixPath(name).parts
-            or PurePosixPath(name).parts[:1] != (stem,)
-            for name in names
-        ):
-            raise ValueError("The archive must contain only its versioned runtime directory.")
-        member = packed.getmember(f"{stem}/_internal/harmony_client/_build.json")
-        if not member.isfile() or member.size > 16384:
-            raise ValueError("The archived build identity must be a small regular file.")
-        stamp = packed.extractfile(member)
-        archived_identity = json.load(stamp) if stamp is not None else None
-        if (
-            not isinstance(archived_identity, dict)
-            or archived_identity != identity
-            or stamped_version(archived_identity) != manifest["runtime_version"]
-        ):
-            raise ValueError("The archived build identity does not match the reviewed manifest.")
+    archived = archived_identity(archive, stem, target)
+    if (
+        not isinstance(archived, dict)
+        or archived != identity
+        or stamped_version(archived) != manifest["runtime_version"]
+    ):
+        raise ValueError("The archived build identity does not match the reviewed manifest.")
     return assets
 
 
@@ -217,7 +249,7 @@ def main() -> int:
             publish=args.publish,
             release_id=args.release_id,
         )
-    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError) as error:
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError, BadZipFile) as error:
         parser.exit(1, f"Release delivery failed: {error}\n")
     print(
         ("Published" if args.publish or args.release_id is not None else "Validated without publishing")

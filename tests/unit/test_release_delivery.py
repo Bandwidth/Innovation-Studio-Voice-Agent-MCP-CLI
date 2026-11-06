@@ -4,11 +4,13 @@ import hashlib
 import importlib
 import io
 import json
+import stat
 import subprocess
 import sys
 import tarfile
 from copy import deepcopy
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile, ZipInfo
 
 import pytest
 
@@ -17,19 +19,25 @@ release = importlib.import_module("release_artifacts")
 SOURCE = "a" * 40
 
 
-def candidate(directory, *, stamp_changes=None):
+def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_files=None):
     directory.mkdir()
-    stem = "harmony-0.1.0-linux-x86_64"
-    identity = {"version": "0.1.0", "target": "linux-x86_64", "source_commit": SOURCE, "source_dirty": False}
-    archive = directory / (stem + ".tar.gz")
-    with tarfile.open(archive, "w:gz") as packed:
-        for name, data in {
-            "harmony": b"runtime fixture",
-            "_internal/harmony_client/_build.json": json.dumps(identity | (stamp_changes or {})).encode(),
-        }.items():
-            member = tarfile.TarInfo(stem + "/" + name)
-            member.size = len(data)
-            packed.addfile(member, io.BytesIO(data))
+    stem = f"harmony-0.1.0-{target}"
+    identity = {"version": "0.1.0", "target": target, "source_commit": SOURCE, "source_dirty": False}
+    archive = directory / (stem + release.archive_extension(target))
+    entries = {
+        "harmony.exe" if target.startswith("windows") else "harmony": b"runtime fixture",
+        "_internal/harmony_client/_build.json": json.dumps(identity | (stamp_changes or {})).encode(),
+    } | (extra_files or {})
+    if target == "windows-x86_64":
+        with ZipFile(archive, "w") as packed:
+            for name, data in entries.items():
+                packed.writestr(stem + "/" + name, data)
+    else:
+        with tarfile.open(archive, "w:gz") as packed:
+            for name, data in entries.items():
+                member = tarfile.TarInfo(stem + "/" + name)
+                member.size = len(data)
+                packed.addfile(member, io.BytesIO(data))
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (directory / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
     (directory / (stem + ".build.json")).write_text(
@@ -163,9 +171,11 @@ def test_request_identifiers_cannot_select_an_unreviewed_release():
         "tag": "v0.1.0",
         "digest": "c" * 64,
     }
-    release.validate_request(**valid)
+    for target in release.NATIVE_TARGETS:
+        release.validate_request(**(valid | {"target": target}))
     for changes in (
         {"target": "all"},
+        {"target": "windows-arm64"},
         {"source": "main"},
         {"run_id": "../42"},
         {"run_id": "0"},
@@ -215,10 +225,56 @@ def test_asset_drift_fails_before_github(delivery):
 
 
 def test_archived_identity_must_match_the_manifest(tmp_path):
-    for index, changes in enumerate(({"source_commit": "b" * 40}, {"target": "linux-arm64"}, {"source_dirty": True})):
-        args = candidate(tmp_path / str(index), stamp_changes=changes)
-        with pytest.raises(ValueError, match="archived build identity"):
-            release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"])
+    for target in release.NATIVE_TARGETS:
+        for index, changes in enumerate(({"source_commit": "b" * 40}, {"target": "unknown"}, {"source_dirty": True})):
+            args = candidate(tmp_path / f"{target}-{index}", target=target, stamp_changes=changes)
+            with pytest.raises(ValueError, match="archived build identity"):
+                release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"], target=target)
+
+
+def test_archive_paths_cannot_escape_or_include_internal_files(tmp_path):
+    for target in ("linux-x86_64", "windows-x86_64"):
+        for index, path in enumerate(
+            ("../outside", "_internal/.env", "_internal/../../outside", "_internal\\unexpected")
+        ):
+            args = candidate(tmp_path / f"{target}-{index}", target=target, extra_files={path: b"unexpected"})
+            with pytest.raises(ValueError):
+                release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"], target=target)
+
+
+def test_windows_archive_rejects_invalid_zip_members_and_format(tmp_path):
+    target = "windows-x86_64"
+    for variant in ("symlink", "stamp-directory", "oversized-stamp", "duplicate", "wrong-root", "not-zip"):
+        args = candidate(tmp_path / variant, target=target)
+        archive = args["directory"] / f"harmony-0.1.0-{target}.zip"
+        with ZipFile(archive) as packed:
+            files = {item.filename: packed.read(item) for item in packed.infolist()}
+        stamp_path = next(path for path in files if path.endswith("_build.json"))
+        stamp = ZipInfo(stamp_path)
+        if variant == "stamp-directory":
+            stamp.external_attr = (stat.S_IFDIR | 0o755) << 16
+        if variant == "oversized-stamp":
+            files[stamp_path] = b" " * 16385
+        with ZipFile(archive, "w") as packed:
+            for name, data in files.items():
+                packed.writestr(stamp if name == stamp_path else name, data)
+            if variant == "symlink":
+                link = ZipInfo("harmony-0.1.0-windows-x86_64/link")
+                link.external_attr = (stat.S_IFLNK | 0o777) << 16
+                packed.writestr(link, "harmony.exe")
+            if variant == "duplicate":
+                with pytest.warns(UserWarning, match="Duplicate name"):
+                    packed.writestr(stamp_path, files[stamp_path])
+            if variant == "wrong-root":
+                packed.writestr("other/runtime", b"unexpected")
+        if variant == "not-zip":
+            archive.write_bytes(b"not a zip archive")
+        args["digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+        archive.with_name(archive.name + ".sha256").write_text(f"{args['digest']}  {archive.name}\n")
+        manifest = next(args["directory"].glob("*.build.json"))
+        manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {"sha256": args["digest"]}))
+        with pytest.raises((ValueError, BadZipFile)):
+            release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"], target=target)
 
 
 def test_wrong_checkout_version_or_dirty_source_never_calls_github(delivery, monkeypatch):

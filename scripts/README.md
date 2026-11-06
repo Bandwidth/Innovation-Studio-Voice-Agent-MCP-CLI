@@ -199,6 +199,19 @@ Shipping the native tar/zip inside the Actions artifact preserves its internal
 permissions/links; uploading a bare directory would lose permissions, as described
 in [upload-artifact's documentation](https://github.com/actions/upload-artifact#permission-loss).
 
+## Native release asset validation
+
+Build and release helpers share the five supported target names and archive
+suffixes. `validate_assets(..., target=...)` checks macOS/Linux tar archives and
+Windows ZIPs against the expected source, target, embedded identity, checksum and
+three-file artifact boundary. ZIP member checks reject duplicate/escaping paths,
+links, special files and invalid identity entries. Existing archive round trips
+also exercise release validation using the builder's real output layout.
+
+The publication CLI/workflow still promotes Linux x86_64 only. Target-aware asset
+validation does not enable multi-platform promotion or establish Windows/Mac
+login, signing or installed-host acceptance.
+
 ## Promoting a reviewed Linux build
 
 The same `release.yml` workflow supports explicit `operation=publish`. This mode
