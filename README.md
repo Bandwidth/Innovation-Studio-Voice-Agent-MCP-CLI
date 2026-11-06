@@ -16,9 +16,10 @@ archive and keep `harmony` (`harmony.exe` on Windows) beside its matching
 The native package includes Python and its runtime dependencies.
 
 On Grok Bot, install and run Harmony on the Bot's computer. A custom local-command
-connection has been tested on Linux x86-64; marketplace installation packaging is
-not yet provided. Build targets and their acceptance limits are described in the
-[build guide](scripts/README.md#native-runtime-build).
+connection has been tested on Linux x86-64. This repository also contains one
+[Harmony plugin](plugins/harmony/README.md) in a multi-plugin layout; its runtime
+release pin and marketplace publication remain pending. Build targets and their
+acceptance limits are described in the [build guide](scripts/README.md#native-runtime-build).
 
 From the installation directory, or with the executable on your PATH:
 

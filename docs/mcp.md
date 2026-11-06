@@ -56,6 +56,25 @@ shutdown prints no CLI result. `--json` is rejected because the transport owns
 stdout. The SDK keeps protocol streams on private descriptors and diverts
 incidental stdout to stderr while serving. Help requires no credentials.
 
+## Packaged Harmony plugin
+
+The repository's root `.cursor-plugin/marketplace.json` contains one Harmony
+entry at `plugins/harmony/`. That plugin's manifest selects its own `mcp.json`,
+which runs `${CURSOR_PLUGIN_ROOT}/bin/harmony` with
+`--profile production mcp serve`. The host expands the installed-root placeholder;
+there are no user-supplied token variables, server URLs or ports to configure.
+
+Follow the [plugin setup guide](../plugins/harmony/README.md) for explicit browser
+sign-in through the installed launcher on the same machine/profile. Refresh tools
+or reconnect after setup. Disable an older manual Harmony entry when using the
+plugin to avoid duplicate registrations. The CLI and MCP share the normal saved
+session; discovery remains permission-filtered and does not initiate login.
+
+The runtime release is not pinned yet, so this packaging is not a published or
+installable marketplace release. The launcher fails before download until its
+approved checksum is configured. Installed-host acceptance and real public
+GitHub delivery still require separate verification.
+
 ## Configure a local host during development
 
 Run setup from this checkout so the host and CLI use the same environment:

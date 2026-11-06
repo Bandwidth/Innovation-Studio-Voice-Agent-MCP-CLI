@@ -1,0 +1,13 @@
+{
+  "name": "harmony-plugins",
+  "owner": {
+    "name": "Bandwidth",
+    "email": "harmony@bandwidth.com"
+  },
+  "plugins": [
+    {
+      "name": "harmony",
+      "source": "plugins/harmony"
+    }
+  ]
+}
