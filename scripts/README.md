@@ -208,9 +208,13 @@ three-file artifact boundary. ZIP member checks reject duplicate/escaping paths,
 links, special files and invalid identity entries. Existing archive round trips
 also exercise release validation using the builder's real output layout.
 
-The publication CLI/workflow still promotes Linux x86_64 only. Target-aware asset
-validation does not enable multi-platform promotion or establish Windows/Mac
-login, signing or installed-host acceptance.
+`validate_asset_set(..., checksums)` validates one complete selected target set.
+The publisher CLI accepts repeatable `--runtime-sha256 TARGET=SHA256` inputs;
+`--archive-sha256` retains the Linux x86_64 form. Both default to read-only
+validation. Every selected target must pass before GitHub mutation. Actual native
+login, signing and installed-host support remain separate acceptance checks.
+The existing workflow's publish job still selects Linux only; multi-platform
+workflow wiring is not yet available.
 
 ## Promoting a reviewed Linux build
 
@@ -298,6 +302,49 @@ https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-l
 
 This follows [GitHub's draft-first release guidance](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 and [cross-run artifact download support](https://github.com/actions/download-artifact/tree/v4#download-artifacts-from-other-workflow-runs-or-repositories).
+
+## Promoting selected platform runtimes
+
+The same helper can validate and publish several runtimes together. Obtain all
+selected artifacts from one successful default-branch build of the same source
+commit/version. Put their files together in a flat directory: exactly one
+archive, its `.sha256` and its `.build.json` per selected target. Windows uses
+`.zip`; macOS/Linux use `.tar.gz`. Extra files, unselected targets and missing
+files fail validation. Keep review notes and other downloads outside this directory.
+
+For example, from the clean checkout of the reviewed source:
+
+```bash
+python scripts/release_artifacts.py \
+  --directory /path/to/reviewed-runtimes \
+  --version 0.1.0 --source-commit FULL_REVIEWED_SHA \
+  --run-id REVIEWED_RUN_ID --tag v0.1.0 \
+  --runtime-sha256 'linux-x86_64=REVIEWED_LINUX_SHA256' \
+  --runtime-sha256 'macos-arm64=REVIEWED_MAC_ARM_SHA256' \
+  --runtime-sha256 'macos-x86_64=REVIEWED_MAC_INTEL_SHA256' \
+  --runtime-sha256 'windows-x86_64=REVIEWED_WINDOWS_SHA256' \
+  --repository OWNER/REPOSITORY --default-branch main
+```
+
+Replace the checksum placeholders with the reviewed 64-character lowercase
+hashes. Select only the platforms intended for this version; Linux ARM64 may be
+added with its own `--runtime-sha256` entry. A selection need not include Linux.
+Duplicate targets and mixing the two checksum flag forms are rejected.
+
+Without `--publish`, this checks the full local set and reads trusted run/tag
+metadata without creating a release. Adding `--publish` creates **one** tag and
+draft release, uploads only the complete validated set, verifies server-side
+asset names/sizes/digests against fingerprints recorded before upload, checks
+the tag and then publishes. Upload failure, asset drift or a moved tag leaves
+the release unpublished. A partially created tag/draft may require maintainer
+inspection; it is not overwritten or automatically retried.
+
+Include all intended native targets in the initial promotion. Do not first
+publish Linux and then try to append other platforms to that version: existing
+tags/releases remain immutable to this helper. Runtime code, browser login,
+permission policy and plugin release pins are unaffected by this command.
+The GitHub Actions publish job still uses the original Linux-only form until
+its multi-platform wiring is added.
 
 ## Plugin runtime launcher
 

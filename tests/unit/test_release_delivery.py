@@ -4,6 +4,7 @@ import hashlib
 import importlib
 import io
 import json
+import shutil
 import stat
 import subprocess
 import sys
@@ -62,6 +63,16 @@ def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_fil
     }
 
 
+def add_runtimes(args, targets):
+    checksums = {release.TARGET: args["digest"]}
+    for target in targets:
+        extra = candidate(args["directory"].parent / target, target=target)
+        checksums[target] = extra["digest"]
+        for path in extra["directory"].iterdir():
+            shutil.copy2(path, args["directory"] / path.name)
+    args.update(digest=None, runtime_checksums=checksums)
+
+
 @pytest.fixture
 def delivery(tmp_path, monkeypatch):
     args = candidate(tmp_path / "candidate")
@@ -86,6 +97,9 @@ def delivery(tmp_path, monkeypatch):
         "wrong_digest": False,
         "tag_moved": False,
         "wrong_release_tag": False,
+        "missing_asset": False,
+        "extra_asset": False,
+        "upload_file_drift": False,
     }
 
     def github(path, *, payload=None, missing_ok=False, method="POST"):
@@ -99,19 +113,24 @@ def delivery(tmp_path, monkeypatch):
             assert payload["draft"] is True and payload["target_commitish"] == SOURCE
             return {"id": 7}
         if path.endswith("/releases/7") and payload is None:
+            assets = [
+                {
+                    "name": path.name,
+                    "size": path.stat().st_size,
+                    "state": "uploaded",
+                    "digest": "sha256:"
+                    + ("bad" if state["wrong_digest"] else hashlib.sha256(path.read_bytes()).hexdigest()),
+                }
+                for path in args["directory"].iterdir()
+            ]
+            if state["missing_asset"]:
+                assets.pop()
+            if state["extra_asset"]:
+                assets.append({"name": "unreviewed.zip", "size": 1, "state": "uploaded", "digest": "sha256:bad"})
             return {
                 "draft": True,
                 "tag_name": "v0.2.0" if state["wrong_release_tag"] else args["tag"],
-                "assets": [
-                    {
-                        "name": path.name,
-                        "size": path.stat().st_size,
-                        "state": "uploaded",
-                        "digest": "sha256:"
-                        + ("bad" if state["wrong_digest"] else hashlib.sha256(path.read_bytes()).hexdigest()),
-                    }
-                    for path in args["directory"].iterdir()
-                ],
+                "assets": assets,
             }
         if path.endswith("/git/ref/tags/v0.1.0"):
             return {"object": {"type": "commit", "sha": "b" * 40 if state["tag_moved"] else SOURCE}}
@@ -123,6 +142,8 @@ def delivery(tmp_path, monkeypatch):
         state["uploads"].append(arguments)
         if state["upload_error"]:
             raise subprocess.CalledProcessError(1, arguments)
+        if state["upload_file_drift"]:
+            next(args["directory"].glob("*.tar.gz")).write_bytes(b"changed after validation")
         return subprocess.CompletedProcess(arguments, 0)
 
     monkeypatch.setattr(release, "github", github)
@@ -137,29 +158,158 @@ def mutations(state):
 def test_default_delivery_is_read_only(delivery):
     args, state = delivery
     state["existing"] = "never-match"
-    assets = release.deliver(**args)
-    assert len(assets) == 3 and not mutations(state) and not state["uploads"]
+    for mode in ("legacy", "mixed", "windows"):
+        if mode == "mixed":
+            add_runtimes(args, ("macos-arm64", "windows-x86_64"))
+        elif mode == "windows":
+            checksum = args["runtime_checksums"]["windows-x86_64"]
+            for path in args["directory"].iterdir():
+                if "windows-x86_64" not in path.name:
+                    path.unlink()
+            args["runtime_checksums"] = {"windows-x86_64": checksum}
+        assets = release.deliver(**args)
+        assert len(assets) == (9 if mode == "mixed" else 3) and not mutations(state) and not state["uploads"]
 
 
 def test_promotion_uploads_exact_assets_before_publishing(delivery):
     args, state = delivery
     state["existing"] = "never-match"
-    assets = release.deliver(**args, publish=True)
-    writes = mutations(state)
-    assert writes[0][1] == {"ref": "refs/tags/v0.1.0", "sha": SOURCE}
-    assert writes[1][1]["draft"] is True
-    assert writes[-1][1] == {"draft": False, "make_latest": "true"} and writes[-1][2] == "PATCH"
-    assert state["uploads"] == [
-        [
-            "gh",
-            "release",
-            "upload",
-            "v0.1.0",
-            "--repo",
-            "example/harmony",
-            *(str(path.resolve()) for path in assets),
+    for mixed in (False, True):
+        state["calls"].clear()
+        state["uploads"].clear()
+        if mixed:
+            add_runtimes(args, [target for target in release.NATIVE_TARGETS if target != release.TARGET])
+        assets = release.deliver(**args, publish=True)
+        assert len(assets) == (15 if mixed else 3)
+        writes = mutations(state)
+        assert len(writes) == 3
+        assert writes[0][1] == {"ref": "refs/tags/v0.1.0", "sha": SOURCE}
+        assert writes[1][1]["draft"] is True
+        assert writes[-1][1] == {"draft": False, "make_latest": "true"} and writes[-1][2] == "PATCH"
+        assert state["uploads"] == [
+            [
+                "gh",
+                "release",
+                "upload",
+                "v0.1.0",
+                "--repo",
+                "example/harmony",
+                *(str(path.resolve()) for path in assets),
+            ]
         ]
+        checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+        for target, digest in checksums.items():
+            assert str(digest) in writes[1][1]["body"] and target in writes[1][1]["body"]
+
+
+def test_mixed_asset_set_is_complete_and_valid_before_github(delivery):
+    args, state = delivery
+    add_runtimes(args, ("windows-x86_64",))
+    directory = args["directory"]
+    originals = {path: path.read_bytes() for path in directory.iterdir()}
+    checksums = args["runtime_checksums"].copy()
+    manifest = directory / "harmony-0.1.0-windows-x86_64.build.json"
+    for variant in ("checksum", "missing", "extra", "source", "target", "empty", "unknown", "mixed-input"):
+        for path in directory.iterdir():
+            path.unlink()
+        for path, data in originals.items():
+            path.write_bytes(data)
+        selected = checksums.copy()
+        changes = {}
+        if variant == "checksum":
+            selected["windows-x86_64"] = "b" * 64
+        elif variant == "missing":
+            manifest.unlink()
+        elif variant == "extra":
+            (directory / "unselected.tar.gz").write_bytes(b"unexpected")
+        elif variant in {"source", "target"}:
+            field = "source_commit" if variant == "source" else "target"
+            manifest.write_text(json.dumps(json.loads(manifest.read_text()) | {field: "unreviewed"}))
+        elif variant == "empty":
+            selected = {}
+        elif variant == "unknown":
+            selected["windows-arm64"] = "c" * 64
+        else:
+            changes["digest"] = checksums[release.TARGET]
+        with pytest.raises(ValueError):
+            release.deliver(**(args | {"runtime_checksums": selected} | changes), publish=True)
+        assert not state["calls"] and not state["uploads"]
+
+
+def test_cli_accepts_legacy_and_explicit_runtime_checksums(delivery, monkeypatch, capsys):
+    args, state = delivery
+    base = [
+        "release_artifacts.py",
+        "--directory",
+        str(args["directory"]),
+        "--version",
+        "0.1.0",
+        "--source-commit",
+        SOURCE,
+        "--run-id",
+        "42",
+        "--tag",
+        "v0.1.0",
+        "--repository",
+        "example/harmony",
+        "--default-branch",
+        "main",
     ]
+    monkeypatch.setattr(sys, "argv", base + ["--archive-sha256", args["digest"]])
+    assert release.main() == 0
+    assert capsys.readouterr().out.startswith("Validated without publishing:")
+    add_runtimes(args, ("macos-arm64", "windows-x86_64"))
+    selection = [
+        part
+        for target, digest in args["runtime_checksums"].items()
+        for part in ("--runtime-sha256", f"{target}={digest}")
+    ]
+    monkeypatch.setattr(sys, "argv", base + selection)
+    assert release.main() == 0
+    output = capsys.readouterr().out
+    for path in args["directory"].iterdir():
+        assert path.name in output
+    assert not mutations(state) and not state["uploads"]
+    monkeypatch.setattr(sys, "argv", base + selection + ["--release-id", "7"])
+    assert release.main() == 0
+    assert capsys.readouterr().out.startswith("Published:")
+    assert mutations(state) == [("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")]
+    assert not state["uploads"]
+
+
+def test_cli_rejects_ambiguous_or_invalid_runtime_selection(delivery, monkeypatch, capsys):
+    args, state = delivery
+    base = [
+        "release_artifacts.py",
+        "--directory",
+        str(args["directory"]),
+        "--version",
+        "0.1.0",
+        "--source-commit",
+        SOURCE,
+        "--run-id",
+        "42",
+        "--tag",
+        "v0.1.0",
+        "--repository",
+        "example/harmony",
+        "--default-branch",
+        "main",
+    ]
+    valid = f"linux-x86_64={args['digest']}"
+    for selection in (
+        [],
+        ["--archive-sha256", args["digest"], "--runtime-sha256", valid],
+        ["--runtime-sha256", valid, "--runtime-sha256", valid],
+        ["--runtime-sha256", "missing-separator"],
+        ["--runtime-sha256", "windows-arm64=" + "c" * 64],
+        ["--runtime-sha256", "windows-x86_64=invalid"],
+    ):
+        monkeypatch.setattr(sys, "argv", base + selection)
+        with pytest.raises(SystemExit) as error:
+            release.main()
+        assert error.value.code in {1, 2}
+        assert capsys.readouterr().err and not state["calls"] and not state["uploads"]
 
 
 def test_request_identifiers_cannot_select_an_unreviewed_release():
@@ -290,6 +440,7 @@ def test_wrong_checkout_version_or_dirty_source_never_calls_github(delivery, mon
 
 def test_untrusted_run_or_existing_tag_release_never_mutates(delivery):
     args, state = delivery
+    add_runtimes(args, ("windows-x86_64",))
     baseline = deepcopy(state["run"])
     for changes in (
         {"id": 43},
@@ -315,14 +466,27 @@ def test_untrusted_run_or_existing_tag_release_never_mutates(delivery):
 
 def test_upload_failure_or_post_upload_drift_never_publishes(delivery):
     args, state = delivery
+    add_runtimes(args, ("macos-arm64", "windows-x86_64"))
     state["existing"] = "never-match"
-    for failure in ("upload_error", "wrong_digest", "tag_moved", "wrong_release_tag"):
+    originals = {path: path.read_bytes() for path in args["directory"].iterdir()}
+    for failure in (
+        "upload_error",
+        "wrong_digest",
+        "tag_moved",
+        "wrong_release_tag",
+        "missing_asset",
+        "extra_asset",
+        "upload_file_drift",
+    ):
         state["calls"].clear()
+        state["uploads"].clear()
         state[failure] = True
         with pytest.raises((ValueError, subprocess.CalledProcessError)):
             release.deliver(**args, publish=True)
         assert mutations(state)[-1][1]["draft"] is True
         state[failure] = False
+        for path, data in originals.items():
+            path.write_bytes(data)
 
 
 def test_github_adapter_uses_patch_and_only_accepts_404_as_absent(monkeypatch):
@@ -351,14 +515,21 @@ def test_github_adapter_uses_patch_and_only_accepts_404_as_absent(monkeypatch):
 
 def test_action_created_draft_is_verified_without_another_upload(delivery):
     args, state = delivery
-    assets = release.deliver(**args, release_id=7)
-    assert len(assets) == 3 and not state["uploads"]
-    assert mutations(state) == [("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")]
+    for targets in ((), ("macos-arm64", "windows-x86_64")):
+        state["calls"].clear()
+        if targets:
+            add_runtimes(args, targets)
+        assets = release.deliver(**args, release_id=7)
+        assert len(assets) == (9 if targets else 3) and not state["uploads"]
+        assert mutations(state) == [
+            ("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")
+        ]
 
 
 def test_action_created_draft_drift_never_publishes(delivery):
     args, state = delivery
-    for failure in ("wrong_digest", "tag_moved", "wrong_release_tag"):
+    add_runtimes(args, ("macos-arm64", "windows-x86_64"))
+    for failure in ("wrong_digest", "tag_moved", "wrong_release_tag", "missing_asset", "extra_asset"):
         state["calls"].clear()
         state[failure] = True
         with pytest.raises(ValueError):

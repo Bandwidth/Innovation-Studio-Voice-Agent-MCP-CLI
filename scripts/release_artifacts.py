@@ -1,4 +1,4 @@
-"""Validate native runtime artifacts and explicitly promote reviewed Linux releases."""
+"""Validate and explicitly publish a reviewed set of native runtime artifacts."""
 
 import argparse
 import hashlib
@@ -8,6 +8,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -31,7 +32,7 @@ def validate_request(version: str, target: str, source: str, run_id: str, tag: s
         raise ValueError("Supply a positive reviewed build run ID.")
     if tag != f"v{version}":
         raise ValueError("The release tag must be v followed by the project version.")
-    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("Supply the reviewed archive's SHA-256 checksum.")
 
 
@@ -94,16 +95,17 @@ def archived_identity(archive: Path, stem: str, target: str) -> Any:
             return json.load(stamp)
 
 
-def validate_assets(
-    directory: Path, version: str, source: str, digest: str, *, target: str = TARGET
-) -> tuple[Path, ...]:
+def runtime_assets(directory: Path, version: str, target: str) -> tuple[Path, Path, Path]:
     stem = f"harmony-{version}-{target}"
     archive = directory / f"{stem}{archive_extension(target)}"
-    checksum = directory / f"{archive.name}.sha256"
-    manifest_file = directory / f"{stem}.build.json"
-    assets = (archive, checksum, manifest_file)
-    if set(directory.iterdir()) != set(assets) or any(path.is_symlink() or not path.is_file() for path in assets):
-        raise ValueError("The candidate directory must contain exactly the archive, checksum and build manifest.")
+    return archive, directory / f"{archive.name}.sha256", directory / f"{stem}.build.json"
+
+
+def validate_runtime_assets(
+    assets: tuple[Path, Path, Path], version: str, source: str, digest: str, target: str
+) -> None:
+    archive, checksum, manifest_file = assets
+    stem = f"harmony-{version}-{target}"
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
             raise ValueError("The archive differs from the owner-approved checksum.")
@@ -121,7 +123,26 @@ def validate_assets(
         or stamped_version(archived) != manifest["runtime_version"]
     ):
         raise ValueError("The archived build identity does not match the reviewed manifest.")
+
+
+def validate_asset_set(directory: Path, version: str, source: str, checksums: Mapping[str, str]) -> tuple[Path, ...]:
+    if not checksums or set(checksums) - set(NATIVE_TARGETS):
+        raise ValueError("Select a nonempty set of supported native runtime targets.")
+    selected = {target: runtime_assets(directory, version, target) for target in NATIVE_TARGETS if target in checksums}
+    assets = tuple(path for paths in selected.values() for path in paths)
+    if set(directory.iterdir()) != set(assets) or any(path.is_symlink() or not path.is_file() for path in assets):
+        raise ValueError(
+            "The candidate directory must contain exactly the selected archives, checksums and build manifests."
+        )
+    for target, paths in selected.items():
+        validate_runtime_assets(paths, version, source, checksums[target], target)
     return assets
+
+
+def validate_assets(
+    directory: Path, version: str, source: str, digest: str, *, target: str = TARGET
+) -> tuple[Path, ...]:
+    return validate_asset_set(directory, version, source, {target: digest})
 
 
 def github(path: str, *, payload: dict[str, Any] | None = None, missing_ok: bool = False, method: str = "POST") -> Any:
@@ -143,18 +164,17 @@ def github(path: str, *, payload: dict[str, Any] | None = None, missing_ok: bool
     return json.loads(result.stdout)
 
 
-def publish_verified_release(assets: tuple[Path, ...], prefix: str, source: str, tag: str, release_id: int) -> None:
+def publish_verified_release(
+    expected: Mapping[str, tuple[int, str]], prefix: str, source: str, tag: str, release_id: int
+) -> None:
     uploaded = github(f"{prefix}/releases/{release_id}")
-    expected = {
-        path.name: (path.stat().st_size, "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()) for path in assets
-    }
     actual = {
         item["name"]: (item["size"], item.get("digest"))
         for item in uploaded["assets"]
         if item.get("state") == "uploaded"
     }
     if (
-        len(uploaded["assets"]) != len(assets)
+        len(uploaded["assets"]) != len(expected)
         or actual != expected
         or uploaded.get("draft") is not True
         or uploaded.get("tag_name") != tag
@@ -172,27 +192,45 @@ def deliver(
     source: str,
     run_id: str,
     tag: str,
-    digest: str,
+    digest: str | None,
     repository: str,
     branch: str,
     *,
     publish: bool = False,
     release_id: int | None = None,
+    runtime_checksums: Mapping[str, str] | None = None,
 ) -> tuple[Path, ...]:
     if release_id is not None and (publish or release_id <= 0):
         raise ValueError("Supply a positive draft release ID without --publish.")
-    validate_request(version, TARGET, source, run_id, tag, digest)
+    if runtime_checksums is None:
+        if digest is None:
+            raise ValueError("Supply a reviewed archive checksum or an explicit runtime checksum set.")
+        checksums = {TARGET: digest}
+    else:
+        if digest is not None:
+            raise ValueError("Choose the Linux archive checksum or the runtime checksum set, not both.")
+        checksums = dict(runtime_checksums)
+    if not checksums:
+        raise ValueError("Select at least one reviewed native runtime.")
+    for target, checksum in checksums.items():
+        validate_request(version, target, source, run_id, tag, checksum)
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*", repository):
         raise ValueError("Supply the GitHub owner/repository name.")
     source_version(PROJECT_ROOT, version)
     if source_identity(PROJECT_ROOT, source) != (source, False):
         raise ValueError("Release validation requires an unchanged checkout of the reviewed source.")
-    assets = validate_assets(directory, version, source, digest)
+    assets = validate_asset_set(directory, version, source, checksums)
+    expected = {
+        path.name: (path.stat().st_size, "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()) for path in assets
+    }
+    for target, checksum in checksums.items():
+        if expected[runtime_assets(directory, version, target)[0].name][1] != "sha256:" + checksum:
+            raise ValueError("An archive changed after validation; nothing was published.")
     prefix = f"repos/{repository}"
     run = github(f"{prefix}/actions/runs/{run_id}")
     validate_run(run, repository, branch, source, run_id)
     if release_id is not None:
-        publish_verified_release(assets, prefix, source, tag, release_id)
+        publish_verified_release(expected, prefix, source, tag, release_id)
         return assets
     for path in (f"{prefix}/releases/tags/{tag}", f"{prefix}/git/ref/tags/{tag}"):
         if github(path, missing_ok=True) is not None:
@@ -208,7 +246,12 @@ def deliver(
             "name": f"Harmony {version}",
             "draft": True,
             "prerelease": False,
-            "body": f"Linux x86_64 runtime.\n\nSource: `{source}`\nBuild run: {run_id}\nArchive SHA-256: `{digest}`",
+            "body": f"Native runtimes.\n\nSource: `{source}`\nBuild run: {run_id}\n\nArchive SHA-256:\n"
+            + "\n".join(
+                f"- `{runtime_assets(directory, version, target)[0].name}`: `{checksums[target]}`"
+                for target in NATIVE_TARGETS
+                if target in checksums
+            ),
         },
     )
     subprocess.run(
@@ -216,7 +259,7 @@ def deliver(
         check=True,
         timeout=300,
     )
-    publish_verified_release(assets, prefix, source, tag, release["id"])
+    publish_verified_release(expected, prefix, source, tag, release["id"])
     return assets
 
 
@@ -227,7 +270,14 @@ def main() -> int:
     parser.add_argument("--source-commit", required=True)
     parser.add_argument("--run-id", required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--archive-sha256", required=True)
+    selection = parser.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--archive-sha256", help="Reviewed Linux x86_64 archive SHA-256")
+    selection.add_argument(
+        "--runtime-sha256",
+        action="append",
+        metavar="TARGET=SHA256",
+        help="Reviewed runtime checksum; repeat for each selected target",
+    )
     parser.add_argument("--repository", required=True)
     parser.add_argument("--default-branch", required=True)
     mode = parser.add_mutually_exclusive_group()
@@ -236,6 +286,14 @@ def main() -> int:
     )
     mode.add_argument("--release-id", type=int, help="Verify an existing draft release and publish it")
     args = parser.parse_args()
+    checksums = None
+    if args.runtime_sha256 is not None:
+        checksums = {}
+        for entry in args.runtime_sha256:
+            target, separator, digest = entry.partition("=")
+            if not separator or target in checksums:
+                parser.error("Each runtime checksum requires a unique TARGET=SHA256 entry.")
+            checksums[target] = digest
     try:
         assets = deliver(
             args.directory,
@@ -248,6 +306,7 @@ def main() -> int:
             args.default_branch,
             publish=args.publish,
             release_id=args.release_id,
+            runtime_checksums=checksums,
         )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError, BadZipFile) as error:
         parser.exit(1, f"Release delivery failed: {error}\n")
