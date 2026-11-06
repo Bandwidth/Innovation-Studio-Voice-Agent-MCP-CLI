@@ -36,6 +36,34 @@ def validate_request(version: str, target: str, source: str, run_id: str, tag: s
         raise ValueError("Supply the reviewed archive's SHA-256 checksum.")
 
 
+def workflow_checksums(legacy: str, runtime_json: str, targets: list[str]) -> dict[str, str]:
+    if legacy and runtime_json:
+        raise ValueError("Choose archive_sha256 or runtime_sha256, not both.")
+    if legacy:
+        if targets != [TARGET]:
+            raise ValueError("archive_sha256 is supported only for the Linux x86_64 selection.")
+        return {TARGET: legacy}
+
+    def unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Runtime checksum targets must be unique.")
+            result[key] = value
+        return result
+
+    checksums = json.loads(runtime_json, object_pairs_hook=unique_fields)
+    if (
+        not isinstance(checksums, dict)
+        or not checksums
+        or set(checksums) != set(targets)
+        or any(target not in NATIVE_TARGETS for target in targets)
+        or not all(isinstance(value, str) for value in checksums.values())
+    ):
+        raise ValueError("runtime_sha256 must map every selected target to its reviewed checksum.")
+    return {target: checksums[target] for target in targets}
+
+
 def validate_run(run: dict[str, Any], repository: str, branch: str, source: str, run_id: str) -> None:
     expected = {
         "id": int(run_id),

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Build review artifacts or publish an already reviewed Linux build
+        description: Build review artifacts or publish a reviewed native runtime set
         required: true
         type: choice
         default: build
@@ -23,6 +23,10 @@ on:
         description: Publish only - owner-approved Linux archive SHA-256
         required: false
         type: string
+      runtime_sha256:
+        description: Publish only - JSON target-to-SHA256 map matching target selection; alternative to archive_sha256
+        required: false
+        type: string
       version:
         description: Expected pyproject.toml version (no leading v)
         required: true
@@ -38,6 +42,7 @@ on:
           - windows-x86_64
           - linux-x86_64
           - linux-arm64
+          - desktop
           - all
 
 permissions:
@@ -55,6 +60,8 @@ jobs:
     outputs:
       version: ${{ steps.request.outputs.version }}
       matrix: ${{ steps.request.outputs.matrix }}
+      checksums: ${{ steps.request.outputs.checksums }}
+      artifact_pattern: ${{ steps.request.outputs.artifact_pattern }}
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -77,6 +84,7 @@ jobs:
           REVIEW_RUN_ID: ${{ inputs.review_run_id }}
           RELEASE_TAG: ${{ inputs.tag }}
           ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+          RUNTIME_SHA256: ${{ inputs.runtime_sha256 }}
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
           python - <<'PY'
@@ -88,16 +96,9 @@ jobs:
           if os.environ["SOURCE_REF"] != "refs/heads/" + os.environ["DEFAULT_BRANCH"]:
               raise SystemExit("Runtime builds must be dispatched from the default branch.")
           sys.path.insert(0, "scripts")
-          from build_artifacts import source_version
+          from build_artifacts import NATIVE_TARGETS, source_version
 
           version = source_version(Path.cwd(), os.environ["RELEASE_VERSION"])
-          if os.environ["RELEASE_OPERATION"] == "publish":
-              from release_artifacts import validate_request
-
-              validate_request(
-                  version, os.environ["RELEASE_TARGET"], os.environ["SOURCE_COMMIT"],
-                  os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"], os.environ["ARCHIVE_SHA256"],
-              )
           targets = [
               {"target": "macos-arm64", "runner": "macos-15", "architecture": "arm64"},
               {"target": "macos-x86_64", "runner": "macos-15-intel", "architecture": "x64"},
@@ -105,13 +106,40 @@ jobs:
               {"target": "linux-x86_64", "runner": "ubuntu-22.04", "architecture": "x64"},
               {"target": "linux-arm64", "runner": "ubuntu-22.04-arm", "architecture": "arm64"},
           ]
+          if {item["target"] for item in targets} != set(NATIVE_TARGETS):
+              raise SystemExit("The hosted matrix must match the supported native targets.")
           requested = os.environ["RELEASE_TARGET"]
-          selected = targets if requested == "all" else [item for item in targets if item["target"] == requested]
+          selected = [
+              item for item in targets
+              if requested == "all"
+              or (requested == "desktop" and item["target"] != "linux-arm64")
+              or item["target"] == requested
+          ]
           if not selected:
               raise SystemExit("Select a supported native build target.")
+          names = [item["target"] for item in selected]
+          checksums = {}
+          if os.environ["RELEASE_OPERATION"] == "publish":
+              from release_artifacts import validate_request, workflow_checksums
+
+              try:
+                  checksums = workflow_checksums(
+                      os.environ["ARCHIVE_SHA256"], os.environ["RUNTIME_SHA256"], names,
+                  )
+                  for target, digest in checksums.items():
+                      validate_request(
+                          version, target, os.environ["SOURCE_COMMIT"],
+                          os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"], digest,
+                      )
+              except ValueError as error:
+                  raise SystemExit(str(error)) from None
+          selector = names[0] if len(names) == 1 else "@(" + "|".join(names) + ")"
+          pattern = f"harmony-{version}-{selector}-{os.environ['SOURCE_COMMIT']}"
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write(f"version={version}\n")
               output.write("matrix=" + json.dumps({"include": selected}) + "\n")
+              output.write("checksums=" + json.dumps(checksums, separators=(",", ":")) + "\n")
+              output.write(f"artifact_pattern={pattern}\n")
           PY
 
   quality:
@@ -228,8 +256,13 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Record native verification scope
+        shell: bash
+        run: |
+          echo 'Native archive and offline CLI/MCP checks passed. No distribution signing/notarization is configured; macOS uses ad-hoc signing. Browser login, native credential storage and installed-host acceptance require separate checks on each claimed platform.' >> "$GITHUB_STEP_SUMMARY"
+
   publish:
-    name: Promote reviewed Linux runtime
+    name: Promote reviewed native runtimes
     if: inputs.operation == 'publish'
     needs: prepare
     runs-on: ubuntu-24.04
@@ -245,7 +278,7 @@ jobs:
       SOURCE_COMMIT: ${{ github.sha }}
       REVIEW_RUN_ID: ${{ inputs.review_run_id }}
       RELEASE_TAG: ${{ inputs.tag }}
-      ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+      RUNTIME_CHECKSUMS: ${{ needs.prepare.outputs.checksums }}
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -257,26 +290,51 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Download only the reviewed Linux artifact
+      - name: Download the selected reviewed runtime artifacts
         uses: actions/download-artifact@v4
         with:
-          name: harmony-${{ needs.prepare.outputs.version }}-linux-x86_64-${{ github.sha }}
+          pattern: ${{ needs.prepare.outputs.artifact_pattern }}
+          merge-multiple: true
           path: ${{ runner.temp }}/reviewed-runtime
           run-id: ${{ inputs.review_run_id }}
           github-token: ${{ github.token }}
 
       - name: Validate the exact reviewed files
+        id: candidate
         shell: bash
         run: |
-          python scripts/release_artifacts.py \
-            --directory "$RUNNER_TEMP/reviewed-runtime" \
-            --version "$RELEASE_VERSION" \
-            --source-commit "$SOURCE_COMMIT" \
-            --run-id "$REVIEW_RUN_ID" \
-            --tag "$RELEASE_TAG" \
-            --archive-sha256 "$ARCHIVE_SHA256" \
-            --repository "$RELEASE_REPOSITORY" \
-            --default-branch "$DEFAULT_BRANCH"
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import main, runtime_assets
+
+          directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
+          version = os.environ["RELEASE_VERSION"]
+          checksums = json.loads(os.environ["RUNTIME_CHECKSUMS"])
+          sys.argv = [
+              "release_artifacts.py",
+              "--directory", str(directory),
+              "--version", version,
+              "--source-commit", os.environ["SOURCE_COMMIT"],
+              "--run-id", os.environ["REVIEW_RUN_ID"],
+              "--tag", os.environ["RELEASE_TAG"],
+              "--repository", os.environ["RELEASE_REPOSITORY"],
+              "--default-branch", os.environ["DEFAULT_BRANCH"],
+          ]
+          for target, digest in checksums.items():
+              sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
+          status = main()
+          if status:
+              raise SystemExit(status)
+          assets = [str(path.resolve()) for target in checksums for path in runtime_assets(directory, version, target)]
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              output.write("files<<HARMONY_RELEASE_FILES\n" + "\n".join(assets) + "\nHARMONY_RELEASE_FILES\n")
+          raise SystemExit(0)
+          PY
 
       - name: Create the reviewed release tag
         shell: bash
@@ -294,10 +352,7 @@ jobs:
           name: Harmony ${{ needs.prepare.outputs.version }}
           draft: true
           prerelease: false
-          files: |
-            ${{ runner.temp }}/reviewed-runtime/harmony-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz
-            ${{ runner.temp }}/reviewed-runtime/harmony-${{ needs.prepare.outputs.version }}-linux-x86_64.tar.gz.sha256
-            ${{ runner.temp }}/reviewed-runtime/harmony-${{ needs.prepare.outputs.version }}-linux-x86_64.build.json
+          files: ${{ steps.candidate.outputs.files }}
           fail_on_unmatched_files: true
           overwrite_files: false
 
@@ -306,13 +361,30 @@ jobs:
           RELEASE_ID: ${{ steps.release.outputs.id }}
         shell: bash
         run: |
-          python scripts/release_artifacts.py \
-            --directory "$RUNNER_TEMP/reviewed-runtime" \
-            --version "$RELEASE_VERSION" \
-            --source-commit "$SOURCE_COMMIT" \
-            --run-id "$REVIEW_RUN_ID" \
-            --tag "$RELEASE_TAG" \
-            --archive-sha256 "$ARCHIVE_SHA256" \
-            --repository "$RELEASE_REPOSITORY" \
-            --default-branch "$DEFAULT_BRANCH" \
-            --release-id "$RELEASE_ID"
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import main, runtime_assets
+
+          directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
+          version = os.environ["RELEASE_VERSION"]
+          checksums = json.loads(os.environ["RUNTIME_CHECKSUMS"])
+          sys.argv = [
+              "release_artifacts.py",
+              "--directory", str(directory),
+              "--version", version,
+              "--source-commit", os.environ["SOURCE_COMMIT"],
+              "--run-id", os.environ["REVIEW_RUN_ID"],
+              "--tag", os.environ["RELEASE_TAG"],
+              "--repository", os.environ["RELEASE_REPOSITORY"],
+              "--default-branch", os.environ["DEFAULT_BRANCH"],
+          ]
+          for target, digest in checksums.items():
+              sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
+          sys.argv.extend(["--release-id", os.environ["RELEASE_ID"]])
+          raise SystemExit(main())
+          PY

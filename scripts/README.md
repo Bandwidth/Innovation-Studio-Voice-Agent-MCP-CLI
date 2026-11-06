@@ -162,8 +162,9 @@ are resolved by pip/uv; the full project lock remains authoritative for releases
 `release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from the
 repository's default branch with `operation=build` (the default), a `version`
 matching `pyproject.toml` and a target (default `linux-x86_64`, optional
-`linux-arm64`, `macos-arm64`,
-`macos-x86_64`, `windows-x86_64`, or `all`).
+`linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `desktop`, or
+`all`). `desktop` selects both Mac architectures, Windows x86_64 and Linux
+x86_64. `all` also includes Linux arm64.
 It rejects other source refs/version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
 
@@ -171,7 +172,7 @@ The workflow installs the frozen runtime/development graph from public PyPI.
 Dependency sync and wheel/source builds require no repository/organization
 registry secrets. Its default-branch restriction and artifact handling remain
 in place. Build mode never publishes a release. A separate explicit promotion
-mode reuses an already reviewed Linux build without running the builders again.
+mode reuses the reviewed selected runtime set without running the builders again.
 
 A hosted Ubuntu job runs the full frozen-lock lint/format/types/contracts/tests
 and wheel/source checks before native builds. The selected hosted target uses:
@@ -213,14 +214,15 @@ The publisher CLI accepts repeatable `--runtime-sha256 TARGET=SHA256` inputs;
 `--archive-sha256` retains the Linux x86_64 form. Both default to read-only
 validation. Every selected target must pass before GitHub mutation. Actual native
 login, signing and installed-host support remain separate acceptance checks.
-The existing workflow's publish job still selects Linux only; multi-platform
-workflow wiring is not yet available.
+The workflow accepts the same selection through its `target` input and a
+`runtime_sha256` JSON map; the legacy Linux `archive_sha256` input still works.
 
 ## Promoting a reviewed Linux build
 
-The same `release.yml` workflow supports explicit `operation=publish`. This mode
-uses only the Linux x86_64 archive, its checksum sidecar and build manifest from
-an earlier successful default-branch build in the same repository. It does not
+The existing Linux publish command remains supported. The same `release.yml`
+workflow now also accepts one target, `desktop` or `all` with reviewed checksums
+for that exact selection. It downloads only matching native artifacts from an
+earlier successful default-branch build in the same repository. It does not
 rebuild or upload wheel/source packages. The default remains `operation=build`.
 Only the promotion job receives `contents: write` and `actions: read`; other jobs
 retain read-only contents permission. It uses the built-in workflow token, not
@@ -235,17 +237,17 @@ After the code is merged, prepare the release while the repository is still priv
    archive SHA-256 from that exact set. Review artifacts expire after seven days.
 3. Dispatch the same workflow on the same default-branch commit with
    `operation=publish`, that version/target, `review_run_id`, the unused tag
-   `vVERSION`, and `archive_sha256` set to the reviewed checksum. If the default
+   `vVERSION`, and `archive_sha256` set to the reviewed Linux checksum (or use
+   `runtime_sha256` for the complete selected target set). If the default
    branch has advanced, build/review a new candidate; source mismatches fail.
-4. Promotion downloads the single named artifact from that run. It checks the
-   successful trusted workflow, clean source identity, version/target, closed
-   three-file allowlist, archive checksum, sidecar and embedded/manifest identity.
-   The workflow creates the reviewed source tag, then `softprops/action-gh-release`
-   creates a draft release and uploads only those three files. The helper verifies
-   GitHub's
-   asset names, sizes, SHA-256 digests, release tag and source commit before
-   publishing the draft with `--release-id`. Existing tags/releases are never
-   overwritten.
+4. Promotion downloads the selected named native artifacts from that run into
+   one directory. It checks the successful trusted workflow, clean source
+   identity, version/targets, exact three-files-per-target boundary, checksums,
+   sidecars and embedded/manifest identities. The workflow creates the reviewed
+   source tag, then `softprops/action-gh-release` creates a draft release and
+   uploads the exact validated file list. The helper verifies GitHub's asset
+   names, sizes, SHA-256 digests, release tag and source commit before publishing
+   the draft with `--release-id`. Existing tags/releases are never overwritten.
 
 Publish the private release before merging a checksum-pin change: promotion
 requires the default branch to still identify the reviewed build commit. After
@@ -343,8 +345,64 @@ Include all intended native targets in the initial promotion. Do not first
 publish Linux and then try to append other platforms to that version: existing
 tags/releases remain immutable to this helper. Runtime code, browser login,
 permission policy and plugin release pins are unaffected by this command.
-The GitHub Actions publish job still uses the original Linux-only form until
-its multi-platform wiring is added.
+The GitHub Actions publish job supports the same selected-set operation through
+its validated JSON input, described below.
+
+## Multi-platform workflow inputs
+
+After merging the workflow, build the four desktop runtimes from the default
+branch using the existing action:
+
+```bash
+gh workflow run release.yml --ref main \
+  -f operation=build -f version=0.1.0 -f target=desktop
+```
+
+Review that run's exact archives/checksums/manifests. Prepare a local checksum
+file outside the candidate asset directory, replacing every placeholder with the
+reviewed lowercase SHA-256:
+
+```json
+{
+  "macos-arm64": "REVIEWED_MAC_ARM_SHA256",
+  "macos-x86_64": "REVIEWED_MAC_INTEL_SHA256",
+  "windows-x86_64": "REVIEWED_WINDOWS_SHA256",
+  "linux-x86_64": "REVIEWED_LINUX_SHA256"
+}
+```
+
+Publish from the same default-branch commit:
+
+```bash
+gh workflow run release.yml --ref main \
+  -f operation=publish -f version=0.1.0 -f target=desktop \
+  -f review_run_id=REVIEWED_RUN_ID -f tag=v0.1.0 \
+  -F runtime_sha256=@/path/to/reviewed-checksums.json
+```
+
+For `target=all`, include Linux arm64 too. For a single target, include only its
+key. The map must match the selection exactly: duplicates, missing/extra targets,
+non-string/invalid hashes, and combining both checksum inputs fail before
+artifact download. Linux-only callers may still use `archive_sha256` instead.
+
+The preparation step derives an exact-name or selected-target extglob pattern
+containing the version/source SHA. The existing `download-artifact@v4` action
+uses that pattern and `merge-multiple: true` to download only those native
+artifacts from `review_run_id`. Its [implementation uses Minimatch](https://github.com/actions/download-artifact/blob/v4/src/download-artifact.ts)
+and its [documented merge option](https://github.com/actions/download-artifact/tree/v4#download-multiple-filtered-artifacts-to-the-same-directory)
+produces the flat asset directory required by the publisher. Missing or unexpected
+files still fail the publisher's complete-set check before any release mutation.
+Input values are passed through environment variables and Python argument lists,
+not interpolated into executable shell text. Existing read/write job permissions,
+source/run validation and immutable-release behavior are unchanged.
+
+The native job summary explicitly reports verification scope. No distribution
+signing or notarization mechanism is configured; macOS builds remain ad-hoc signed.
+Automated archive/CLI/MCP checks do not prove real browser login, native keyring
+access or installed-host behavior. Retain the existing Linux/Mac ARM acceptance
+records and validate new claimed platform/package combinations on actual machines.
+Signing integration awaits the organization's existing identity/process; no new
+signing credentials, shared security resources or auth grants are introduced here.
 
 ## Plugin runtime launcher
 

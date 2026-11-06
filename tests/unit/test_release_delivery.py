@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import textwrap
 from copy import deepcopy
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile, ZipInfo
@@ -64,13 +65,20 @@ def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_fil
 
 
 def add_runtimes(args, targets):
-    checksums = {release.TARGET: args["digest"]}
+    checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]}).copy()
     for target in targets:
         extra = candidate(args["directory"].parent / target, target=target)
         checksums[target] = extra["digest"]
         for path in extra["directory"].iterdir():
             shutil.copy2(path, args["directory"] / path.name)
     args.update(digest=None, runtime_checksums=checksums)
+
+
+def workflow_python(step):
+    workflow = Path(__file__).parents[2] / ".github/workflows/release.yml"
+    body = workflow.read_text().split(f"      - name: {step}\n", 1)[1]
+    body = body.split("          python - <<'PY'\n", 1)[1].split("\n          PY", 1)[0]
+    return compile(textwrap.dedent(body), str(workflow), "exec")
 
 
 @pytest.fixture
@@ -541,3 +549,141 @@ def test_action_created_draft_drift_never_publishes(delivery):
         with pytest.raises(ValueError, match="positive draft release ID"):
             release.deliver(**args, **changes)
         assert not state["calls"]
+
+
+def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkeypatch, capsys):
+    args, state = delivery
+    args["directory"] = args["directory"].rename(args["directory"].with_name("reviewed-runtime"))
+    monkeypatch.chdir(Path(__file__).parents[2])
+    monkeypatch.setattr(sys, "argv", sys.argv.copy())
+    environment = {
+        "SOURCE_REF": "refs/heads/main",
+        "DEFAULT_BRANCH": "main",
+        "RELEASE_VERSION": "0.1.0",
+        "RELEASE_OPERATION": "publish",
+        "REVIEW_RUN_ID": "42",
+        "RELEASE_TAG": "v0.1.0",
+        "SOURCE_COMMIT": SOURCE,
+        "RELEASE_REPOSITORY": "example/harmony",
+        "RUNNER_TEMP": str(args["directory"].parent),
+    }
+    state["existing"] = "never-match"
+    prepare = workflow_python("Validate trusted source and version")
+    validate = workflow_python("Validate the exact reviewed files")
+    publish = workflow_python("Verify uploaded assets and publish")
+    desktop = {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"}
+    for selection, targets in (
+        ("linux-x86_64", {release.TARGET}),
+        ("desktop", desktop),
+        ("all", set(release.NATIVE_TARGETS)),
+    ):
+        state["calls"].clear()
+        state["uploads"].clear()
+        existing = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+        additions = targets - set(existing)
+        if additions:
+            add_runtimes(args, sorted(additions))
+        checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+        output = args["directory"].parent / f"outputs-{selection}"
+        for name, value in (
+            environment
+            | {
+                "RELEASE_TARGET": selection,
+                "GITHUB_OUTPUT": str(output),
+                "ARCHIVE_SHA256": args["digest"] if selection == release.TARGET else "",
+                "RUNTIME_SHA256": "" if selection == release.TARGET else json.dumps(checksums),
+            }
+        ).items():
+            monkeypatch.setenv(name, value)
+        exec(prepare, {})
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        matrix = json.loads(outputs["matrix"])["include"]
+        assert {row["target"] for row in matrix} == targets
+        assert all(row["architecture"] == ("arm64" if row["target"].endswith("arm64") else "x64") for row in matrix)
+        assert json.loads(outputs["checksums"]) == checksums and not state["calls"]
+        pattern = outputs["artifact_pattern"]
+        assert pattern.startswith("harmony-0.1.0-") and pattern.endswith(SOURCE) and "*" not in pattern
+        assert all(target in pattern for target in targets)
+        if selection == "desktop":
+            assert "linux-arm64" not in pattern
+        monkeypatch.setenv("RUNTIME_CHECKSUMS", outputs["checksums"])
+        with pytest.raises(SystemExit) as exited:
+            exec(validate, {})
+        assert exited.value.code == 0 and capsys.readouterr().out.startswith("Validated without publishing:")
+        assert not mutations(state) and not state["uploads"]
+        emitted = output.read_text().split("files<<HARMONY_RELEASE_FILES\n", 1)[1]
+        files = emitted.split("\nHARMONY_RELEASE_FILES", 1)[0].splitlines()
+        assert len(files) == 3 * len(targets)
+        assert set(files) == {str(path.resolve()) for path in args["directory"].iterdir()}
+        monkeypatch.setenv("RELEASE_ID", "7")
+        with pytest.raises(SystemExit) as exited:
+            exec(publish, {})
+        assert exited.value.code == 0 and capsys.readouterr().out.startswith("Published:")
+        assert not state["uploads"]
+        assert mutations(state) == [
+            ("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")
+        ]
+
+
+def test_workflow_rejects_invalid_publication_and_prepares_builds(tmp_path, monkeypatch):
+    monkeypatch.chdir(Path(__file__).parents[2])
+    prepare = workflow_python("Validate trusted source and version")
+    targets = [target for target in release.NATIVE_TARGETS if target != "linux-arm64"]
+    checksums = dict.fromkeys(targets, "c" * 64)
+    environment = {
+        "SOURCE_REF": "refs/heads/main",
+        "DEFAULT_BRANCH": "main",
+        "RELEASE_VERSION": "0.1.0",
+        "RELEASE_TARGET": "desktop",
+        "RELEASE_OPERATION": "publish",
+        "REVIEW_RUN_ID": "42",
+        "RELEASE_TAG": "v0.1.0",
+        "SOURCE_COMMIT": SOURCE,
+        "ARCHIVE_SHA256": "",
+        "RUNTIME_SHA256": json.dumps(checksums),
+    }
+    duplicate = json.dumps(checksums)[:-1] + ', "macos-arm64": "' + "c" * 64 + '"}'
+    changes = (
+        {"SOURCE_REF": "refs/heads/feature"},
+        {"RELEASE_VERSION": "0.2.0"},
+        {"RELEASE_TARGET": "windows-arm64"},
+        {"RUNTIME_SHA256": ""},
+        {"RUNTIME_SHA256": "[]"},
+        {"RUNTIME_SHA256": "{"},
+        {"RUNTIME_SHA256": duplicate},
+        {"RUNTIME_SHA256": json.dumps({release.TARGET: "c" * 64})},
+        {"RUNTIME_SHA256": json.dumps(checksums | {"linux-arm64": "c" * 64})},
+        {"RUNTIME_SHA256": json.dumps(checksums | {"windows-x86_64": "wrong"})},
+        {"RUNTIME_SHA256": json.dumps(checksums | {"windows-x86_64": 1})},
+        {"ARCHIVE_SHA256": "c" * 64},
+        {"ARCHIVE_SHA256": "c" * 64, "RUNTIME_SHA256": "", "RELEASE_TARGET": "windows-x86_64"},
+        {"REVIEW_RUN_ID": "0"},
+        {"SOURCE_COMMIT": "main"},
+        {"RELEASE_TAG": "v0.2.0"},
+    )
+    for index, change in enumerate(changes):
+        output = tmp_path / str(index)
+        with monkeypatch.context() as context:
+            for name, value in (environment | change | {"GITHUB_OUTPUT": str(output)}).items():
+                context.setenv(name, value)
+            with pytest.raises((SystemExit, ValueError)):
+                exec(prepare, {})
+        assert not output.exists()
+    for selection in (*release.NATIVE_TARGETS, "desktop", "all"):
+        output = tmp_path / selection
+        for name, value in (
+            environment
+            | {
+                "RELEASE_OPERATION": "build",
+                "RELEASE_TARGET": selection,
+                "ARCHIVE_SHA256": "",
+                "RUNTIME_SHA256": "",
+                "GITHUB_OUTPUT": str(output),
+            }
+        ).items():
+            monkeypatch.setenv(name, value)
+        exec(prepare, {})
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert json.loads(outputs["checksums"]) == {}
+        count = len(json.loads(outputs["matrix"])["include"])
+        assert count == (4 if selection == "desktop" else 5 if selection == "all" else 1)
