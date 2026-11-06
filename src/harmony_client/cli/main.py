@@ -68,7 +68,7 @@ def _build_parser() -> _Parser:
     schema = commands.add_parser(
         "schema", parents=[common], help="Print a bundled public input JSON Schema without signing in"
     )
-    schema.add_argument("tool", metavar="TOOL", help="Public operation name, such as create_agent")
+    schema.add_argument("tool", metavar="TOOL", help="Public operation name or agent-definition")
     schema.set_defaults(discovery="schema")
     mcp = commands.add_parser("mcp", parents=[profiles], help="Run the local MCP server")
     mcp.set_defaults(help_parser=mcp)
@@ -98,6 +98,21 @@ def _build_parser() -> _Parser:
                 )
             else:
                 branches[prefix] = child.add_subparsers(dest=f"subcommand_{len(prefix)}")
+    validate = branches[("agents",)].add_parser(
+        "validate", parents=[common], help="Validate a complete agent definition without creating resources"
+    )
+    validate.add_argument("--file", required=True, metavar="PATH", help="Definition JSON; use '-' to read stdin")
+    validate.add_argument(
+        "--online",
+        action="store_true",
+        help="Also check permissions, references, and skill configs through read-only APIs",
+    )
+    validate.set_defaults(definition_validation=True)
+    create = branches[("agents",)].add_parser(
+        "create", parents=[common], help="Create a complete configuration from an agent definition"
+    )
+    create.add_argument("--file", required=True, metavar="PATH", help="Definition JSON; use '-' to read stdin")
+    create.set_defaults(operation="create_agent", definition_creation=True)
     return parser
 
 
@@ -179,6 +194,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         not hasattr(args, "operation")
         and not hasattr(args, "discovery")
         and not hasattr(args, "mcp_serve")
+        and not hasattr(args, "definition_validation")
         and args.command != "setup"
         and (args.command != "auth" or args.auth_command is None)
     ):
@@ -187,9 +203,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     mcp_mode = getattr(args, "mcp_serve", False)
     if mcp_mode and getattr(args, "json", False):
         parser.error("MCP stdio cannot use CLI JSON output.")
-    operation = (
-        getattr(args, "operation", None) or getattr(args, "discovery", None) or ("mcp serve" if mcp_mode else None)
-    )
+    operation = getattr(args, "operation", None) or getattr(args, "discovery", None)
+    if operation is None and mcp_mode:
+        operation = "mcp serve"
+    elif operation is None and getattr(args, "definition_validation", False):
+        operation = "agents validate"
     if operation is None:
         operation = "setup" if args.command == "setup" else f"auth {args.auth_command}"
     spec = PUBLIC_TOOLS_BY_NAME.get(operation)
@@ -201,6 +219,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             profile = load_profile(getattr(args, "profile", None))
             asyncio.run(serve(profile))
             return 0
+        elif hasattr(args, "definition_validation"):
+            from harmony_client.cli.commands import DefinitionCommands
+            from harmony_client.cli.input import load_arguments
+
+            document = load_arguments(args.file)
+            result = DefinitionCommands.validate(document)
+            if args.online:
+                profile = load_profile(getattr(args, "profile", None))
+                result = asyncio.run(DefinitionCommands(profile).preflight(document))
         elif hasattr(args, "discovery"):
             from harmony_client.cli.commands import DiscoveryCommands
 
@@ -250,6 +277,8 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         from harmony_client.cli.input import load_arguments, merge_arguments
 
         arguments = load_arguments(getattr(args, "file", None))
+        if getattr(args, "definition_creation", False):
+            return await OperationCommands(profile, progress=progress).run("create_agent", {"definition": arguments})
         supplied = [
             (name, getattr(args, f"argument_{name}"))
             for name in args.operation_fields
@@ -259,6 +288,10 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         if positional is not None and hasattr(args, f"positional_{positional}"):
             supplied.append((positional, getattr(args, f"positional_{positional}")))
         arguments = merge_arguments(arguments, supplied)
+        if args.operation == "create_agent" and "definition" in arguments:
+            raise ClientError(
+                ErrorCode.INVALID_ARGUMENTS, "Use 'harmony agents create --file PATH' for complete definitions."
+            )
         return await OperationCommands(profile, progress=progress).run(args.operation, arguments)
 
     command = "setup" if args.command == "setup" else args.auth_command

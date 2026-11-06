@@ -30,6 +30,10 @@ the same 32 operations over local stdio, with permission-filtered discovery and
 structured results. Complete-definition creation and marketplace packages remain
 planned. Outbound API traffic uses HTTPS to Harmony.
 
+Complete-agent documents can be checked with `harmony agents validate --file`
+and optional `--online` preflight. The [definition guide](docs/agent-definition.md)
+documents new/existing resources, examples, permissions, and the submission boundary.
+
 Discovery is available offline through `harmony tools list` and
 `harmony schema TOOL`. See the [CLI guide](docs/cli.md) for all command mappings,
 input examples, profiles, readiness, and failure semantics. The
@@ -60,7 +64,7 @@ Run `harmony <group> --help` or `harmony <group> <command> --help` for syntax.
 
 | Group | Commands |
 | --- | --- |
-| `agents` | `types`, `get`, `create-basic`, `find`, `update`, `route`, `go-live`, `pause`, `retire`, `skills add` |
+| `agents` | `types`, `get`, `create-basic`, `create`, `validate`, `find`, `update`, `route`, `go-live`, `pause`, `retire`, `skills add` |
 | `skills` | `get`, `schema`, `find`, `update` |
 | `knowledge` | `create`, `get`, `find` |
 | `faqs` | `list`, `add`, `replace`, `remove` |
@@ -92,7 +96,9 @@ clear a rating. Omitted fields stay omitted rather than inheriting parser defaul
 
 Creation returns accepted work; number allocation is the separate explicit
 `agents go-live` command. `agents create-basic` takes the primitive agent fields;
-complete-definition `agents create` is not available yet. Commands do not
+`agents create --file examples/jenny.json` configures an agent, ordered new/existing
+skills, and an optional knowledge base with FAQs. See [Agent definitions](docs/agent-definition.md)
+for validation, progress, and partial-failure follow-up. Commands do not
 initiate a login automatically: use `harmony setup` first.
 
 ## Development setup

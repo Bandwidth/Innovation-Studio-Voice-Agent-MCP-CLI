@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from types import TracebackType
@@ -36,6 +36,7 @@ class Invocation:
 
     event_id: UUID = field(default_factory=_new_event_id)
     request_id: str | None = None
+    progress: Callable[[str], Awaitable[None]] | None = field(default=None, repr=False)
     _mutations: int = field(default=0, init=False, repr=False)
 
     def __post_init__(self) -> None:

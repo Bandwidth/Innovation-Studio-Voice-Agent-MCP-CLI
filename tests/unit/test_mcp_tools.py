@@ -16,7 +16,7 @@ from mcp.server.context import ServerRequestContext
 
 from harmony_client.auth.session import VerifiedSession
 from harmony_client.cli.commands import _HANDLERS
-from harmony_client.contracts import load_contracts
+from harmony_client.contracts.agent_definition import public_input_schema
 from harmony_client.mcp.server import MCPRuntime, create_server
 from harmony_client.mcp.tools import MCPTools, tool_result
 from harmony_client.operations import OPERATION_HANDLERS
@@ -62,11 +62,10 @@ async def test_catalog_preserves_all_public_schemas_annotations_and_metadata() -
     async with client:
         result = await MCPTools().list_tools(context, None)
     assert len(result.tools) == 32 and result.next_cursor is None and sessions.calls == 1
-    schemas = load_contracts()["tools"]
     assert {tool.name for tool in result.tools} == set(PUBLIC_TOOLS_BY_NAME)
     for tool in result.tools:
         spec = PUBLIC_TOOLS_BY_NAME[tool.name]
-        assert tool.input_schema == schemas[tool.name]["input_schema"]
+        assert tool.input_schema == public_input_schema(tool.name)
         assert tool.description == spec.description and tool.annotations is not None
         assert tool.annotations.model_dump(by_alias=True, exclude_none=True) == spec.annotations.as_dict()
         assert tool.meta == {

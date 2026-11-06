@@ -37,6 +37,12 @@ workflow. Source files are read without writing bytecode.
 REST bindings, plus read-only skill-config preflight. Private bindings are not
 additional public MCP tools. Only referenced component definitions are bundled.
 
+The exporter also derives `agent-definition.schema.json` from the reviewed agent,
+skill, knowledge-base, and FAQ constraints. It strips conflicting attachment IDs
+and adds the versioned new/reference document structure. Contract checks compare
+this local schema with the same derivation without changing the REST bundle or
+its source provenance. Package checks validate its inclusion and both examples.
+
 `provenance.json` records the supplied source revision, captured source-file
 hashes, exact OpenAPI checksum, workflow schema checksum, output checksum, and
 exported inventories. The OpenAPI service's deployed revision is not inferred

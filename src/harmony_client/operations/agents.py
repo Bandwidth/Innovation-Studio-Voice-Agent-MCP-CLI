@@ -24,7 +24,7 @@ async def get_agent(
 async def create_agent(
     context: OperationContext, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
 ) -> OperationResult:
-    return await context.execute_direct("create_agent", arguments, invocation=invocation)
+    return await context.create_agent(arguments, invocation=invocation)
 
 
 async def route_calls_to_agent(

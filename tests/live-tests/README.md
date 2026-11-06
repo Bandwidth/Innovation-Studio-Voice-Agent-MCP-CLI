@@ -1,7 +1,7 @@
 # Manual live agent creation
 
-These scripts create real resources and allocate a phone number in the selected
-Harmony profile. Each runs the original Air Experts acceptance scenario: a new
+These scripts create real resources in the selected Harmony profile. Their default
+mode allocates a phone number. Each runs the original Air Experts acceptance scenario: a new
 agent, two Lead Qualification skills (General Intake and Comfort Club Discount
 Program), a new knowledge base with 24 FAQs, and explicit go-live followed by
 readiness verification. No resources are automatically removed.
@@ -62,3 +62,40 @@ place a call manually; the scripts do not place calls.
 These are explicit Python entry points, not automated pytest cases. Importing
 them performs no work, and the normal offline suite remains scoped to
 `tests/unit`.
+
+## Complete-definition acceptance
+
+Use `--complete` on either existing runner to submit one complete-definition
+creation request instead of composing primitive creation calls:
+
+```bash
+python tests/live-tests/test_cli_interface.py \
+  --profile development --name CompleteCLI123 --complete
+
+python tests/live-tests/test_shared_interface.py \
+  --profile development --name CompleteShared123 --complete
+```
+
+Choose a configured profile and sign in explicitly using `harmony setup` first.
+Use distinct names. This mode creates real resources but **does not allocate a
+number or activate the agent**. The legacy default mode continues to do both.
+
+`fixtures/complete-agent.json` describes a fictional business, two narrow Lead
+Qualification paths, and 30 distinct FAQs. The same fixture drives offline CLI
+and MCP acceptance tests. It requires no website crawling. The runner saves the
+named document as `definition.json` beside its existing journal, checks for a
+duplicate name, submits once, and retains partial results/known IDs before stopping
+on failure. There is no automatic recovery or cleanup.
+
+After full acceptance, the runner observes both skill configurations and exact
+FAQ questions/answers by returned IDs, then checks the agent name and attachments.
+Readback polling uses `--timeout` (90 seconds by default). Complete creation itself
+has a five-minute shared workflow deadline; the CLI subprocess permits six minutes
+to return the structured result. A timeout does not authorize repeating creation.
+
+The final JSON reports configuration acceptance, IDs, 30 FAQs, and
+`activation_requested: false`. Inspect the agent in the web app. Call testing
+requires a separate explicit go-live request.
+
+For MCP host acceptance and ordinary-tool follow-up after partial results, see
+[Complete creation acceptance](../../docs/agent-creation-acceptance.md).

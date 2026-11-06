@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "agent": {
+    "name": "Jenny with shared resources",
+    "agent_type": "FAQ",
+    "voice": "bw/jane.wav",
+    "greeting": "Hello, this is Jenny at Example Services. How can I help?",
+    "variables": {
+      "agent_role": "Friendly, patient and concise.",
+      "business_name": "Example Services",
+      "business_description": "A fictional home-services business used in this configuration example."
+    }
+  },
+  "skills": [
+    {
+      "existing_id": "00000000-0000-4000-8000-000000000301"
+    }
+  ],
+  "knowledge_base": {
+    "existing_id": "00000000-0000-4000-8000-000000000302"
+  }
+}

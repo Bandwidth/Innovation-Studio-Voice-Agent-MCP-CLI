@@ -6,7 +6,7 @@ from importlib import import_module
 import pytest
 
 from harmony_client.cli.commands import CLI_COMMANDS, DiscoveryCommands
-from harmony_client.contracts import load_contracts
+from harmony_client.contracts.agent_definition import public_input_schema
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 
 cli_main = import_module("harmony_client.cli.main")
@@ -62,7 +62,7 @@ def test_discovery_ignores_profile_selection_and_never_authenticates(argv, offli
 def test_each_public_schema_matches_the_bundle_and_is_self_contained(name, offline, capsys) -> None:
     assert cli_main.main(["schema", name, "--json"]) == 0
     result = json.loads(capsys.readouterr().out)
-    assert result["data"] == {"tool": name, "input_schema": load_contracts()["tools"][name]["input_schema"]}
+    assert result["data"] == {"tool": name, "input_schema": public_input_schema(name)}
     assert result["ok"]
 
 
@@ -70,7 +70,7 @@ def test_default_schema_output_is_exportable_json(offline, capsys) -> None:
     assert cli_main.main(["schema", "create_agent"]) == 0
     output = capsys.readouterr()
     schema = json.loads(output.out)
-    assert schema == load_contracts()["tools"]["create_agent"]["input_schema"]
+    assert schema == public_input_schema("create_agent")
     assert "processing_config_id" not in schema["properties"] and not output.err
 
 

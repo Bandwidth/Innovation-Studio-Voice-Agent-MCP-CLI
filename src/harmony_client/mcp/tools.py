@@ -14,6 +14,7 @@ from harmony_client.api.errors import client_error_result
 from harmony_client.auth.policy import permitted_tools
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
+from harmony_client.contracts.agent_definition import public_input_schema
 from harmony_client.mcp.instructions import login_required_message
 from harmony_client.operations import OPERATION_HANDLERS
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
@@ -75,7 +76,9 @@ class MCPTools:
             spec.name: types.Tool(
                 name=spec.name,
                 description=spec.description,
-                input_schema=deepcopy(schemas[spec.name]["input_schema"]),
+                input_schema=public_input_schema(spec.name)
+                if spec.name == "create_agent"
+                else deepcopy(schemas[spec.name]["input_schema"]),
                 output_schema=deepcopy(_OUTPUT_SCHEMA),
                 annotations=types.ToolAnnotations.model_validate(spec.annotations.as_dict()),
                 _meta={
@@ -130,6 +133,14 @@ class MCPTools:
                 )
             )
         invocation = Invocation()
+        progress_count = 0
+
+        async def report(message: str) -> None:
+            nonlocal progress_count
+            progress_count += 1
+            await context.session.report_progress(progress_count, message=message)
+
+        invocation.progress = report
         try:
             result = await OPERATION_HANDLERS[spec.name](
                 context.lifespan_context.operations, params.arguments or {}, invocation=invocation
