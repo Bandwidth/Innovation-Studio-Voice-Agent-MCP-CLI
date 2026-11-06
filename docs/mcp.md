@@ -20,6 +20,29 @@ the same descriptions and schemas through `harmony tools list`,
 `harmony schema agent-definition`. No top-level aliases or additional tools are
 required.
 
+### Complete and granular creation
+
+The server supplies this guidance through initialization instructions, tool
+descriptions and input schemas. The host does not need to read repository files.
+
+1. Call `describe_agent_types` for required profile variables and
+   `describe_skill_configuration` for each selected skill's configuration.
+2. For complete creation, call `create_agent` with only `{"definition": DOCUMENT}`.
+   Its advertised schema covers agent settings, ordered new/existing skills and
+   an optional new/existing knowledge base with FAQs. See
+   [agent definitions](agent-definition.md) for the document format.
+3. For granular creation, use primitive `create_agent`, the knowledge-base/FAQ
+   tools, `update_agent` and `add_agent_skill`. Attach an existing skill using
+   only `agent_id` and `skill_id`; additions preserve observed attachments.
+4. Read the agent and related resources to confirm configuration/readiness.
+   Complete creation does not allocate a number. When the user requests live
+   calls, `go_live_agent` allocates and activates a number; `route_calls_to_agent`
+   instead activates an existing endpoint.
+
+On partial or unknown outcomes, inspect returned IDs and current state, then use
+ordinary update/add tools to finish missing work. Do not repeat the entire
+creation request. Both paths use the same 32-tool catalog and shared operations.
+
 ## Launch
 
 Sign in explicitly before using account tools:
@@ -138,8 +161,8 @@ The server does not send tool-list-change notifications. It supports fresh
 list requests on an existing connection and ordinary reconnection; a host's
 refresh UI and cache policy determine which is appropriate. If profile endpoint,
 client, or scope settings change, rerun setup and restart the host process so it
-loads the new configuration. See [Authentication](authentication.md) for native
-storage and profile configuration.
+loads the new configuration. See [login and profiles](cli.md#login-and-profiles)
+for native storage and profile configuration.
 
 ## Catalog and dispatch
 
@@ -150,9 +173,9 @@ application import is needed. Private REST bindings are not public tools.
 
 `create_agent` accepts either flat primitive fields or an exclusive `definition`
 object. Its combined local schema extends the exported primitive schema without
-changing the REST snapshot or adding a tool. Primitive mode needs write; complete
-mode checks both read and write before any request and at each API step. Discovery
-keeps the tool visible to write-only users for primitive creation. See
+changing the REST snapshot or adding a tool. Primitive mode uses a write request;
+complete mode uses reads and writes authorized individually by the backend.
+Discovery lists the tool without interpreting access-token permissions. See
 [Agent definitions](agent-definition.md) for the document, execution sequence,
 deadline, and retained partial progress. Hosts that request progress receive step
 notifications. Complete creation never allocates a number or activates the agent.
@@ -238,8 +261,9 @@ protocol modes, and actual subprocess stdio listing/calls/EOF. They use test
 sessions and mock HTTP transports, without the user's keychain or production.
 Package checks verify bundled MCP schemas/dispatch and isolated-wheel EOF exit.
 Shared-session tests run CLI setup, account verification, and logout against
-the real SessionManager/credential-store interfaces and Labs token verification,
-using signed test tokens and an in-memory keyring. Both an existing connection
+the real SessionManager/credential-store interfaces using opaque test credentials
+and an in-memory keyring. OAuth tests separately validate signed OIDC ID tokens
+with Authlib/joserfc. Both an existing connection
 and a new connection pick up setup; backend permission denials and logout affect later
 requests. Actual browser/native-keychain and workstation-host acceptance remain
 separate; see the [manual host checklist](#manual-host-acceptance).

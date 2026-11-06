@@ -58,8 +58,6 @@ def check_package(directory: Path) -> None:
         members = set(archive.getnames())
         required = {
             "README.md",
-            "docs/authentication.md",
-            "docs/tool-parity.md",
             "docs/cli.md",
             "docs/mcp.md",
             "docs/agent-definition.md",
@@ -73,9 +71,13 @@ def check_package(directory: Path) -> None:
             "tests/live-tests/_agent_creation.py",
             "tests/live-tests/fixtures/complete-agent.json",
             "tests/live-tests/README.md",
+            "tests/live-tests/agent-creation-acceptance.md",
             "pyproject.toml",
             "uv.lock",
             "scripts/check_contract.py",
+            "scripts/check_plugin.py",
+            "scripts/plugin-acceptance.md",
+            "tests/unit/test_plugin_bootstrap.py",
             "scripts/check_package.py",
             "scripts/build_artifacts.py",
             "scripts/release_artifacts.py",

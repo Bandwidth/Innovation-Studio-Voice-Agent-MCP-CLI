@@ -97,4 +97,4 @@ The final JSON reports configuration acceptance, IDs, 30 FAQs, and
 requires a separate explicit go-live request.
 
 For MCP host acceptance and ordinary-tool follow-up after partial results, see
-[Complete creation acceptance](../../docs/agent-creation-acceptance.md).
+[Complete creation acceptance](agent-creation-acceptance.md).

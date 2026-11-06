@@ -203,6 +203,19 @@ jobs:
         shell: bash
         run: uv run --frozen --no-sync python scripts/build_artifacts.py --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" --source-commit "$SOURCE_COMMIT" --archive
 
+      - name: Check configured plugin against the native archive
+        if: matrix.target == 'linux-x86_64'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          runtime_archive="dist/native/harmony-$RELEASE_VERSION-$RELEASE_TARGET.tar.gz"
+          read -r archive_sha archive_name < "$runtime_archive.sha256"
+          uv run --frozen --no-sync python scripts/check_plugin.py \
+            --archive "$runtime_archive" --sha256 "$archive_sha" \
+            --output-dir "$RUNNER_TEMP/harmony-plugin-acceptance"
+
       - name: Upload native review artifacts
         uses: actions/upload-artifact@v4
         with:

@@ -209,7 +209,7 @@ Only the promotion job receives `contents: write` and `actions: read`; other job
 retain read-only contents permission. It uses the built-in workflow token, not
 customer credentials or a new publishing service.
 
-After the code is merged and publication is approved:
+After the code is merged, prepare the release while the repository is still private:
 
 1. Dispatch **Build and release native runtime** on the default branch with `operation=build`,
    `version=0.1.0` (or the current project version), and `target=linux-x86_64`.
@@ -230,7 +230,15 @@ After the code is merged and publication is approved:
    publishing the draft with `--release-id`. Existing tags/releases are never
    overwritten.
 
-Owner command example, after approval and with reviewed values substituted:
+Publish the private release before merging a checksum-pin change: promotion
+requires the default branch to still identify the reviewed build commit. After
+promotion succeeds, replace `unreleased` in `plugins/harmony/runtime.tsv` with
+that archive's SHA-256. Keep its version and canonical release URL consistent.
+Merge this plugin-only pin change before making the repository public; do not
+rebuild or replace the already published native bytes to include their own hash.
+Normal branch development can continue once promotion is complete.
+
+Owner command example, with reviewed values substituted (this does not change repository visibility):
 
 ```bash
 gh workflow run release.yml --ref main \
@@ -329,6 +337,47 @@ boundary against that same account editing its own executable or launcher.
 Bootstrap diagnostics use stderr. After exec, CLI output/exit codes and MCP
 protocol traffic are the native executable's own. Auth/session/keyring behavior
 and the existing 32 tools are unchanged.
+
+## Offline plugin acceptance and private handoff
+
+`scripts/check_plugin.py` validates the complete marketplace/manifest/MCP command
+path against a supplied Linux x86_64 native archive. Run it in the existing Linux
+Python 3.13 development environment with a reviewed archive and known checksum:
+
+```sh
+uv run --frozen --no-sync python scripts/check_plugin.py \
+  --archive /path/to/harmony-VERSION-linux-x86_64.tar.gz \
+  --sha256 REVIEWED_ARCHIVE_SHA256 \
+  --output-dir /path/to/new-private-fixture
+```
+
+It verifies the archive before execution, copies the actual plugin files,
+changes only the copy's pin and serves the local archive through a test-only curl
+fixture. The existing stdio checker now accepts the manifest's argument list;
+its ordinary native-build default is unchanged. Cold initialization, safe
+validation, ping and EOF are checked through the real launcher/runtime. A cached
+32-tool CLI inventory must succeed even when the fixture downloader would fail.
+Timings describe this local fixture, not real GitHub network latency.
+
+The same check runs after Linux x86_64 archive creation in the existing native
+workflow. Public source CI runs the dependency-independent plugin tests; no new
+workflow, credential or platform API permission is required. Other native targets
+retain their existing checks. The test module keeps distinct process behaviors
+separate and groups shared invalid-input/archive cases without a large matrix.
+
+The new output directory includes `offline-report.json` and a private handoff
+copy. `prepare.sh` populates the receiving machine's ordinary cache using the
+same launcher and local archive for that one command. It requires no external
+Python on the receiving machine, does not sign in, and does not persist fixture
+PATH variables. The subsequent user login and MCP launch use the ordinary
+profile/keyring environment. The production catalog remains untouched.
+
+Follow [private plugin acceptance](plugin-acceptance.md) for transfer,
+explicit user login, bounded read parity, restart, logout/recovery and expiry
+checks on Grok Bot. Record actual host/import coverage separately from offline
+fixture success. Do not add GitHub credentials, new scopes or a public tunnel to
+work around the private repository. Anonymous release delivery and marketplace
+installation remain post-approval checks.
 
 ## Contract maintenance prerequisites
 

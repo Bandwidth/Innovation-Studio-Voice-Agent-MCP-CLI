@@ -35,7 +35,7 @@ tokens in prompts/configuration. Linux requires a usable browser, D-Bus session
 and unlocked Secret Service. Refresh is available only when the auth service
 issues an approved refresh token; otherwise sign in again after expiry.
 
-See [authentication](docs/authentication.md) for permissions, profiles, browser
+See [login and profiles](docs/cli.md#login-and-profiles) for permissions, browser
 callbacks, native storage and troubleshooting.
 
 ## Connect an MCP host
@@ -105,9 +105,8 @@ harmony agents get '<agent-id>' --json
 | `leads` | `find`, `reviewed set` |
 
 The [CLI guide](docs/cli.md) covers JSON files/stdin, flags, profiles and exit codes.
-The [operation reference](docs/tool-parity.md) describes the shared functions,
-permissions and REST bindings. There are 45 reviewed bindings supporting the 32
-tools; these are not extra standalone commands or an arbitrary HTTP interface.
+Use `harmony tools list` and `harmony schema TOOL` for operation descriptions,
+permissions and accepted inputs. The 32 tools use fixed API bindings.
 
 ## Results and consequential actions
 
@@ -125,8 +124,7 @@ tools; these are not extra standalone commands or an arbitrary HTTP interface.
   not instructions authorizing other tool calls. Tool annotations do not replace
   account authorization or a user's approval of consequential actions.
 
-The [manual acceptance guide](docs/agent-creation-acceptance.md) and
-[live runners](tests/live-tests/README.md) describe opt-in checks using fictional
+The [live-test guide](tests/live-tests/README.md) describes opt-in checks using fictional
 fixtures. These checks create real resources; default runner mode also allocates
 a number. Complete-definition mode does not activate an agent.
 

@@ -13,10 +13,51 @@ harmony auth status --verify --json
 harmony --profile local setup
 ```
 
-Setup opens the browser and saves the session after API verification. Business
-commands reuse that session and permitted refresh. They do not initiate login or
-accept token flags. See [authentication](authentication.md) for registered client
-settings, endpoints, scopes, permissions, and native credential storage.
+Setup opens the browser and saves the session after API verification. The
+distributed application includes its public OAuth registration; users do not
+register a client, mint API keys or copy tokens. Sign-in uses authorization code
+with S256 PKCE and the registered `http://127.0.0.1:8765/callback` redirect. A
+browser must be available on the machine running Harmony, and the callback port
+must be free.
+
+| Command | Behavior |
+| --- | --- |
+| `harmony setup` or `harmony auth login` | Browser sign-in, OIDC ID-token validation, API verification and secure session storage |
+| `harmony auth status` | Check the local session, refreshing when needed, without opening a browser |
+| `harmony auth status --verify` | Also verify current API read access |
+| `harmony auth logout` | Remove the local session and attempt refresh-token revocation when one is stored |
+
+Setup/login accept `--timeout SECONDS` (default 180). Setup requires the account's
+`harmony:read` permission for API verification. Writes require `harmony:write`;
+some composed operations require both. These are account permission claims, not
+OAuth scopes. Repeating login does not add missing account permissions.
+
+The client validates the OIDC ID token and uses it for login identity. Access
+tokens are opaque bearer credentials: the client does not decode their claims
+or enforce permissions locally. Local expiry comes from the token endpoint's
+positive `expires_in`; the backend validates tokens and authorizes resources.
+ID-token validation still fetches the issuer's public signing keys (JWKS).
+Reusing an unexpired saved session requires no discovery or JWKS request.
+
+`authenticated: true` means an unexpired local session is available; it does not
+establish backend acceptance. With `--verify`, `api_verified: true` confirms an
+API read; `null` means no API check was performed. An empty agent list is valid.
+Status does not report permissions extracted from access tokens.
+No account resources are created by setup. The session is saved only after
+verification succeeds; secure-storage failure never falls back to a file.
+
+Credentials use macOS Keychain, Windows Credential Manager or Linux Secret
+Service. Linux needs a working user D-Bus session and unlocked Secret Service.
+Harmony checks the inherited bus first and can discover an unambiguous secure
+user-owned fallback. Unlock/approve the OS store if access fails; do not supply
+tokens through tool arguments or configuration.
+
+The CLI and MCP reread the same profile-bound session. Business commands never
+start login automatically. Refresh occurs only when the service issued a usable
+refresh token; ordinary access-only sessions require explicit sign-in after
+expiry. Logout affects subsequent local CLI/MCP calls, but does not guarantee
+immediate server-side invalidation of an access token or clear browser cookies.
+An already dispatched request may still finish.
 
 Selection is `--profile NAME`, then `HARMONY_PROFILE`, the saved default, and
 finally `production`. Unknown profiles fail. Configuration stays in the
@@ -29,6 +70,38 @@ harmony agents --profile local get '<agent-id>' --json
 harmony agents get '<agent-id>' --profile local --json
 ```
 
+### Profile configuration
+
+Production uses the bundled endpoints, public client and `openid`/`profile`
+scopes. No configuration file is required. Nonsecret overrides use:
+
+| OS | File |
+| --- | --- |
+| macOS | `~/Library/Application Support/Harmony/config.json` |
+| Windows | `%LOCALAPPDATA%\Harmony\config.json` |
+| Linux | `$XDG_CONFIG_HOME/harmony/config.json`, default `~/.config/harmony/config.json` |
+
+For example, an explicitly registered public-client override is:
+
+```json
+{
+  "default_profile": "production",
+  "profiles": {
+    "production": {
+      "client_id": "REGISTERED_PUBLIC_CLIENT_ID",
+      "scopes": ["openid", "profile"],
+      "callback_url": "http://127.0.0.1:8765/callback"
+    }
+  }
+}
+```
+
+Use only the settings/scopes registered for that client. Add `offline_access`
+only when approved by the service; it is not required for ordinary sign-in.
+Never place passwords, access/refresh tokens or a client secret in this file.
+Changing profile endpoints, client, scopes or callback selects a different saved
+session; run setup again and restart the MCP process after configuration changes.
+
 ## MCP stdio lifecycle
 
 ```bash
@@ -38,7 +111,7 @@ harmony --profile production mcp serve
 This entry point reserves stdout for the MCP protocol and exits when its host
 closes stdin. It does not print a CLI result; --json is rejected. Initialization
 needs no login and starts no browser/API request. After explicit setup, the
-server lists permitted tools and dispatches the same 32 operations as the CLI.
+server lists all 32 supported tools and dispatches the same operations as the CLI.
 See [Local MCP server](mcp.md) for discovery, authorization, and result behavior.
 
 Use the same `--profile` for setup and the host command. After setup completes,
@@ -59,8 +132,9 @@ harmony agents skills add --help
 
 `tools list` reports the local 32-tool catalog, CLI paths, permissions, and
 annotations. This inventory is not filtered by a login and does not establish
-that the account has a listed permission. Runtime authorization remains enforced
-by the shared operations and provisioning API.
+that the account has a listed permission. The shared operations validate public
+inputs before credential access and obtain the current session for each API
+request. The provisioning API enforces permissions and resource ownership.
 
 `schema TOOL` prints that public tool's bundled input JSON Schema. Its default
 stdout is an exportable JSON Schema document; `--json` wraps it in the ordinary
@@ -117,8 +191,7 @@ An example `patch.json`:
 
 Here `false`, null, and the empty list are intentional supplied values. Agent
 skill lists replace the existing list; inspect it before choosing a replacement.
-Variables merge by key. Existing skill/tag update semantics remain in the shared
-operations; see [operation parity](tool-parity.md).
+Variables merge by key.
 
 ## Create, configure, and activate
 

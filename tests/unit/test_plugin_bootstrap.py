@@ -1,0 +1,348 @@
+"""Plugin bootstrap boundaries use isolated transport and executable fixtures."""
+
+import hashlib
+import importlib
+import io
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+plugin_check = importlib.import_module("check_plugin")
+linux = pytest.mark.skipif(
+    sys.platform != "linux" or platform.machine() != "x86_64", reason="Launcher targets GNU Linux x86_64"
+)
+NATIVE = r"""#!/bin/sh
+set -eu
+printf '%s\n' "$@" > "$HARMONY_PLUGIN_NATIVE_ARGS"
+printf 'EXEC\n' >> "$HARMONY_PLUGIN_NATIVE_LOG"
+if [ "${HARMONY_PLUGIN_NATIVE_MODE:-echo}" = hold ]; then exec sleep 30; fi
+cat
+exit "${HARMONY_PLUGIN_NATIVE_EXIT:-0}"
+"""
+
+
+def make_archive(path, variant="valid"):
+    identity = {"version": "0.1.0", "target": "linux-x86_64", "source_commit": "a" * 40, "source_dirty": False}
+    stem = "harmony-0.1.0-linux-x86_64/"
+    entries = {
+        "harmony": NATIVE.encode(),
+        "_internal/data": b"fixture",
+        "_internal/harmony_client/_build.json": json.dumps(identity).encode(),
+    }
+    if variant == "missing-internal":
+        entries = {"harmony": NATIVE.encode()}
+    if variant == "marker":
+        entries[".complete"] = b"untrusted marker"
+    if variant == "traversal":
+        entries["../escaped"] = b"must not escape"
+    if variant == "wrong-root":
+        stem = "another-runtime/"
+    with tarfile.open(path, "w:gz") as packed:
+        for name, data in entries.items():
+            member = tarfile.TarInfo(stem + name)
+            member.size = len(data)
+            member.mode = 0o755 if name == "harmony" else 0o644
+            if variant == "executable-link" and name == "harmony":
+                member.type = tarfile.SYMTYPE
+                member.linkname = "_internal/data"
+                member.size = 0
+            packed.addfile(member, io.BytesIO(data) if member.isfile() else None)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.fixture
+def fixture_factory(tmp_path):
+    counter = 0
+
+    def create(variant="valid"):
+        nonlocal counter
+        counter += 1
+        directory = tmp_path / f"case {counter} with spaces"
+        directory.mkdir()
+        source, command, arguments = plugin_check.plugin_configuration(ROOT)
+        installed = directory / "installed plugin"
+        shutil.copytree(source, installed)
+        archive = directory / "runtime.tar.gz"
+        digest = make_archive(archive, variant)
+        _, url = plugin_check.pin_fixture(installed, digest)
+        tools = directory / "fixture tools"
+        tools.mkdir()
+        curl = tools / "curl"
+        curl.write_text(plugin_check.FIXTURE_CURL)
+        curl.chmod(0o755)
+        environment = plugin_check.clean_environment(directory) | {
+            "PATH": str(tools) + os.pathsep + os.defpath,
+            "XDG_CACHE_HOME": str(directory / "cache with spaces"),
+            "HARMONY_PLUGIN_FIXTURE_ARCHIVE": str(archive),
+            "HARMONY_PLUGIN_FIXTURE_URL": url,
+            "HARMONY_PLUGIN_FIXTURE_LOG": str(directory / "requests"),
+            "HARMONY_PLUGIN_NATIVE_LOG": str(directory / "native calls"),
+            "HARMONY_PLUGIN_NATIVE_ARGS": str(directory / "native args"),
+        }
+        executable = Path(command.replace("${CURSOR_PLUGIN_ROOT}", str(installed)))
+
+        def run(*args, text="message\n", changes=None):
+            return subprocess.run(
+                [str(executable), *(args or arguments)],
+                cwd=directory,
+                env=environment | (changes or {}),
+                input=text,
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+
+        return SimpleNamespace(
+            root=directory,
+            plugin=installed,
+            executable=executable,
+            arguments=arguments,
+            archive=archive,
+            digest=digest,
+            env=environment,
+            curl=curl,
+            run=run,
+            cache=Path(environment["XDG_CACHE_HOME"]) / "harmony/runtimes",
+        )
+
+    return create
+
+
+def requests(case):
+    path = Path(case.env["HARMONY_PLUGIN_FIXTURE_LOG"])
+    return path.read_text().count("REQUEST\n") if path.exists() else 0
+
+
+def assert_no_install(case):
+    assert not Path(case.env["HARMONY_PLUGIN_NATIVE_LOG"]).exists()
+    if case.cache.exists():
+        assert not any(path.is_dir() for path in case.cache.iterdir())
+    assert not (case.root / "escaped").exists()
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate(timeout=5)
+
+
+def test_marketplace_resolves_one_installed_plugin_with_spaces(tmp_path):
+    source, command, arguments = plugin_check.plugin_configuration(ROOT)
+    installed = tmp_path / "copied plugin with spaces"
+    shutil.copytree(source, installed)
+    executable = Path(command.replace("${CURSOR_PLUGIN_ROOT}", str(installed)))
+    assert executable.is_relative_to(installed) and os.access(executable, os.X_OK)
+    assert (executable.parent.parent / "runtime.tsv").read_bytes() == (source / "runtime.tsv").read_bytes()
+    assert arguments == ["--profile", "production", "mcp", "serve"]
+    copied = tmp_path / "metadata fixture"
+    (copied / ".cursor-plugin").mkdir(parents=True)
+    shutil.copy2(ROOT / ".cursor-plugin/marketplace.json", copied / ".cursor-plugin/marketplace.json")
+    shutil.copytree(source, copied / "plugins/harmony")
+    config_file = copied / "plugins/harmony/mcp.json"
+    config = json.loads(config_file.read_text())
+    config["mcpServers"]["harmony"]["args"] = ["setup"]
+    config_file.write_text(json.dumps(config))
+    with pytest.raises(ValueError, match="never a login"):
+        plugin_check.plugin_configuration(copied)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Private fixture preparation generates POSIX shell commands")
+def test_fixture_preparation_preserves_source_and_existing_output(tmp_path):
+    source, _, _ = plugin_check.plugin_configuration(ROOT)
+    before = (source / "runtime.tsv").read_bytes()
+    archive = tmp_path / "runtime.tar.gz"
+    digest = make_archive(archive)
+    with pytest.raises(ValueError, match="SHA-256"):
+        plugin_check.prepare_fixture(ROOT, archive, "b" * 64, tmp_path / "bad")
+    assert not (tmp_path / "bad").exists()
+    output = tmp_path / "private handoff with spaces"
+    executable, _, identity, _ = plugin_check.prepare_fixture(ROOT, archive, digest, output)
+    assert executable.is_file() and plugin_check.stamped_version(identity).startswith("0.1.0+")
+    assert (source / "runtime.tsv").read_bytes() == before
+    assert (output / "prepare.sh").stat().st_mode & 0o111
+    result = subprocess.run(["sh", "-n", str(output / "prepare.sh")], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    with pytest.raises(FileExistsError):
+        plugin_check.prepare_fixture(ROOT, archive, digest, output)
+    assert (source / "runtime.tsv").read_bytes() == before
+
+
+@linux
+def test_cold_and_cached_launch_preserve_stdio_arguments_and_exit(fixture_factory):
+    case = fixture_factory()
+    result = case.run(changes={"HARMONY_PLUGIN_NATIVE_EXIT": "17"})
+    assert result.returncode == 17 and result.stdout == "message\n", result.stderr
+    assert Path(case.env["HARMONY_PLUGIN_NATIVE_ARGS"]).read_text().splitlines() == case.arguments
+    assert requests(case) == 1
+    flags = Path(case.env["HARMONY_PLUGIN_FIXTURE_LOG"]).read_text().splitlines()
+    assert flags[1] == "--disable" and flags[flags.index("--proto") + 1] == "=https"
+    assert flags[flags.index("--proto-redir") + 1] == "=https"
+    result = case.run(
+        "--profile", "production", "validate", "relative file.json", changes={"HARMONY_PLUGIN_FIXTURE_MODE": "http"}
+    )
+    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 1
+    assert Path(case.env["HARMONY_PLUGIN_NATIVE_ARGS"]).read_text().splitlines()[-1] == "relative file.json"
+    assert not list(case.cache.glob(".install-*"))
+
+
+@linux
+def test_invalid_catalog_or_platform_never_downloads(fixture_factory):
+    variants = ("unreleased", "bad-hash", "duplicate", "url", "version", "target", "platform", "glibc")
+    for variant in variants:
+        case = fixture_factory()
+        catalog = case.plugin / "runtime.tsv"
+        lines = catalog.read_text().splitlines()
+        fields = lines[-1].split("\t")
+        if variant == "unreleased":
+            fields[2] = "unreleased"
+        elif variant == "bad-hash":
+            fields[2] = "not-a-digest"
+        elif variant == "url":
+            fields[3] = "https://example.invalid/override.tar.gz"
+        elif variant == "version":
+            fields[0] = "../escape"
+        elif variant == "target":
+            fields[1] = "linux-arm64"
+        lines[-1] = "\t".join(fields)
+        if variant == "duplicate":
+            lines.append(lines[-1])
+        catalog.write_text("\n".join(lines) + "\n")
+        if variant in {"platform", "glibc"}:
+            tool = case.curl.parent / ("uname" if variant == "platform" else "getconf")
+            tool.write_text(
+                "#!/bin/sh\nprintf '%s\\n' " + ("Darwin" if variant == "platform" else "'glibc 2.34'") + "\n"
+            )
+            tool.chmod(0o755)
+        result = case.run()
+        assert result.returncode == 1 and not result.stdout and requests(case) == 0, (variant, result.stderr)
+        assert not case.cache.exists(), variant
+
+
+@linux
+def test_download_or_archive_failure_never_executes_partial_runtime(fixture_factory):
+    for variant in (
+        "http",
+        "partial",
+        "corrupt",
+        "gzip",
+        "wrong-root",
+        "traversal",
+        "missing-internal",
+        "marker",
+        "executable-link",
+    ):
+        case = fixture_factory(variant)
+        changes = {}
+        if variant in {"http", "partial", "corrupt"}:
+            changes["HARMONY_PLUGIN_FIXTURE_MODE"] = variant
+        if variant == "gzip":
+            case.archive.write_bytes(b"not gzip")
+            plugin_check.pin_fixture(case.plugin, hashlib.sha256(case.archive.read_bytes()).hexdigest())
+        result = case.run(changes=changes)
+        assert result.returncode == 1 and not result.stdout, (variant, result.stderr)
+        assert_no_install(case)
+
+
+@linux
+def test_concurrent_starts_install_once(fixture_factory):
+    case = fixture_factory()
+    processes = [
+        subprocess.Popen(
+            [str(case.executable), *case.arguments],
+            cwd=case.root,
+            env=case.env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+    try:
+        for index, process in enumerate(processes):
+            output, errors = process.communicate(input=f"message {index}\n", timeout=20)
+            assert process.returncode == 0 and output == f"message {index}\n", errors
+    finally:
+        for process in processes:
+            stop(process)
+    assert requests(case) == 1 and not list(case.cache.glob(".install-*"))
+
+
+@linux
+def test_interrupted_download_cleans_and_can_retry(fixture_factory):
+    case = fixture_factory()
+    process = subprocess.Popen(
+        [str(case.executable), *case.arguments],
+        cwd=case.root,
+        env=case.env | {"HARMONY_PLUGIN_FIXTURE_MODE": "wait"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 5
+        while not requests(case):
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        process.terminate()
+        output, errors = process.communicate(timeout=5)
+        assert process.returncode == 143 and not output, errors
+    finally:
+        stop(process)
+    assert_no_install(case)
+    result = case.run()
+    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 2
+
+
+@linux
+def test_running_native_process_releases_lock_and_receives_signals(fixture_factory):
+    case = fixture_factory()
+    process = subprocess.Popen(
+        [str(case.executable), *case.arguments],
+        cwd=case.root,
+        env=case.env | {"HARMONY_PLUGIN_NATIVE_MODE": "hold"},
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        deadline = time.monotonic() + 8
+        while not Path(case.env["HARMONY_PLUGIN_NATIVE_LOG"]).exists():
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        second = case.run()
+        assert second.returncode == 0 and second.stdout == "message\n" and requests(case) == 1
+        assert str(case.executable).encode() not in Path(f"/proc/{process.pid}/cmdline").read_bytes()
+        process.terminate()
+        process.communicate(timeout=5)
+        assert process.returncode == -15
+    finally:
+        stop(process)
+
+
+@linux
+def test_incomplete_cached_installation_is_repaired(fixture_factory):
+    case = fixture_factory()
+    assert case.run().returncode == 0
+    entry = next(path for path in case.cache.iterdir() if path.is_dir())
+    shutil.rmtree(entry / "_internal")
+    result = case.run()
+    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 2
+    assert (entry / "_internal/data").read_bytes() == b"fixture"

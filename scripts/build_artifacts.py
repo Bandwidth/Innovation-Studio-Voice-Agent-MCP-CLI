@@ -110,14 +110,17 @@ def clean_environment(directory: Path) -> dict[str, str]:
 
 
 async def check_stdio(
-    executable: Path, directory: Path, environment: dict[str, str], *, expected_version: str | None = None
+    executable: Path,
+    directory: Path,
+    environment: dict[str, str],
+    *,
+    expected_version: str | None = None,
+    arguments: Sequence[str] | None = None,
 ) -> None:
+    selected = arguments if arguments is not None else ("--profile", "production", "mcp", "serve")
     process = await asyncio.create_subprocess_exec(
         str(executable),
-        "--profile",
-        "production",
-        "mcp",
-        "serve",
+        *selected,
         cwd=directory,
         env=environment,
         stdin=asyncio.subprocess.PIPE,

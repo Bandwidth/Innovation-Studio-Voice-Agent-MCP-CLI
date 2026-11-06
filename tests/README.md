@@ -23,6 +23,7 @@ for account writes.
 | Domain requests, composed workflows and their recovery paths | Operation/workflow suites, `test_complete_creation.py` |
 | Complete user flows across CLI and MCP | `test_onboarding_acceptance.py` |
 | Installation, wheel/source packaging, frozen runtime artifacts | First-install, runtime-build and runtime-archive suites; `scripts/check_package.py` |
+| Plugin manifest resolution, download/cache failures, concurrency and process behavior | `test_plugin_bootstrap.py`; `scripts/check_plugin.py` checks the real native artifact |
 
 Shared fixtures live in `unit/helpers.py` and `unit/auth_helpers.py`. Do not
 import fixtures from another test module. Keep SDK imports local to shared
