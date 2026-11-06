@@ -1,11 +1,10 @@
 """CLI dispatch through shared authentication and domain operations."""
 
 import asyncio
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from types import MappingProxyType
 from typing import cast
 
 import httpx
@@ -18,11 +17,10 @@ from harmony_client.auth.session import AccessTokenVerifier, UserSession, UserSe
 from harmony_client.auth.store import CredentialStore
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
-from harmony_client.operations import OperationContext, agents, calls, connections, knowledge, skills
+from harmony_client.operations import OPERATION_HANDLERS as _HANDLERS
+from harmony_client.operations import OperationContext
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
-
-type OperationHandler = Callable[[OperationContext, Mapping[str, JsonValue]], Awaitable[OperationResult]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,47 +96,6 @@ class DiscoveryCommands:
             ResultStatus.FAILED,
             error=ClientError(ErrorCode.UNKNOWN_TOOL, "Choose a public tool name from 'harmony tools list'."),
         )
-
-
-_HANDLERS: Mapping[str, OperationHandler] = MappingProxyType(
-    {
-        handler.__name__: handler
-        for handler in (
-            agents.describe_agent_types,
-            agents.get_agent,
-            agents.create_agent,
-            agents.route_calls_to_agent,
-            agents.find_agents,
-            agents.update_agent,
-            agents.go_live_agent,
-            agents.pause_agent,
-            agents.retire_agent,
-            skills.get_skill,
-            skills.describe_skill_configuration,
-            skills.add_agent_skill,
-            skills.update_skill,
-            skills.find_skills,
-            knowledge.create_knowledge_base,
-            knowledge.get_knowledge_base,
-            knowledge.list_faqs,
-            knowledge.remove_faq,
-            knowledge.find_knowledge_bases,
-            knowledge.add_faq,
-            knowledge.replace_faq,
-            connections.list_connections,
-            connections.list_calendars,
-            connections.list_call_routes,
-            connections.connect_calendar,
-            calls.find_calls,
-            calls.get_call_recordings,
-            calls.find_leads,
-            calls.inspect_call,
-            calls.get_call_analytics,
-            calls.set_call_feedback,
-            calls.set_lead_reviewed,
-        )
-    }
-)
 
 
 class OperationCommands:

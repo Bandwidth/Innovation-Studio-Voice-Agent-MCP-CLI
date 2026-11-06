@@ -1,7 +1,7 @@
 # Harmony voice-agent MCP and CLI
 
 A local MCP server and CLI for managing Harmony voice agents through the
-existing provisioning API. Both interfaces will share the same operations and
+existing provisioning API. Both interfaces share the same operations and
 user session.
 
 ## Current implementation
@@ -25,15 +25,33 @@ feedback/review with retained step results. See
 review, operation mappings, result behavior, and development acceptance limits.
 The CLI exposes all 32 operations through named commands using the same saved
 session. It accepts JSON argument files or explicit stdin and preserves partial
-and uncertain results in output and exit statuses. MCP serving, complete agent
-creation, and marketplace packages are not implemented yet. The selected MCP
-transport is local stdio with outbound HTTPS to Harmony.
+and uncertain results in output and exit statuses. `harmony mcp serve` exposes
+the same 32 operations over local stdio, with permission-filtered discovery and
+structured results. Complete-definition creation and marketplace packages remain
+planned. Outbound API traffic uses HTTPS to Harmony.
 
 Discovery is available offline through `harmony tools list` and
 `harmony schema TOOL`. See the [CLI guide](docs/cli.md) for all command mappings,
 input examples, profiles, readiness, and failure semantics. The
 [manual live runners](tests/live-tests/README.md) exercise the same creation flow
 through shared Python operations and CLI commands.
+
+## MCP stdio lifecycle
+
+```bash
+harmony --profile production mcp serve
+```
+
+A host connects to this process over stdin/stdout. After explicit `harmony setup`,
+`tools/list` exposes permitted tools and `tools/call` uses the shared operations
+with current-session permission checks. Startup does not read credentials, open
+a browser, or call the API. Stdout carries only MCP messages; diagnostics go to
+stderr. See [Local MCP server](docs/mcp.md) for schemas, results, and checks.
+
+Initialization includes profile-specific setup instructions. After CLI setup,
+refresh the host's tools or reconnect; subsequent requests use the shared saved
+session. The [development host configuration](docs/mcp.md#configure-a-local-host-during-development)
+example generates an absolute command path for this checkout.
 
 ## Business commands
 

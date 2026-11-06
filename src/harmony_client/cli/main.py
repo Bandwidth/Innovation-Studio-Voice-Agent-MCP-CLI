@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from importlib.metadata import version
 from typing import Any
 
-from harmony_client.cli.output import progress, render
+from harmony_client.cli.output import exit_status, progress, render
 from harmony_client.config import Profile, load_profile
 from harmony_client.contracts import load_contracts
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
@@ -27,8 +27,9 @@ def _timeout(value: str) -> float:
 
 
 def _build_parser() -> _Parser:
-    common = _Parser(add_help=False)
-    common.add_argument("--profile", default=argparse.SUPPRESS, help="Saved environment profile")
+    profiles = _Parser(add_help=False)
+    profiles.add_argument("--profile", default=argparse.SUPPRESS, help="Saved environment profile")
+    common = _Parser(add_help=False, parents=[profiles])
     common.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Print a structured JSON result")
     parser = _Parser(
         prog="harmony",
@@ -69,6 +70,13 @@ def _build_parser() -> _Parser:
     )
     schema.add_argument("tool", metavar="TOOL", help="Public operation name, such as create_agent")
     schema.set_defaults(discovery="schema")
+    mcp = commands.add_parser("mcp", parents=[profiles], help="Run the local MCP server")
+    mcp.set_defaults(help_parser=mcp)
+    mcp_commands = mcp.add_subparsers(dest="mcp_command")
+    serve = mcp_commands.add_parser(
+        "serve", parents=[profiles], help="Serve MCP on stdin/stdout until the host disconnects"
+    )
+    serve.set_defaults(mcp_serve=True)
     from harmony_client.cli.commands import CLI_COMMANDS
 
     schemas = load_contracts()["tools"]
@@ -170,18 +178,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     if (
         not hasattr(args, "operation")
         and not hasattr(args, "discovery")
+        and not hasattr(args, "mcp_serve")
         and args.command != "setup"
         and (args.command != "auth" or args.auth_command is None)
     ):
         args.help_parser.print_help()
         return 0
-    operation = getattr(args, "operation", None) or getattr(args, "discovery", None)
+    mcp_mode = getattr(args, "mcp_serve", False)
+    if mcp_mode and getattr(args, "json", False):
+        parser.error("MCP stdio cannot use CLI JSON output.")
+    operation = (
+        getattr(args, "operation", None) or getattr(args, "discovery", None) or ("mcp serve" if mcp_mode else None)
+    )
     if operation is None:
         operation = "setup" if args.command == "setup" else f"auth {args.auth_command}"
     spec = PUBLIC_TOOLS_BY_NAME.get(operation)
     may_write = spec is not None and not spec.annotations.read_only_hint
     try:
-        if hasattr(args, "discovery"):
+        if mcp_mode:
+            from harmony_client.mcp.server import serve
+
+            profile = load_profile(getattr(args, "profile", None))
+            asyncio.run(serve(profile))
+            return 0
+        elif hasattr(args, "discovery"):
             from harmony_client.cli.commands import DiscoveryCommands
 
             result = DiscoveryCommands().run(args.discovery, tool=getattr(args, "tool", None))
@@ -189,6 +209,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             profile = load_profile(getattr(args, "profile", None))
             result = asyncio.run(_run(args, profile))
     except KeyboardInterrupt:
+        if mcp_mode:
+            progress("Harmony MCP server stopped.")
+            return 130
         result = OperationResult(
             operation,
             ResultStatus.OUTCOME_UNKNOWN if may_write else ResultStatus.FAILED,
@@ -208,9 +231,15 @@ def main(argv: Sequence[str] | None = None) -> int:
             outcome_unknown=may_write,
             error=ClientError(
                 ErrorCode.PROVISIONING_ERROR,
-                "The command could not complete. Inspect current state before repeating a write.",
+                "Harmony MCP server stopped unexpectedly. Check the configuration and restart it."
+                if mcp_mode
+                else "The command could not complete. Inspect current state before repeating a write.",
             ),
         )
+    if mcp_mode:
+        if result.error is not None:
+            progress(result.error.message)
+        return exit_status(result)
     return render(result, json_output=getattr(args, "json", False))
 
 
