@@ -11,7 +11,7 @@ release has not been pinned, so the launcher currently stops with
 issue; signing in will not resolve it. The setup steps below apply once an
 approved runtime is available.
 
-## Requirements
+## Grok Bot / Cursor requirements
 
 - Linux x86_64 with glibc 2.35 or newer, on the machine running the MCP process.
 - A Harmony account with the permissions for the actions you want to perform.
@@ -108,6 +108,27 @@ The same launcher supports the ordinary CLI without another installation:
 Tool inventory and schemas work without sign-in once the runtime is installed.
 The command does not need to be placed on your global PATH. Agent configuration
 and phone-number allocation remain separate operations.
+
+## Claude clients
+
+The same plugin folder also contains `.claude-plugin/plugin.json`. Claude Code
+uses it to download the versioned Harmony MCPB; Cursor uses its existing
+`.cursor-plugin/plugin.json` and Linux launcher. The MCPB release is not available
+yet, so Claude installation remains pending release publication and acceptance.
+
+Once available, use Claude Code's custom marketplace:
+
+```text
+/plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+/plugin install harmony@harmony-plugins
+```
+
+Claude Desktop installs the same MCPB through its custom desktop-extension UI.
+Follow the [Claude installation and setup guide](../../docs/mcp.md#claude-desktop-and-claude-code)
+and the installed bundle's `SETUP.md` for the exact macOS/Linux or Windows sign-in
+commands. The Grok launcher commands earlier in this README apply to Grok/Cursor;
+Claude runs the executable from its own installed bundle. Keep the full native
+runtime together and use the same `production` profile for setup and MCP.
 
 ## Support and service information
 

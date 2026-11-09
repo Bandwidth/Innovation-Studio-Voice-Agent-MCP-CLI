@@ -149,6 +149,21 @@ def test_marketplace_resolves_one_installed_plugin_with_spaces(tmp_path):
     assert executable.is_relative_to(installed) and os.access(executable, os.X_OK)
     assert (executable.parent.parent / "runtime.tsv").read_bytes() == (source / "runtime.tsv").read_bytes()
     assert arguments == ["--profile", "production", "mcp", "serve"]
+    claude_catalog = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    cursor_catalog = json.loads((ROOT / ".cursor-plugin/marketplace.json").read_text())
+    assert claude_catalog["name"] == cursor_catalog["name"]
+    assert claude_catalog["owner"] == cursor_catalog["owner"]
+    assert claude_catalog["plugins"] == [{"name": "harmony", "source": "./plugins/harmony"}]
+    claude_manifest = json.loads((installed / ".claude-plugin/plugin.json").read_text())
+    cursor_manifest = json.loads((installed / ".cursor-plugin/plugin.json").read_text())
+    assert {key: value for key, value in claude_manifest.items() if key != "mcpServers"} == {
+        key: value for key, value in cursor_manifest.items() if key != "mcpServers"
+    }
+    version = claude_manifest["version"]
+    assert claude_manifest["mcpServers"] == (
+        f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/harmony-{version}.mcpb"
+    )
+    assert claude_manifest["mcpServers"].endswith(".mcpb")
     copied = tmp_path / "metadata fixture"
     (copied / ".cursor-plugin").mkdir(parents=True)
     shutil.copy2(ROOT / ".cursor-plugin/marketplace.json", copied / ".cursor-plugin/marketplace.json")

@@ -212,6 +212,7 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         payload = staging / "payload"
         (payload / "bin").mkdir(parents=True)
         shutil.copy2(template / "bin/harmony", payload / "bin/harmony")
+        shutil.copy2(template / "SETUP.md", payload / "SETUP.md")
         (payload / "bin/harmony").chmod(0o755)
         (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for target in targets:

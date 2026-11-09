@@ -224,6 +224,7 @@ def test_mcpb_reuses_reviewed_assets_and_preserves_all_native_files(tmp_path, mo
     archive = release.pack_mcpb(assets, output, "0.1.0", "a" * 40, checksums)
     assert len(calls) == 1
     with ZipFile(archive) as bundle:
+        assert bundle.read("SETUP.md") == (SCRIPT.parents[1] / "packaging/mcpb/SETUP.md").read_bytes()
         manifest = json.loads(bundle.read("manifest.json"))
         assert manifest["version"] == "0.1.0" and manifest["server"]["type"] == "binary"
         assert manifest["compatibility"]["platforms"] == ["darwin", "linux", "win32"]

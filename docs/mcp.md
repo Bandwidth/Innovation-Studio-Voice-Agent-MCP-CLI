@@ -98,6 +98,66 @@ installable marketplace release. The launcher fails before download until its
 approved checksum is configured. Installed-host acceptance and real public
 GitHub delivery still require separate verification.
 
+## Claude Desktop and Claude Code
+
+These adapters use the same native Harmony runtime and 32 tools. The MCPB release
+and real Claude host acceptance are pending; the commands below apply once the
+versioned bundle is available. No Node.js or Python installation is required.
+
+### Claude Desktop
+
+Download `harmony-VERSION.mcpb` and its `.sha256` from this repository's GitHub
+Release and verify the checksum. In Claude Desktop, open **Settings → Desktop
+app → Extensions → Manage → Advanced settings → Install Extension…** and select
+the bundle. Older versions put Extensions directly under Settings. Organization
+policy may control custom extensions. See the
+[official installation guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
+
+### Claude Code
+
+Add this repository as a custom marketplace, then install Harmony:
+
+```text
+/plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+/plugin install harmony@harmony-plugins
+```
+
+The shell equivalents start with `claude plugin` instead of `/plugin`. The root
+`.claude-plugin/marketplace.json` selects the same `plugins/harmony/` directory
+as Cursor. Its Claude-specific manifest points to the versioned GitHub MCPB URL;
+Claude Code downloads/extracts it into `.mcpb-cache/` under the installed plugin.
+The existing Cursor manifest still selects its Linux launcher. Use a Claude Code
+version with [MCPB plugin support](https://code.claude.com/docs/en/plugins-reference#mcpservers).
+A missing release/download error is a packaging issue; signing in will not fix it.
+
+### Sign in through the installed bundle
+
+In Claude Code, run `claude mcp list` to see the expanded Harmony command.
+For Claude Desktop, use the command shown in its MCP server configuration/logs.
+Use that executable path to locate the active bundle. It contains `manifest.json`, `SETUP.md`, `bin/` and
+`server/`. Open a terminal there. On macOS/Linux:
+
+```sh
+./bin/harmony --profile production setup
+./bin/harmony --profile production auth status --verify --json
+```
+
+On Windows, in PowerShell:
+
+```powershell
+.\server\windows-x86_64\harmony.exe --profile production setup
+.\server\windows-x86_64\harmony.exe --profile production auth status --verify --json
+```
+
+The POSIX selector chooses the matching CPU. Windows runs the native executable
+directly. With an absolute Windows path containing spaces, use PowerShell's
+`& "C:\path to bundle\server\windows-x86_64\harmony.exe" --profile production setup`.
+Complete browser sign-in yourself, then refresh tools or reconnect. Credentials
+remain in the normal OS store, outside the bundle and chat. Signed-out discovery
+can show no tools (`-32001`); expiry returns `authentication_required` (401) and
+does not open a browser. The bundle's `SETUP.md` also covers logout and session
+reuse. Disable older manual Harmony entries to avoid duplicate registrations.
+
 ## Configure a local host during development
 
 Run setup from this checkout so the host and CLI use the same environment:

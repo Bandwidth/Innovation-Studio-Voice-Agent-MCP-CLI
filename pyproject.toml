@@ -28,6 +28,7 @@ build-backend = "hatchling.build"
 [tool.hatch.build]
 exclude = [
     "/.bandwidth/",
+    "**/.mcpb-cache/",
     "/markdown/",
     "/tests/live-tests/runs/",
     "/AGENTS.md",

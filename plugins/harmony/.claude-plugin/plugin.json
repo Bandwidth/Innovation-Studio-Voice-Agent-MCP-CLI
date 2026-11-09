@@ -1,0 +1,17 @@
+{
+  "name": "harmony",
+  "version": "0.1.0",
+  "description": "Manage Harmony voice agents, skills, FAQs, calls and routing through a local MCP server and CLI.",
+  "author": {
+    "name": "Bandwidth",
+    "email": "harmony@bandwidth.com"
+  },
+  "homepage": "https://harmony.labs.bandwidth.com",
+  "repository": "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI",
+  "keywords": [
+    "harmony",
+    "voice-agents",
+    "mcp"
+  ],
+  "mcpServers": "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0.mcpb"
+}

@@ -131,7 +131,7 @@ uv run --frozen --no-sync python scripts/build_artifacts.py \
 Choose the targets actually present; Linux arm64 is also supported. Inputs must
 identify the same clean source/version. The command does not invoke PyInstaller
 or run foreign-platform executables. It stages only the reviewed runtime bytes,
-`packaging/mcpb/manifest.json` and the small POSIX platform selector; the manifest's
+`packaging/mcpb/manifest.json`, `SETUP.md` and the small POSIX platform selector; the manifest's
 `0.0.0` template version is replaced by `pyproject.toml`. A Windows command override
 runs `harmony.exe` directly. Both Mac CPUs and Linux CPUs use the selector.
 
@@ -154,8 +154,41 @@ Outputs are `harmony-VERSION.mcpb`, its `.sha256` and
 packer version. This command creates local artifacts only. It does not upload,
 sign or notarize them, change the plugin release pin, or validate Claude host
 installation. The existing explicit browser setup and OS credential storage
-remain required before tool discovery. Host-specific installation/setup and
-workflow promotion are separate from local bundle creation.
+remain required before tool discovery. The bundled `SETUP.md` supplies the
+macOS/Linux and PowerShell commands using the installed executable. Host-specific
+installation/setup is documented in [the MCP guide](../docs/mcp.md#claude-desktop-and-claude-code);
+workflow promotion and live client acceptance are separate from local packing.
+
+### Claude plugin metadata
+
+`.claude-plugin/marketplace.json` lists the same `plugins/harmony/` source as the
+Cursor catalog. The folder contains a manifest for each host: Cursor selects
+`mcp.json`, while Claude Code selects the versioned GitHub MCPB URL. Metadata
+checks keep the shared identity, version and publisher fields aligned. A new
+runtime/package version requires updating both host manifests and the MCPB URL;
+release wiring must publish that exact asset before claiming installation works.
+There is no additional hosted MCP endpoint or customer-side downloader here.
+
+With a Claude Code version supporting MCPB plugin references, validate both:
+
+```bash
+claude plugin validate ./plugins/harmony --strict
+claude plugin validate . --strict
+```
+
+For private offline review, copy the catalog/plugin into a disposable directory,
+copy a reviewed MCPB inside that plugin, and change only the copied Claude
+manifest's `mcpServers` to `./review.mcpb`. Use a disposable `CLAUDE_CONFIG_DIR`
+with `claude plugin marketplace add /absolute/path/to/copy` and
+`claude plugin install harmony@harmony-plugins`. This tests host resolution without
+changing the release URL or the normal user's plugin registrations. Run
+`claude mcp list` to check the loaded MCP server/expanded command; `plugin details`
+may omit bundled MCP servers from its component count. This does not prove public
+GitHub download or authenticated API access.
+
+The host creates `.mcpb-cache/` in installed plugin directories. That generated
+content is ignored/excluded from source packages and rejected by package path
+checks; commit the manifests/templates, not extracted runtimes.
 
 ### Native verification coverage
 

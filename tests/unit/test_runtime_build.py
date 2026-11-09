@@ -93,6 +93,7 @@ def test_bundle_verification_rejects_local_files_before_execution(tmp_path, monk
     monkeypatch.setattr(build.subprocess, "run", lambda *a, **kw: pytest.fail("An unsafe artifact must not execute."))
     filenames = [
         ".env",
+        ".mcpb-cache/cached-server",
         "markdown/notes.md",
         "sample.dist-info/direct_url.json",
         ".aws/credentials",

@@ -201,3 +201,6 @@ AGENTS.md
 # Local live acceptance journals
 tests/live-tests/runs/
 docs/grok-security-testing.md
+
+# Extracted MCP bundles
+.mcpb-cache/
