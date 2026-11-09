@@ -210,9 +210,44 @@ Removing the setup plugin does not remove that server or saved session. Use
 executable's `--profile production auth logout` when you want to clear its session.
 
 Local catalog/skill discovery, Mac installation/cache reuse and absolute command
-registration were checked with Codex 0.166.0. Actual release downloads and live
-Codex account reads remain separate acceptance steps. See the
+registration were checked with Codex 0.166.0. Its actual MCP client also discovered
+32 tools, read an owned agent with matching CLI data, and repeated the read after
+restart without another sign-in. This used a private Mac ARM review runtime;
+public downloads, Windows and desktop-UI acceptance remain separate checks. See the
 [official local-plugin guide](https://developers.openai.com/plugins/build/plugins).
+
+### Copy/paste setup prompt for Codex
+
+Use this in a local coding session with terminal access and an available Codex CLI
+supporting the plugin/MCP commands above. A desktop chat window alone does not
+establish those capabilities. Harmony needs no Python or Node installation;
+Codex itself is a prerequisite and has an
+[official standalone installation path](https://learn.chatgpt.com/docs/cli).
+The user needs a browser and access to the OS credential store on that machine.
+
+These are post-release instructions: the current `unreleased` catalog entries
+correctly stop installation. After the reviewed release is published and pinned,
+copy this into the supported Codex session:
+
+```text
+Set up Harmony on this machine from the official repository:
+https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+
+Follow docs/mcp.md and install the Harmony plugin from its shared marketplace.
+Use its harmony-setup skill. Check that the Codex CLI is available first;
+if it is missing, explain the prerequisite rather than installing other runtimes.
+Use only the pinned native release and verify its checksum. Preserve my other
+MCP connections. Let me complete browser sign-in; keep credentials out of chat.
+Confirm connection with one owned-resource read and a cached restart, then
+report the installed version and result. Do not create or change account resources.
+If the release is unavailable or unpinned, stop and report that exact issue.
+```
+
+For a later agent-creation request, use the existing configuration discovery and
+complete/granular flow described above. Installation verification itself remains
+read-only. The host and Harmony process must run on the same execution machine;
+choose that machine's OS/CPU rather than the browser's OS. Windows-native and
+WSL sessions use different homes/configuration and must be treated separately.
 
 ## Configure a local host during development
 

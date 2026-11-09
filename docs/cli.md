@@ -102,6 +102,31 @@ Never place passwords, access/refresh tokens or a client secret in this file.
 Changing profile endpoints, client, scopes or callback selects a different saved
 session; run setup again and restart the MCP process after configuration changes.
 
+## CLI access after plugin installation
+
+The plugin's cached native executable is also the complete CLI. It need not be
+on PATH, and no source checkout or Python environment is required. In Codex,
+`codex mcp get harmony --json` gives the saved executable in `transport.command`.
+Use that exact path for CLI commands and the same `production` profile:
+
+```sh
+"/absolute/path/to/harmony" --profile production auth status --verify --json
+"/absolute/path/to/harmony" --profile production agents find --limit 1 --json
+```
+
+In PowerShell use `&` before a quoted executable path:
+
+```powershell
+& "C:\path to runtime\harmony.exe" --profile production auth status --verify --json
+```
+
+Grok/Cursor users can invoke the installed plugin's `./bin/harmony` launcher.
+Claude bundle users follow the bundled `SETUP.md` to locate its executable.
+See [client setup](mcp.md#codex-local-plugin-setup) and the
+[copy/paste prompt](mcp.md#copypaste-setup-prompt-for-codex) for installation.
+A missing release/checksum pin is resolved by the maintainer; a signed-out or
+expired session uses the installed executable's explicit `setup` command.
+
 ## MCP stdio lifecycle
 
 ```bash

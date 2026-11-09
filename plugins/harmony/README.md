@@ -146,7 +146,12 @@ MCP command. It preserves unrelated servers and does not import the Claude MCPB.
 Mac/Linux and Windows use the supplied platform installers; current catalog rows
 remain `unreleased` until the maintainer pins reviewed native release hashes.
 Follow the [Codex setup guide](../../docs/mcp.md#codex-local-plugin-setup) for
-supported platforms, session behavior, upgrades and removal.
+supported platforms, session behavior, upgrades and removal. The guide also
+contains the [copy/paste setup prompt](../../docs/mcp.md#copypaste-setup-prompt-for-codex).
+Use it in a local coding session with terminal access and the Codex CLI available.
+Mac ARM live discovery/read/restart passed with Codex 0.166.0 and a private native
+review runtime; public GitHub delivery and other host/platform combinations need
+their own acceptance checks.
 
 ## Support and service information
 

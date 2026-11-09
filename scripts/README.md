@@ -701,8 +701,9 @@ The existing native workflow runs it after archive creation on the four desktop
 targets; Linux keeps the original Grok check too. Actual Windows execution still
 needs that Windows runner or a Windows workstation. Windows script signing and
 policy compatibility are separate platform acceptance, not something the helper
-bypasses. Real GitHub delivery and live Codex use remain in the existing acceptance
-guide and owner release sequence.
+bypasses. The existing [acceptance guide](plugin-acceptance.md#recorded-codex-acceptance--2026-11-09)
+records a passed authenticated Mac/CLI read/restart check. Real GitHub delivery,
+final release bytes and other host/platform combinations remain owner acceptance.
 
 ## Contract maintenance prerequisites
 

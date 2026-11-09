@@ -171,3 +171,32 @@ authentication. Native hashes still marked `unreleased` must not be substituted.
 The separately registered MCP survives plugin removal; remove it with
 `codex mcp remove harmony` when desired. Logout uses Harmony's installed CLI and
 clears its shared profile session. Do not delete unrelated configuration or caches.
+
+
+### Recorded Codex acceptance — 2026-11-09
+
+Codex CLI/app-server 0.166.0 on Mac arm64 connected to the native review runtime
+`0.1.0+962559f1d19b.macos-arm64.dirty`. After explicit Harmony browser setup:
+
+| Check | Observed result |
+| --- | --- |
+| Authenticated discovery | 32 tools, matching native CLI/MCP build identity; no discovery error |
+| Owned-resource read | `get_agent` succeeded for an agent selected by `find_agents(limit=1)` |
+| CLI/MCP parity | The same cached executable's CLI returned identical agent data |
+| Connection restart | A new Codex app-server/MCP connection read the same agent without another login |
+| Mutation/configuration scope | Four read operations in the successful pass; no account writes or saved Codex configuration edits |
+| Evidence hygiene | Only sanitized outcomes and a hash of the resource ID saved; no tokens or resource records |
+
+The client used process-local MCP configuration overrides and an ephemeral
+protocol thread. The CLI and MCP used the ordinary production profile/OS
+credential store; no credentials were copied into that test configuration.
+One earlier listing succeeded before the temporary acceptance reader stopped on
+its own nested-result parsing. Correcting the reader produced the complete pass;
+that was not a product failure or a retried mutation.
+
+This proves authenticated Mac/CLI transport and session reuse for that review
+runtime. It does not prove public GitHub download, the final release bytes,
+Windows, Mac Intel hardware, desktop UI, or execution of the public copy/paste
+prompt against a released repository. Local plugin installation/cold/cache
+proof remains in the earlier setup acceptance evidence. The sanitized live report
+is retained under `dist/codex-client-acceptance-20261109/`.

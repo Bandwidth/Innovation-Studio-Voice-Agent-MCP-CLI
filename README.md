@@ -28,7 +28,10 @@ implemented; publication and live host acceptance remain pending. See the
 
 Codex uses the same plugin catalog with a setup skill that installs and registers
 the matching native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
-Native release hashes still need to be pinned before customer installation.
+Native release hashes still need to be pinned before customer installation. The
+MCP guide includes a [copy/paste Codex setup prompt](docs/mcp.md#copypaste-setup-prompt-for-codex);
+authenticated Mac/CLI discovery, one owned read and restart/session reuse have
+passed with a private native review runtime.
 
 From the installation directory, or with the executable on your PATH:
 
