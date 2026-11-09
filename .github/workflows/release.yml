@@ -27,6 +27,15 @@ on:
         description: Publish only - JSON target-to-SHA256 map matching target selection; alternative to archive_sha256
         required: false
         type: string
+      include_mcpb:
+        description: Also build or promote the MCPB for the selected native runtimes
+        required: false
+        type: boolean
+        default: false
+      mcpb_sha256:
+        description: Publish only - owner-approved MCPB SHA-256; requires include_mcpb
+        required: false
+        type: string
       version:
         description: Expected pyproject.toml version (no leading v)
         required: true
@@ -85,6 +94,8 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
           RUNTIME_SHA256: ${{ inputs.runtime_sha256 }}
+          INCLUDE_MCPB: ${{ inputs.include_mcpb }}
+          MCPB_SHA256: ${{ inputs.mcpb_sha256 }}
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
           python - <<'PY'
@@ -131,6 +142,14 @@ jobs:
                           version, target, os.environ["SOURCE_COMMIT"],
                           os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"], digest,
                       )
+                  if os.environ.get("INCLUDE_MCPB", "false") == "true":
+                      validate_request(
+                          version, names[0], os.environ["SOURCE_COMMIT"],
+                          os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"],
+                          os.environ.get("MCPB_SHA256", ""),
+                      )
+                  elif os.environ.get("MCPB_SHA256"):
+                      raise ValueError("mcpb_sha256 requires include_mcpb.")
               except ValueError as error:
                   raise SystemExit(str(error)) from None
           selector = names[0] if len(names) == 1 else "@(" + "|".join(names) + ")"
@@ -170,6 +189,7 @@ jobs:
       - name: Check source and contracts
         run: |
           sh -n plugins/harmony/bin/harmony
+          sh -n packaging/mcpb/bin/harmony
           uv run --frozen --no-sync ruff check .
           uv run --frozen --no-sync ruff format --check .
           uv run --frozen --no-sync pyright
@@ -261,6 +281,76 @@ jobs:
         run: |
           echo 'Native archive and offline CLI/MCP checks passed. No distribution signing/notarization is configured; macOS uses ad-hoc signing. Browser login, native credential storage and installed-host acceptance require separate checks on each claimed platform.' >> "$GITHUB_STEP_SUMMARY"
 
+  mcpb:
+    name: Package selected runtimes as MCPB
+    if: inputs.operation == 'build' && inputs.include_mcpb
+    needs: [prepare, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node for bundle packaging
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Download selected native build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ needs.prepare.outputs.artifact_pattern }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mcpb-native
+
+      - name: Package reviewed native inputs as MCPB
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          RUNTIME_MATRIX: ${{ needs.prepare.outputs.matrix }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import pack_mcpb, runtime_assets
+
+          directory = Path(os.environ["RUNNER_TEMP"], "mcpb-native")
+          version = os.environ["RELEASE_VERSION"]
+          checksums = {
+              row["target"]: json.loads(runtime_assets(directory, version, row["target"])[2].read_text())["sha256"]
+              for row in json.loads(os.environ["RUNTIME_MATRIX"])["include"]
+          }
+          archive = pack_mcpb(directory, Path("dist/mcpb"), version, os.environ["SOURCE_COMMIT"], checksums)
+          print(f"Verified MCPB: {archive}")
+          PY
+
+      - name: Upload MCPB review artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
+          path: |
+            dist/mcpb/*.mcpb
+            dist/mcpb/*.sha256
+            dist/mcpb/*.build.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Record bundle verification scope
+        run: echo 'MCPB contains exactly the selected native runtimes and setup instructions. Packing does not prove OS signing, client installation, browser sign-in or public GitHub delivery.' >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     name: Promote reviewed native runtimes
     if: inputs.operation == 'publish'
@@ -279,6 +369,7 @@ jobs:
       REVIEW_RUN_ID: ${{ inputs.review_run_id }}
       RELEASE_TAG: ${{ inputs.tag }}
       RUNTIME_CHECKSUMS: ${{ needs.prepare.outputs.checksums }}
+      MCPB_SHA256: ${{ inputs.mcpb_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -299,6 +390,15 @@ jobs:
           run-id: ${{ inputs.review_run_id }}
           github-token: ${{ github.token }}
 
+      - name: Download the reviewed MCPB
+        if: inputs.include_mcpb
+        uses: actions/download-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
+          path: ${{ runner.temp }}/reviewed-runtime
+          run-id: ${{ inputs.review_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Validate the exact reviewed files
         id: candidate
         shell: bash
@@ -310,7 +410,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "scripts")
-          from release_artifacts import main, runtime_assets
+          from release_artifacts import main, mcpb_assets, runtime_assets
 
           directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
           version = os.environ["RELEASE_VERSION"]
@@ -327,10 +427,14 @@ jobs:
           ]
           for target, digest in checksums.items():
               sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
+          if os.environ.get("MCPB_SHA256"):
+              sys.argv.extend(["--mcpb-sha256", os.environ["MCPB_SHA256"]])
           status = main()
           if status:
               raise SystemExit(status)
           assets = [str(path.resolve()) for target in checksums for path in runtime_assets(directory, version, target)]
+          if os.environ.get("MCPB_SHA256"):
+              assets.extend(str(path.resolve()) for path in mcpb_assets(directory, version))
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write("files<<HARMONY_RELEASE_FILES\n" + "\n".join(assets) + "\nHARMONY_RELEASE_FILES\n")
           raise SystemExit(0)
@@ -368,7 +472,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "scripts")
-          from release_artifacts import main, runtime_assets
+          from release_artifacts import main, mcpb_assets, runtime_assets
 
           directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
           version = os.environ["RELEASE_VERSION"]
@@ -385,6 +489,8 @@ jobs:
           ]
           for target, digest in checksums.items():
               sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
+          if os.environ.get("MCPB_SHA256"):
+              sys.argv.extend(["--mcpb-sha256", os.environ["MCPB_SHA256"]])
           sys.argv.extend(["--release-id", os.environ["RELEASE_ID"]])
           raise SystemExit(main())
           PY

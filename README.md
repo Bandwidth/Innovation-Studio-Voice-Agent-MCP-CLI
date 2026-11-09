@@ -22,8 +22,8 @@ release pin and marketplace publication remain pending. Build targets and their
 acceptance limits are described in the [build guide](scripts/README.md#native-runtime-build).
 
 Claude Desktop and Claude Code use an additional MCPB package of the same native
-runtime. Their wrapper and setup instructions are implemented; bundle release
-publication and host acceptance remain pending. See the
+runtime. Their wrapper, setup instructions and reviewed release workflow are
+implemented; publication and live host acceptance remain pending. See the
 [Claude setup guide](docs/mcp.md#claude-desktop-and-claude-code).
 
 From the installation directory, or with the executable on your PATH:

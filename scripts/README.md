@@ -157,7 +157,8 @@ installation. The existing explicit browser setup and OS credential storage
 remain required before tool discovery. The bundled `SETUP.md` supplies the
 macOS/Linux and PowerShell commands using the installed executable. Host-specific
 installation/setup is documented in [the MCP guide](../docs/mcp.md#claude-desktop-and-claude-code);
-workflow promotion and live client acceptance are separate from local packing.
+The same release workflow can optionally build/promote the reviewed MCPB, as
+described below. Live client acceptance remains separate from local packing.
 
 ### Claude plugin metadata
 
@@ -249,7 +250,8 @@ repository's default branch with `operation=build` (the default), a `version`
 matching `pyproject.toml` and a target (default `linux-x86_64`, optional
 `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `desktop`, or
 `all`). `desktop` selects both Mac architectures, Windows x86_64 and Linux
-x86_64. `all` also includes Linux arm64.
+x86_64. `all` also includes Linux arm64. Optional `include_mcpb=true` adds one
+packaging job after the native matrix. The default is native-only.
 It rejects other source refs/version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
 
@@ -272,7 +274,11 @@ and wheel/source checks before native builds. The selected hosted target uses:
 
 Each target builds the current source and verifies its extracted runtime before
 uploading the archive/checksum/build manifest as a seven-day Actions review artifact.
-Names include the project version, target, and source SHA. Wheel/source artifacts
+Names include the project version, target, and source SHA. With `include_mcpb`,
+the Ubuntu packaging job downloads those same-run native triples, uses Node 24
+and the pinned MCPB CLI, and uploads a separate
+`harmony-VERSION-mcpb-SOURCE_SHA` review artifact. That artifact contains the
+MCPB/checksum/build manifest; native files remain separate. Wheel/source artifacts
 are uploaded separately. Build mode does not create tags or GitHub Releases.
 Promotion copies the reviewed Linux files into a tagged GitHub Release using
 `softprops/action-gh-release`; release assets do not expire with Actions artifacts.
@@ -301,6 +307,67 @@ validation. Every selected target must pass before GitHub mutation. Actual nativ
 login, signing and installed-host support remain separate acceptance checks.
 The workflow accepts the same selection through its `target` input and a
 `runtime_sha256` JSON map; the legacy Linux `archive_sha256` input still works.
+
+## Promoting a reviewed MCPB with its runtimes
+
+This extends the existing native promotion. Native-only commands below still
+work. For Claude delivery, include the bundle in the **initial** release of that
+version; this helper does not append assets to an existing tag/release.
+
+1. From the default branch, build with the intended target set and
+   `include_mcpb=true`. For Mac Intel/ARM, Windows x86_64 and Linux x86_64,
+   select `desktop`; `all` also includes Linux arm64. A single-target bundle
+   supports only that target; the selector cannot supply missing runtimes.
+2. Review the native triples and the separate MCPB review triple from that same
+   successful run/source. Record every native SHA-256 and the **MCPB** SHA-256.
+   Packing uses Node only in this job. No native code is rebuilt at promotion.
+3. Promote on that exact default-branch source with the same target selection,
+   `include_mcpb=true`, its `mcpb_sha256`, the native `runtime_sha256` map, run ID
+   and unused `vVERSION` tag. An omitted or invalid bundle hash is rejected.
+4. The existing promotion job downloads the selected native artifacts plus the
+   exact named MCPB artifact from that run into one flat directory. The helper
+   accepts precisely three files per native target plus the three MCPB files.
+   All checksum/sidecar/build identities must match. It compares the complete
+   bundle inventory and every file's bytes against the selected native archives
+   and current packaging templates, checks Unix execute bits, and verifies that
+   the Claude wrapper points to this repository/tag/MCPB asset. Extra, missing,
+   modified or mismatched files fail before any GitHub write.
+5. The same tag/draft/upload/digest-verification sequence promotes the whole set
+   once. Existing upload-drift and moved-tag checks apply to the bundle too.
+   After publication, update the Grok Linux pin using its native archive hash,
+   as before. The Claude manifest points directly to the versioned MCPB.
+
+Example build (owner action after merge):
+
+```bash
+gh workflow run release.yml --ref main \
+  -f operation=build -f version=0.1.0 -f target=desktop \
+  -f include_mcpb=true
+```
+
+With `reviewed-runtime-checksums.json` containing the exact selected native map,
+run the corresponding promotion from the same source:
+
+```bash
+gh workflow run release.yml --ref main \
+  -f operation=publish -f version=0.1.0 -f target=desktop \
+  -f include_mcpb=true -f mcpb_sha256=REVIEWED_MCPB_SHA256 \
+  -f review_run_id=REVIEWED_RUN_ID -f tag=v0.1.0 \
+  -F runtime_sha256=@reviewed-runtime-checksums.json
+```
+
+To validate the downloaded set locally, add `--mcpb-sha256 REVIEWED_MCPB_SHA256`
+to the existing `scripts/release_artifacts.py` command with its native checksum
+flags. Without `--publish` it remains read-only, including GitHub run/tag checks.
+The MCPB triples are `harmony-VERSION.mcpb`, `harmony-VERSION.mcpb.sha256` and
+`harmony-VERSION.build.json`. Omit the MCPB files/hash for native-only validation;
+an unselected bundle is rejected as an unexpected file.
+
+These jobs do not sign/notarize, change repository visibility, dispatch themselves
+or alter the runtime pin. Official CLI schema/packing tests and release checks do
+not establish native OS compatibility or live host access. Follow the existing
+[plugin acceptance guide](plugin-acceptance.md#claude-bundle-acceptance) for the
+bounded Claude check; anonymous delivery waits for repository visibility approval.
 
 ## Promoting a reviewed Linux build
 

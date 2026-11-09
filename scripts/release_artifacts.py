@@ -1,4 +1,4 @@
-"""Validate and explicitly publish a reviewed set of native runtime artifacts."""
+"""Validate and explicitly publish reviewed native runtime and MCPB artifacts."""
 
 import argparse
 import hashlib
@@ -13,7 +13,7 @@ import tarfile
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import IO, Any
 from zipfile import BadZipFile, ZipFile
 
 from build_artifacts import (
@@ -164,17 +164,23 @@ def validate_runtime_assets(
         raise ValueError("The archived build identity does not match the reviewed manifest.")
 
 
-def validate_asset_set(directory: Path, version: str, source: str, checksums: Mapping[str, str]) -> tuple[Path, ...]:
+def validate_asset_set(
+    directory: Path, version: str, source: str, checksums: Mapping[str, str], *, mcpb_digest: str | None = None
+) -> tuple[Path, ...]:
     if not checksums or set(checksums) - set(NATIVE_TARGETS):
         raise ValueError("Select a nonempty set of supported native runtime targets.")
     selected = {target: runtime_assets(directory, version, target) for target in NATIVE_TARGETS if target in checksums}
     assets = tuple(path for paths in selected.values() for path in paths)
+    if mcpb_digest is not None:
+        assets += mcpb_assets(directory, version)
     if set(directory.iterdir()) != set(assets) or any(path.is_symlink() or not path.is_file() for path in assets):
         raise ValueError(
             "The candidate directory must contain exactly the selected archives, checksums and build manifests."
         )
     for target, paths in selected.items():
         validate_runtime_assets(paths, version, source, checksums[target], target)
+    if mcpb_digest is not None:
+        validate_mcpb_assets(directory, version, source, checksums, mcpb_digest)
     return assets
 
 
@@ -184,21 +190,13 @@ def validate_assets(
     return validate_asset_set(directory, version, source, {target: digest})
 
 
-def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksums: Mapping[str, str]) -> Path:
-    if os.name == "nt":
-        raise ValueError("Pack MCPB on macOS or Linux to preserve native Unix executable modes.")
-    validate_asset_set(directory, version, source, checksums)
-    output = output.resolve()
-    if output.is_relative_to(directory.resolve()):
-        raise ValueError("Keep MCPB output outside the reviewed native asset directory.")
-    archive = output / f"harmony-{version}.mcpb"
-    checksum = archive.with_name(archive.name + ".sha256")
-    manifest_file = archive.with_suffix(".build.json")
-    if any(path.exists() for path in (archive, checksum, manifest_file)):
-        raise ValueError("The versioned MCPB/checksum/manifest already exists; choose another output directory.")
-    targets = [target for target in NATIVE_TARGETS if target in checksums]
-    template = PROJECT_ROOT / "packaging/mcpb"
-    manifest = json.loads((template / "manifest.json").read_text(encoding="utf-8"))
+def mcpb_assets(directory: Path, version: str) -> tuple[Path, Path, Path]:
+    archive = directory / f"harmony-{version}.mcpb"
+    return archive, archive.with_name(archive.name + ".sha256"), archive.with_suffix(".build.json")
+
+
+def mcpb_manifest(version: str, targets: list[str]) -> dict[str, Any]:
+    manifest = json.loads((PROJECT_ROOT / "packaging/mcpb/manifest.json").read_text(encoding="utf-8"))
     manifest["version"] = version
     platforms = {"macos": "darwin", "windows": "win32", "linux": "linux"}
     manifest["compatibility"] = {"platforms": sorted({platforms[target.split("-")[0]] for target in targets})}
@@ -206,6 +204,107 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         manifest["server"]["mcp_config"]["platform_overrides"] = {
             "win32": {"command": "${__dirname}/server/windows-x86_64/harmony.exe"}
         }
+    return manifest
+
+
+def mcpb_identity(version: str, source: str, checksums: Mapping[str, str], digest: str) -> dict[str, Any]:
+    targets = [target for target in NATIVE_TARGETS if target in checksums]
+    return {
+        "version": version,
+        "source_commit": source,
+        "source_dirty": False,
+        "targets": targets,
+        "runtime_sha256": {target: checksums[target] for target in targets},
+        "mcpb_cli_version": MCPB_CLI_VERSION,
+        "archive": f"harmony-{version}.mcpb",
+        "sha256": digest,
+    }
+
+
+def content_digest(stream: IO[bytes]) -> bytes:
+    digest = hashlib.sha256()
+    for block in iter(lambda: stream.read(1024 * 1024), b""):
+        digest.update(block)
+    return digest.digest()
+
+
+def check_mcpb_files(
+    archive: Path, files: Mapping[str, tuple[bytes, int | None]], *, permission_mask: int = 0o777
+) -> None:
+    with ZipFile(archive) as bundle:
+        if set(bundle.namelist()) != set(files) or len(bundle.namelist()) != len(files):
+            raise ValueError("The MCPB has missing, duplicate or unexpected payload files.")
+        for name, (expected_digest, expected_mode) in files.items():
+            entry = bundle.getinfo(name)
+            if stat.S_IFMT(entry.external_attr >> 16) not in {0, stat.S_IFREG}:
+                raise ValueError("MCPB payload entries must be regular files.")
+            with bundle.open(entry) as stream:
+                if content_digest(stream) != expected_digest:
+                    raise ValueError(f"The MCPB changed a payload file: {name}")
+            if (
+                expected_mode is not None
+                and (entry.external_attr >> 16) & permission_mask != expected_mode & permission_mask
+            ):
+                raise ValueError(f"The MCPB changed native file permissions: {name}")
+
+
+def validate_mcpb_assets(directory: Path, version: str, source: str, checksums: Mapping[str, str], digest: str) -> None:
+    archive, checksum, identity = mcpb_assets(directory, version)
+    with archive.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("The MCPB differs from the owner-approved checksum.")
+    if checksum.read_text(encoding="utf-8") != f"{digest}  {archive.name}\n":
+        raise ValueError("The MCPB checksum sidecar differs from the reviewed bundle.")
+    if json.loads(identity.read_text(encoding="utf-8")) != mcpb_identity(version, source, checksums, digest):
+        raise ValueError("The MCPB build manifest differs from the selected native source/targets/checksums.")
+    targets = [target for target in NATIVE_TARGETS if target in checksums]
+    manifest = (json.dumps(mcpb_manifest(version, targets), indent=2) + "\n").encode()
+    files: dict[str, tuple[bytes, int | None]] = {"manifest.json": (hashlib.sha256(manifest).digest(), 0o644)}
+    for name, mode in (("bin/harmony", 0o755), ("SETUP.md", 0o644)):
+        files[name] = (hashlib.sha256((PROJECT_ROOT / "packaging/mcpb" / name).read_bytes()).digest(), mode)
+    for target in targets:
+        native, _, _ = runtime_assets(directory, version, target)
+        stem = f"harmony-{version}-{target}/"
+        if archive_extension(target) == ".zip":
+            with ZipFile(native) as packed:
+                for member in packed.infolist():
+                    if not member.is_dir():
+                        with packed.open(member) as stream:
+                            files[f"server/{target}/" + member.filename.removeprefix(stem)] = (
+                                content_digest(stream),
+                                None,
+                            )
+        else:
+            with tarfile.open(native, "r:gz") as packed:
+                for member in packed.getmembers():
+                    if member.isdir():
+                        continue
+                    if not (member.isfile() or member.islnk()):
+                        raise ValueError("MCPB native inputs cannot contain symlinks or special files.")
+                    stream = packed.extractfile(member)
+                    if stream is None:
+                        raise ValueError("A native payload file is unavailable.")
+                    with stream:
+                        files[f"server/{target}/" + member.name.removeprefix(stem)] = (
+                            content_digest(stream),
+                            member.mode,
+                        )
+    check_mcpb_files(archive, files, permission_mask=0o111)
+
+
+def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksums: Mapping[str, str]) -> Path:
+    if os.name == "nt":
+        raise ValueError("Pack MCPB on macOS or Linux to preserve native Unix executable modes.")
+    validate_asset_set(directory, version, source, checksums)
+    output = output.resolve()
+    if output.is_relative_to(directory.resolve()):
+        raise ValueError("Keep MCPB output outside the reviewed native asset directory.")
+    archive, checksum, manifest_file = mcpb_assets(output, version)
+    if any(path.exists() for path in (archive, checksum, manifest_file)):
+        raise ValueError("The versioned MCPB/checksum/manifest already exists; choose another output directory.")
+    targets = [target for target in NATIVE_TARGETS if target in checksums]
+    template = PROJECT_ROOT / "packaging/mcpb"
+    manifest = mcpb_manifest(version, targets)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="harmony-mcpb-", dir=output) as temporary:
         staging = Path(temporary)
@@ -263,38 +362,14 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
             check=True,
             timeout=300,
         )
-        with ZipFile(packed) as bundle:
-            if set(bundle.namelist()) != set(files) or len(bundle.namelist()) != len(files):
-                raise ValueError("The MCPB packer omitted or added payload files.")
-            for name, (expected_digest, expected_mode) in files.items():
-                with bundle.open(name) as entry:
-                    digest = hashlib.sha256()
-                    for block in iter(lambda: entry.read(1024 * 1024), b""):
-                        digest.update(block)
-                    if digest.digest() != expected_digest:
-                        raise ValueError(f"The MCPB packer changed a payload file: {name}")
-                if (bundle.getinfo(name).external_attr >> 16) & 0o777 != expected_mode:
-                    raise ValueError(f"The MCPB packer changed native file permissions: {name}")
+        check_mcpb_files(packed, files)
         with packed.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         staged_checksum = staging / checksum.name
         staged_checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
         staged_manifest = staging / manifest_file.name
         staged_manifest.write_text(
-            json.dumps(
-                {
-                    "version": version,
-                    "source_commit": source,
-                    "source_dirty": False,
-                    "targets": targets,
-                    "runtime_sha256": {target: checksums[target] for target in targets},
-                    "mcpb_cli_version": MCPB_CLI_VERSION,
-                    "archive": archive.name,
-                    "sha256": digest,
-                },
-                indent=2,
-            )
-            + "\n",
+            json.dumps(mcpb_identity(version, source, checksums, digest), indent=2) + "\n",
             encoding="utf-8",
         )
         published: list[Path] = []
@@ -363,6 +438,7 @@ def deliver(
     publish: bool = False,
     release_id: int | None = None,
     runtime_checksums: Mapping[str, str] | None = None,
+    mcpb_digest: str | None = None,
 ) -> tuple[Path, ...]:
     if release_id is not None and (publish or release_id <= 0):
         raise ValueError("Supply a positive draft release ID without --publish.")
@@ -380,16 +456,25 @@ def deliver(
         validate_request(version, target, source, run_id, tag, checksum)
     if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]*/[A-Za-z0-9_-][A-Za-z0-9_.-]*", repository):
         raise ValueError("Supply the GitHub owner/repository name.")
+    if mcpb_digest is not None:
+        validate_request(version, next(iter(checksums)), source, run_id, tag, mcpb_digest)
     source_version(PROJECT_ROOT, version)
     if source_identity(PROJECT_ROOT, source) != (source, False):
         raise ValueError("Release validation requires an unchanged checkout of the reviewed source.")
-    assets = validate_asset_set(directory, version, source, checksums)
+    assets = validate_asset_set(directory, version, source, checksums, mcpb_digest=mcpb_digest)
+    if mcpb_digest is not None:
+        wrapper = json.loads((PROJECT_ROOT / "plugins/harmony/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
+        url = f"https://github.com/{repository}/releases/download/{tag}/harmony-{version}.mcpb"
+        if wrapper.get("version") != version or wrapper.get("name") != "harmony" or wrapper.get("mcpServers") != url:
+            raise ValueError("The Claude wrapper must reference this exact repository/version/MCPB release asset.")
     expected = {
         path.name: (path.stat().st_size, "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()) for path in assets
     }
     for target, checksum in checksums.items():
         if expected[runtime_assets(directory, version, target)[0].name][1] != "sha256:" + checksum:
             raise ValueError("An archive changed after validation; nothing was published.")
+    if mcpb_digest is not None and expected[mcpb_assets(directory, version)[0].name][1] != "sha256:" + mcpb_digest:
+        raise ValueError("The MCPB changed after validation; nothing was published.")
     prefix = f"repos/{repository}"
     run = github(f"{prefix}/actions/runs/{run_id}")
     validate_run(run, repository, branch, source, run_id)
@@ -410,12 +495,13 @@ def deliver(
             "name": f"Harmony {version}",
             "draft": True,
             "prerelease": False,
-            "body": f"Native runtimes.\n\nSource: `{source}`\nBuild run: {run_id}\n\nArchive SHA-256:\n"
+            "body": f"Native runtimes{' and MCPB' if mcpb_digest else ''}.\n\nSource: `{source}`\nBuild run: {run_id}\n\nArchive SHA-256:\n"
             + "\n".join(
                 f"- `{runtime_assets(directory, version, target)[0].name}`: `{checksums[target]}`"
                 for target in NATIVE_TARGETS
                 if target in checksums
-            ),
+            )
+            + (f"\n- `harmony-{version}.mcpb`: `{mcpb_digest}`" if mcpb_digest else ""),
         },
     )
     subprocess.run(
@@ -442,6 +528,7 @@ def main() -> int:
         metavar="TARGET=SHA256",
         help="Reviewed runtime checksum; repeat for each selected target",
     )
+    parser.add_argument("--mcpb-sha256", help="Also include this reviewed MCPB and its sidecars")
     parser.add_argument("--repository", required=True)
     parser.add_argument("--default-branch", required=True)
     mode = parser.add_mutually_exclusive_group()
@@ -471,6 +558,7 @@ def main() -> int:
             publish=args.publish,
             release_id=args.release_id,
             runtime_checksums=checksums,
+            mcpb_digest=args.mcpb_sha256,
         )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError, BadZipFile) as error:
         parser.exit(1, f"Release delivery failed: {error}\n")

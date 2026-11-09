@@ -97,3 +97,48 @@ the automated offline checker never performs these account/lifecycle actions.
 Actual anonymous GitHub release download, marketplace installation and their
 network/startup timings remain separate post-approval deployment checks. Local
 fixture timings measure the launcher and process, not GitHub transfer latency.
+
+
+## Claude bundle acceptance
+
+Use the final workflow-reviewed MCPB and its SHA-256, with the matching native
+archives from the same source. Record the bundle's selected targets: a Linux-only
+bundle cannot validate a Mac or Windows installation. Retain the existing
+Grok/Cursor checks; the Claude adapter does not replace that launch path.
+
+1. For Claude Desktop, verify and install the MCPB through its custom-extension
+   UI as described in [the MCP guide](../docs/mcp.md#claude-desktop-and-claude-code).
+   For Claude Code, install from the custom marketplace once the exact versioned
+   asset exists and is reachable. Disable older duplicate registrations.
+   `claude mcp list` shows the resolved command and connection; `plugin details`
+   can omit bundle-provided servers from its component count.
+2. Locate the active bundle root from that expanded command/configuration or
+   server logs. Follow its `SETUP.md` to run the existing bundled CLI's
+   `--version`, explicit `--profile production setup`, and
+   `--profile production auth status --verify --json`. Confirm the displayed
+   native target/source matches its reviewed build manifest and host CPU/OS.
+   The human completes browser sign-in on that machine; keep credentials out
+   of chat and configuration. No extra scopes or auth-server changes are needed.
+3. Refresh tools/reconnect. Confirm the catalog matches the user's permissions.
+   Read one owned agent using `get_agent` and the same installed CLI's
+   `--profile production agents get --agent-id OWNED_AGENT_ID --json`; compare
+   the identity and relevant configuration. If no agent exists, compare one
+   owned knowledge base instead and record the agent-read gap.
+4. Restart only this test MCP connection and repeat the read without signing in
+   again. Check cache reuse and that diagnostics do not enter protocol stdout.
+   A valid existing session should be reused; if it expired, record the clean
+   auth failure and sign in explicitly. Do not request refresh grants or wait
+   through expiry solely for this packaging pass.
+
+Record host/version, OS/CPU, bundle SHA-256, displayed Harmony build version,
+install method (real GitHub URL or local copied fixture), cold/cached startup,
+permitted tool count, read parity and restart/session result. Account operations
+are read-only; do not create/retire agents, change routing or allocate numbers.
+Store sanitized evidence internally, with no tokens, full records or raw keyrings.
+
+Before public approval, a copied Claude Code marketplace may point to a local
+review MCPB as in [the build guide](README.md#claude-plugin-metadata). That tests
+installation/resolution without GitHub downloads. It does not prove production
+URL access. An unsigned/unnotarized development runtime is not distribution-signing
+evidence. Run the real GitHub cold-download path after visibility approval; do
+not weaken OS protections or add a tunnel to bypass the current review boundary.

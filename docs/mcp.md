@@ -100,8 +100,9 @@ GitHub delivery still require separate verification.
 
 ## Claude Desktop and Claude Code
 
-These adapters use the same native Harmony runtime and 32 tools. The MCPB release
-and real Claude host acceptance are pending; the commands below apply once the
+These adapters use the same native Harmony runtime and 32 tools. The release
+workflow supports MCPB delivery alongside native archives. Publication and real
+Claude host acceptance are pending; the commands below apply once the
 versioned bundle is available. No Node.js or Python installation is required.
 
 ### Claude Desktop
