@@ -32,9 +32,9 @@ exit "${HARMONY_PLUGIN_NATIVE_EXIT:-0}"
 """
 
 
-def make_archive(path, variant="valid"):
-    identity = {"version": "0.1.0", "target": "linux-x86_64", "source_commit": "a" * 40, "source_dirty": False}
-    stem = "harmony-0.1.0-linux-x86_64/"
+def make_archive(path, variant="valid", *, target="linux-x86_64"):
+    identity = {"version": "0.1.0", "target": target, "source_commit": "a" * 40, "source_dirty": False}
+    stem = f"harmony-0.1.0-{target}/"
     entries = {
         "harmony": NATIVE.encode(),
         "_internal/data": b"fixture",
@@ -65,7 +65,7 @@ def make_archive(path, variant="valid"):
 def fixture_factory(tmp_path):
     counter = 0
 
-    def create(variant="valid"):
+    def create(variant="valid", *, target="linux-x86_64"):
         nonlocal counter
         counter += 1
         directory = tmp_path / f"case {counter} with spaces"
@@ -74,13 +74,19 @@ def fixture_factory(tmp_path):
         installed = directory / "installed plugin"
         shutil.copytree(source, installed)
         archive = directory / "runtime.tar.gz"
-        digest = make_archive(archive, variant)
-        _, url = plugin_check.pin_fixture(installed, digest)
+        digest = make_archive(archive, variant, target=target)
+        _, url = plugin_check.pin_fixture(installed, digest, target=target)
         tools = directory / "fixture tools"
         tools.mkdir()
         curl = tools / "curl"
         curl.write_text(plugin_check.FIXTURE_CURL)
         curl.chmod(0o755)
+        if target.startswith("macos-"):
+            uname = tools / "uname"
+            uname.write_text(
+                '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo ' + target.removeprefix("macos-") + " ;; esac\n"
+            )
+            uname.chmod(0o755)
         environment = plugin_check.clean_environment(directory) | {
             "PATH": str(tools) + os.pathsep + os.defpath,
             "XDG_CACHE_HOME": str(directory / "cache with spaces"),
@@ -159,6 +165,19 @@ def test_marketplace_resolves_one_installed_plugin_with_spaces(tmp_path):
     assert {key: value for key, value in claude_manifest.items() if key != "mcpServers"} == {
         key: value for key, value in cursor_manifest.items() if key != "mcpServers"
     }
+    codex_manifest = json.loads((installed / ".codex-plugin/plugin.json").read_text())
+    assert codex_manifest["name"] == cursor_manifest["name"]
+    assert codex_manifest["version"] == cursor_manifest["version"]
+    assert codex_manifest["author"] == cursor_manifest["author"]
+    assert "mcpServers" not in codex_manifest
+    skills = installed / codex_manifest["skills"]
+    assert skills.is_relative_to(installed) and (skills / "harmony-setup/SKILL.md").is_file()
+    rows = [
+        line.split("\t")
+        for line in (installed / "runtime.tsv").read_text().splitlines()
+        if line and not line.startswith("#")
+    ]
+    assert {row[1] for row in rows} == {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"}
     version = claude_manifest["version"]
     assert claude_manifest["mcpServers"] == (
         f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/harmony-{version}.mcpb"
@@ -361,3 +380,69 @@ def test_incomplete_cached_installation_is_repaired(fixture_factory):
     result = case.run()
     assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 2
     assert (entry / "_internal/data").read_bytes() == b"fixture"
+
+
+@pytest.mark.skipif(
+    sys.platform not in {"darwin", "linux"}, reason="POSIX setup adapters require the host's native utilities"
+)
+def test_native_setup_returns_cached_executable_and_rejects_bad_downloads(fixture_factory):
+    targets = ("macos-arm64", "macos-x86_64") if sys.platform == "darwin" else ("linux-x86_64",)
+    for target in targets:
+        case = fixture_factory(target=target)
+        installer = case.plugin / "bin/install-runtime"
+
+        def run(changes=None, *, installer=installer, case=case):
+            return subprocess.run(
+                [str(installer)], env=case.env | (changes or {}), input="", text=True, capture_output=True, timeout=15
+            )
+
+        first = run()
+        assert first.returncode == 0, first.stderr
+        executable = Path(first.stdout.strip())
+        assert executable.is_relative_to(case.cache) and executable.is_file()
+        assert executable.read_text() == NATIVE and executable.stat().st_mode & 0o111
+        assert (executable.parent / ".complete").read_text().strip() == case.digest
+        later = run({"HARMONY_PLUGIN_FIXTURE_MODE": "http"})
+        assert later.returncode == 0 and later.stdout == first.stdout and requests(case) == 1
+        assert not list(case.cache.glob(".install-*"))
+        for variant in ("http", "corrupt", "traversal", "missing-internal", "marker", "executable-link"):
+            bad = fixture_factory(variant, target=target)
+            result = subprocess.run(
+                [str(bad.plugin / "bin/install-runtime")],
+                env=bad.env | ({"HARMONY_PLUGIN_FIXTURE_MODE": variant} if variant in {"http", "corrupt"} else {}),
+                input="",
+                text=True,
+                capture_output=True,
+                timeout=15,
+            )
+            assert result.returncode and not result.stdout, (target, variant, result.stderr)
+            assert_no_install(bad)
+
+
+@pytest.mark.skipif(
+    sys.platform not in {"darwin", "linux"}, reason="POSIX setup adapters require the host's native utilities"
+)
+def test_native_setup_concurrent_starts_download_once(fixture_factory):
+    case = fixture_factory(target="macos-arm64" if sys.platform == "darwin" else "linux-x86_64")
+    processes = []
+    try:
+        for _ in range(4):
+            processes.append(
+                subprocess.Popen(
+                    [str(case.plugin / "bin/install-runtime")],
+                    env=case.env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            )
+        paths = []
+        for process in processes:
+            out, err = process.communicate(timeout=15)
+            assert process.returncode == 0, err
+            paths.append(out)
+        assert len(set(paths)) == 1 and Path(paths[0].strip()).is_file() and requests(case) == 1
+    finally:
+        for process in processes:
+            stop(process)

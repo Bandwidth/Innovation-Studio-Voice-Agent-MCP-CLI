@@ -26,6 +26,10 @@ runtime. Their wrapper, setup instructions and reviewed release workflow are
 implemented; publication and live host acceptance remain pending. See the
 [Claude setup guide](docs/mcp.md#claude-desktop-and-claude-code).
 
+Codex uses the same plugin catalog with a setup skill that installs and registers
+the matching native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
+Native release hashes still need to be pinned before customer installation.
+
 From the installation directory, or with the executable on your PATH:
 
 ```bash

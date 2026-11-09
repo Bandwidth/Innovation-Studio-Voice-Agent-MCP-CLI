@@ -142,3 +142,32 @@ installation/resolution without GitHub downloads. It does not prove production
 URL access. An unsigned/unnotarized development runtime is not distribution-signing
 evidence. Run the real GitHub cold-download path after visibility approval; do
 not weaken OS protections or add a tunnel to bypass the current review boundary.
+
+
+## Codex setup acceptance
+
+Install through the shared catalog using `codex plugin marketplace add` and
+`codex plugin add harmony@harmony-plugins`, or a copied local marketplace while
+the release is private. The discovered skill is `harmony:harmony-setup` in the
+tested CLI; ask Codex to use that skill. It resolves its loaded path rather than
+assuming the marketplace source and install cache are interchangeable.
+
+The skill invokes the platform installer, reuses or creates the explicit Harmony
+login, and uses `codex mcp add` to register the resulting absolute executable with
+`--profile production mcp serve`. Confirm that `codex mcp get harmony --json`
+contains that command/argument list and that unrelated MCP entries remain intact.
+A conflicting existing connection requires the user's intended upgrade/name to
+be clear; do not blindly replace another profile or server.
+
+Refresh MCP or start a new session. Reuse the bounded Claude/account rows above:
+permission-filtered discovery, one owned read compared with the same installed
+CLI, then restart the connection and read again without login when the session
+is still valid. Do not create/retire resources or allocate numbers for this pass.
+Record the native archive SHA, OS/CPU, Codex version, displayed Harmony build,
+actual catalog/skill path, install/cache behavior, registration and read/restart
+results. Local transport fixtures do not prove anonymous release access or live
+authentication. Native hashes still marked `unreleased` must not be substituted.
+
+The separately registered MCP survives plugin removal; remove it with
+`codex mcp remove harmony` when desired. Logout uses Harmony's installed CLI and
+clears its shared profile session. Do not delete unrelated configuration or caches.

@@ -130,6 +130,24 @@ commands. The Grok launcher commands earlier in this README apply to Grok/Cursor
 Claude runs the executable from its own installed bundle. Keep the full native
 runtime together and use the same `production` profile for setup and MCP.
 
+## Codex
+
+Codex uses the existing Claude catalog with this folder's
+`.codex-plugin/plugin.json`. Install it with:
+
+```bash
+codex plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+codex plugin add harmony@harmony-plugins
+```
+
+Ask Codex to use the Harmony setup skill in a new session. It installs the pinned
+native archive, guides explicit browser sign-in, and registers the cached absolute
+MCP command. It preserves unrelated servers and does not import the Claude MCPB.
+Mac/Linux and Windows use the supplied platform installers; current catalog rows
+remain `unreleased` until the maintainer pins reviewed native release hashes.
+Follow the [Codex setup guide](../../docs/mcp.md#codex-local-plugin-setup) for
+supported platforms, session behavior, upgrades and removal.
+
 ## Support and service information
 
 Contact [harmony@bandwidth.com](mailto:harmony@bandwidth.com). Include the output

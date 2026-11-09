@@ -190,6 +190,7 @@ jobs:
         run: |
           sh -n plugins/harmony/bin/harmony
           sh -n packaging/mcpb/bin/harmony
+          sh -n plugins/harmony/bin/install-runtime
           uv run --frozen --no-sync ruff check .
           uv run --frozen --no-sync ruff format --check .
           uv run --frozen --no-sync pyright
@@ -263,6 +264,21 @@ jobs:
           uv run --frozen --no-sync python scripts/check_plugin.py \
             --archive "$runtime_archive" --sha256 "$archive_sha" \
             --output-dir "$RUNNER_TEMP/harmony-plugin-acceptance"
+
+      - name: Check Codex native setup against the archive
+        if: matrix.target != 'linux-arm64'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          suffix=.tar.gz
+          if [ "$RELEASE_TARGET" = windows-x86_64 ]; then suffix=.zip; fi
+          runtime_archive="dist/native/harmony-$RELEASE_VERSION-$RELEASE_TARGET$suffix"
+          read -r archive_sha archive_name < "$runtime_archive.sha256"
+          uv run --frozen --no-sync python scripts/check_plugin.py --installer \
+            --archive "$runtime_archive" --sha256 "$archive_sha" \
+            --output-dir "$RUNNER_TEMP/harmony-codex-setup-acceptance"
 
       - name: Upload native review artifacts
         uses: actions/upload-artifact@v4

@@ -16,11 +16,13 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from build_artifacts import check_stdio, clean_environment, target_name
+from build_artifacts import archive_extension, check_stdio, clean_environment, target_name
+from release_artifacts import archived_identity
 
 from harmony_client.build_info import stamped_version
 
@@ -85,7 +87,7 @@ def plugin_configuration(root: Path) -> tuple[Path, str, list[str]]:
     return plugin, command, arguments
 
 
-def pin_fixture(plugin: Path, digest: str) -> tuple[str, str]:
+def pin_fixture(plugin: Path, digest: str, *, target: str = "linux-x86_64") -> tuple[str, str]:
     catalog = plugin / "runtime.tsv"
     lines = catalog.read_text().splitlines()
     selected = []
@@ -93,13 +95,13 @@ def pin_fixture(plugin: Path, digest: str) -> tuple[str, str]:
         if not line or line.startswith("#"):
             continue
         fields = line.split("\t")
-        if len(fields) == 4 and fields[1] == "linux-x86_64":
+        if len(fields) == 4 and fields[1] == target:
             selected.append((index, fields))
     if len(selected) != 1:
-        raise ValueError("The fixture requires one Linux x86_64 runtime row.")
+        raise ValueError("The fixture requires one matching native runtime row.")
     index, fields = selected[0]
     version = fields[0]
-    expected_url = f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/harmony-{version}-linux-x86_64.tar.gz"
+    expected_url = f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/harmony-{version}-{target}{archive_extension(target)}"
     if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+-]*", version) is None or fields[3] != expected_url:
         raise ValueError("The fixture catalog must identify the expected versioned release.")
     fields[2] = digest
@@ -222,14 +224,131 @@ def check_plugin(archive: Path, digest: str, output: Path) -> dict[str, Any]:
     return report
 
 
+FIXTURE_POWERSHELL = r"""$ErrorActionPreference = 'Stop'
+$global:LASTEXITCODE = 0
+function global:curl.exe {
+    $arguments = @($args)
+    [IO.File]::AppendAllText($env:HARMONY_PLUGIN_FIXTURE_LOG, "REQUEST`n")
+    if ($env:HARMONY_PLUGIN_FIXTURE_MODE -eq 'http') { $global:LASTEXITCODE = 22; return }
+    $index = [Array]::IndexOf($arguments, '--output')
+    if ($index -lt 0 -or $arguments[-1] -cne $env:HARMONY_PLUGIN_FIXTURE_URL) {
+        $global:LASTEXITCODE = 22; return
+    }
+    Copy-Item -LiteralPath $env:HARMONY_PLUGIN_FIXTURE_ARCHIVE -Destination $arguments[$index + 1]
+    $global:LASTEXITCODE = 0
+}
+& $env:HARMONY_PLUGIN_FIXTURE_INSTALLER
+exit $LASTEXITCODE
+"""
+
+
+def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
+    target = target_name(platform.system(), platform.machine())
+    if target == "linux-arm64":
+        raise ValueError("The automated Codex setup currently supports the four desktop targets.")
+    with archive.open("rb") as stream:
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("The local archive differs from the supplied SHA-256.")
+    plugin, _, _ = plugin_configuration(PROJECT_ROOT)
+    output.mkdir(parents=True, exist_ok=False)
+    copied = output / "plugin with spaces"
+    shutil.copytree(plugin, copied, symlinks=True)
+    version, url = pin_fixture(copied, digest, target=target)
+    identity = archived_identity(archive, f"harmony-{version}-{target}", target)
+    runtime_version = stamped_version(identity)
+    if identity["version"] != version or identity["target"] != target:
+        raise ValueError("Native archive identity differs from the installer target/version.")
+    tools = output / "fixture-bin"
+    tools.mkdir()
+    (tools / "curl").write_text(FIXTURE_CURL)
+    (tools / "curl").chmod(0o755)
+    (tools / "installer.ps1").write_text(FIXTURE_POWERSHELL)
+    with tempfile.TemporaryDirectory(prefix="harmony installer acceptance ") as temporary:
+        directory = Path(temporary)
+        installer = copied / "bin" / ("install-runtime.ps1" if sys.platform == "win32" else "install-runtime")
+        command = (
+            [
+                shutil.which("powershell.exe") or "powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-File",
+                str(tools / "installer.ps1"),
+            ]
+            if sys.platform == "win32"
+            else [str(installer)]
+        )
+        environment = clean_environment(directory) | {
+            "PATH": str(tools) + os.pathsep + os.defpath,
+            "XDG_CACHE_HOME": str(directory / "cache with spaces"),
+            "HARMONY_PLUGIN_FIXTURE_ARCHIVE": str(archive),
+            "HARMONY_PLUGIN_FIXTURE_URL": url,
+            "HARMONY_PLUGIN_FIXTURE_LOG": str(directory / "requests"),
+            "HARMONY_PLUGIN_FIXTURE_INSTALLER": str(installer),
+        }
+        if sys.platform == "win32":
+            for name in ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432"):
+                if name in os.environ:
+                    environment[name] = os.environ[name]
+        first = subprocess.run(
+            command,
+            cwd=output,
+            env=environment,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=160,
+            check=True,
+        )
+        executable = Path(first.stdout.strip())
+        if not executable.is_absolute() or not executable.is_relative_to(directory) or not executable.is_file():
+            raise ValueError("Installer stdout must contain only the absolute cached executable path.")
+        expected = subprocess.check_output(
+            [str(executable), "--version"], env=environment, text=True, timeout=30
+        ).strip()
+        if expected != "harmony " + runtime_version:
+            raise ValueError("Installed executable differs from the reviewed native build.")
+        later = subprocess.run(
+            command,
+            cwd=output,
+            env=environment | {"HARMONY_PLUGIN_FIXTURE_MODE": "http"},
+            capture_output=True,
+            text=True,
+            timeout=30,
+            encoding="utf-8",
+            check=True,
+        )
+        if later.stdout != first.stdout or (directory / "requests").read_text().count("REQUEST\n") != 1:
+            raise ValueError("Cached setup changed the installation or attempted another download.")
+        asyncio.run(check_stdio(executable, directory, environment, expected_version=runtime_version))
+        tools_result = subprocess.check_output(
+            [str(executable), "tools", "list", "--json"], env=environment, text=True, timeout=30
+        )
+        if json.loads(tools_result)["data"]["count"] != 32:
+            raise ValueError("The installed CLI must preserve the 32-tool catalog.")
+    report = {
+        "target": target,
+        "build_identity": identity,
+        "archive_sha256": digest,
+        "cold_install_and_cache_reuse": "passed",
+        "offline_cli_and_stdio": "passed",
+        "scope": "local reviewed archive fixture; no login, account calls or public GitHub download",
+    }
+    (output / "offline-report.json").write_text(json.dumps(report, indent=2) + "\n")
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--archive", type=Path, required=True)
     parser.add_argument("--sha256", required=True)
     parser.add_argument("--output-dir", type=Path, required=True, help="New private fixture/handoff directory")
+    parser.add_argument(
+        "--installer", action="store_true", help="Check native Codex setup instead of the Linux MCP launcher"
+    )
     args = parser.parse_args()
     try:
-        report = check_plugin(args.archive.resolve(), args.sha256, args.output_dir.resolve())
+        checker = check_installer if args.installer else check_plugin
+        report = checker(args.archive.resolve(), args.sha256, args.output_dir.resolve())
     except (
         OSError,
         ValueError,
@@ -237,6 +356,7 @@ def main() -> int:
         TypeError,
         subprocess.SubprocessError,
         tarfile.TarError,
+        BadZipFile,
         TimeoutError,
     ) as error:
         parser.exit(1, f"Plugin acceptance failed: {error}\n")

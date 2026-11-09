@@ -159,6 +159,61 @@ can show no tools (`-32001`); expiry returns `authentication_required` (401) and
 does not open a browser. The bundle's `SETUP.md` also covers logout and session
 reuse. Disable older manual Harmony entries to avoid duplicate registrations.
 
+## Codex local plugin setup
+
+Codex reuses this repository's `.claude-plugin/marketplace.json` and the same
+`plugins/harmony/` folder. Its `.codex-plugin/plugin.json` exposes the
+`harmony-setup` skill. The current adapter uses native archives and an explicit
+setup step; it does not ask Codex to import the Claude MCPB or launch a
+Cursor-specific command.
+
+Once the native release hashes are pinned:
+
+```bash
+codex plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+codex plugin add harmony@harmony-plugins
+```
+
+In a new Codex session, ask it to use Harmony's setup skill. The skill resolves
+its own installed folder and runs `bin/install-runtime` on Mac/Linux or
+`bin/install-runtime.ps1` through Windows PowerShell. These installers support
+Mac arm64/x86_64, Windows x86_64 and Linux x86_64. Linux ARM remains a manual
+native-archive installation. Linux requires glibc 2.35 or newer and an unlocked
+Secret Service/browser/D-Bus session for sign-in. An `unreleased` pin stops installation; do not
+substitute another download or checksum.
+
+The installer returns the absolute cached executable path after verifying the
+pinned archive. Linux reuses the existing launcher/cache. Mac uses `shlock`, curl,
+shasum and BSD tar; Windows uses built-in PowerShell/.NET and curl.exe. No extra
+Python or Node installation is needed. Keep `harmony`/`harmony.exe` with `_internal`.
+Windows execution and policy compatibility still require actual Windows acceptance;
+its existing native build job now runs the local installer check.
+
+The user completes `--profile production setup` in the browser when a verified
+saved session is absent. The skill uses the normal Codex CLI to register:
+
+```bash
+codex mcp add harmony -- /absolute/path/to/harmony --profile production mcp serve
+codex mcp get harmony --json
+```
+
+Quote paths containing spaces. The host then starts the cached executable over
+stdio; no download or login occurs during MCP startup. Refresh MCP connections
+or start a new session and inspect `/mcp`. Use Harmony's own setup for login,
+not `codex mcp login`. Authentication and API permissions remain unchanged.
+
+The setup skill preserves other MCP entries and checks for an existing Harmony
+connection before replacing it. A plugin upgrade does not silently repoint a
+separately registered server; rerun setup to adopt a newly pinned runtime.
+Removing the setup plugin does not remove that server or saved session. Use
+`codex mcp remove harmony` to remove the connection and the installed Harmony
+executable's `--profile production auth logout` when you want to clear its session.
+
+Local catalog/skill discovery, Mac installation/cache reuse and absolute command
+registration were checked with Codex 0.166.0. Actual release downloads and live
+Codex account reads remain separate acceptance steps. See the
+[official local-plugin guide](https://developers.openai.com/plugins/build/plugins).
+
 ## Configure a local host during development
 
 Run setup from this checkout so the host and CLI use the same environment:

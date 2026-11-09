@@ -649,6 +649,61 @@ fixture success. Do not add GitHub credentials, new scopes or a public tunnel to
 work around the private repository. Anonymous release delivery and marketplace
 installation remain post-approval checks.
 
+## Codex metadata and native setup
+
+The existing `.claude-plugin/marketplace.json` is accepted by Codex 0.166.0;
+there is no additional catalog or private `.agents`/`.codex` configuration in the
+source tree. The same plugin folder adds `.codex-plugin/plugin.json` declaring
+`./codex-skills/`. The documented compatibility format avoids making Cursor
+`mcp.json` the portable Codex MCP configuration. Its setup skill resolves the plugin root from its loaded
+`SKILL.md` path, so neither a Cursor placeholder nor an assumed cache path is used.
+The local Codex CLI may report skills at the marketplace source location rather
+than the install-cache location; both keep the same relative layout.
+
+Direct MCPB loading did not register a server in the tested Codex version. A JSON
+control registered one. The adapter therefore uses the planned setup fallback:
+install a native runtime once and register its absolute stdio command through
+`codex mcp add`. The existing Claude MCPB and Grok paths remain independent.
+The optional automatic onboarding metadata did not resolve in this CLI, so the
+manifest exposes the ordinary setup skill and makes no automatic-setup claim.
+
+`bin/install-runtime` reuses the existing Linux x86_64 launcher. On Mac it reads
+the same pinned catalog, locks installation with native `shlock`, verifies the
+HTTPS download/SHA-256 and safe archive layout, stages the complete runtime and
+atomically moves it into the user cache. Windows uses `install-runtime.ps1` with
+an exclusive file lock, SHA-256/.NET ZIP checks and a native user-cache directory.
+Both print only the absolute cached executable path on stdout. They do not open
+a browser, register Codex or run account operations themselves. The skill keeps
+those steps explicit, reuses a verified saved session and preserves other MCP
+entries. No runtime package-manager dependency or server supervisor is added.
+
+The fixed `runtime.tsv` now has Mac arm64/x86_64 and Windows x86_64 rows as well
+as the original Linux row. Keep pins `unreleased` until their genuine native
+archives are reviewed/published; then set each desired row's actual native hash
+and keep its version/URL aligned. The optional Linux ARM build still has manual
+native installation; it is not claimed by the automated setup skill.
+
+Use the extended existing checker on the matching native host:
+
+```bash
+uv run --frozen --no-sync python scripts/check_plugin.py --installer \
+  --archive /path/to/harmony-VERSION-TARGET.tar.gz \
+  --sha256 REVIEWED_NATIVE_SHA256 \
+  --output-dir /path/to/new-private-installer-review
+```
+
+Use `.zip` for Windows. It copies the real plugin, pins only that private copy
+and substitutes local transport at the process boundary (a curl fixture or
+PowerShell function). Cold install, cached startup without another download,
+native version, static 32-tool inventory and offline stdio checks must pass.
+No runtime URL override, login, account request or production catalog edit is used.
+The existing native workflow runs it after archive creation on the four desktop
+targets; Linux keeps the original Grok check too. Actual Windows execution still
+needs that Windows runner or a Windows workstation. Windows script signing and
+policy compatibility are separate platform acceptance, not something the helper
+bypasses. Real GitHub delivery and live Codex use remain in the existing acceptance
+guide and owner release sequence.
+
 ## Contract maintenance prerequisites
 
 - Use the project's Python 3.13 environment. These reference inputs are needed
