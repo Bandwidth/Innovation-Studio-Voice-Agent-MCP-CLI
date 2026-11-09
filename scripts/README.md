@@ -105,6 +105,58 @@ contract-reference records. The source build excludes these local inputs while
 retaining public examples, live-test scripts and fixtures. Aggregate public
 contract provenance is still checked by the existing contract validator.
 
+## MCPB packaging
+
+The Grok/Cursor plugin and its Linux release launcher are unchanged. MCPB is an
+additional artifact containing the same reviewed native executables and complete
+`_internal` directories. It does not add a second application or auth flow.
+
+On a macOS or Linux build machine, install Node.js/npm, then use the existing
+builder with a directory containing **only** the selected native archive,
+`.sha256` and `.build.json` triples. Use the approved source commit and each
+archive's SHA-256, as with the native release helper. Keep the MCPB output
+directory separate from the native inputs:
+
+```bash
+uv run --frozen --no-sync python scripts/build_artifacts.py \
+  --mcpb-assets dist/reviewed-native-assets \
+  --source-commit FULL_REVIEWED_SOURCE_SHA \
+  --runtime-sha256 macos-arm64=REVIEWED_ARCHIVE_SHA256 \
+  --runtime-sha256 macos-x86_64=REVIEWED_ARCHIVE_SHA256 \
+  --runtime-sha256 windows-x86_64=REVIEWED_ARCHIVE_SHA256 \
+  --runtime-sha256 linux-x86_64=REVIEWED_ARCHIVE_SHA256 \
+  --output-dir dist/mcpb
+```
+
+Choose the targets actually present; Linux arm64 is also supported. Inputs must
+identify the same clean source/version. The command does not invoke PyInstaller
+or run foreign-platform executables. It stages only the reviewed runtime bytes,
+`packaging/mcpb/manifest.json` and the small POSIX platform selector; the manifest's
+`0.0.0` template version is replaced by `pyproject.toml`. A Windows command override
+runs `harmony.exe` directly. Both Mac CPUs and Linux CPUs use the selector.
+
+The builder invokes `npm exec --yes --package=@anthropic-ai/mcpb@2.1.2 -- mcpb pack`
+against that staging directory. The pinned official CLI validates the manifest
+and creates the bundle. Its first invocation may download the build tool from
+npm; customer machines need neither Node.js nor npm. No npm application or
+customer runtime dependency is introduced. Packing requires a Unix host because
+the CLI does not preserve Unix executable modes when run on Windows.
+
+The builder then checks the complete file inventory, SHA-256 of each file and
+Unix permissions against the staged payload. The CLI dereferences symlinks, so
+symlink-bearing native archives are rejected instead of silently changing their
+layout. Keep those as native archives until that packing limitation is resolved.
+Existing nonempty runtime notices are required. A failed validation publishes
+nothing; existing versioned outputs are never replaced.
+
+Outputs are `harmony-VERSION.mcpb`, its `.sha256` and
+`harmony-VERSION.build.json` with the native source/target/checksum inputs and
+packer version. This command creates local artifacts only. It does not upload,
+sign or notarize them, change the plugin release pin, or validate Claude host
+installation. The existing explicit browser setup and OS credential storage
+remain required before tool discovery. Host-specific installation/setup and
+workflow promotion are separate from local bundle creation.
+
 ### Native verification coverage
 
 The version 0.1.0 review builds checked on 2026-11-03 have this coverage:

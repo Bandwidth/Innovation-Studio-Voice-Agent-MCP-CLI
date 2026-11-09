@@ -1,4 +1,4 @@
-"""Freeze and verify the shared CLI/MCP executable on its native OS."""
+"""Build native CLI/MCP runtimes or package reviewed runtimes as MCPB."""
 
 import argparse
 import asyncio
@@ -19,7 +19,7 @@ from importlib.metadata import distribution
 from importlib.metadata import version as installed_version
 from pathlib import Path, PurePosixPath
 from typing import Any
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
@@ -228,7 +228,7 @@ def runtime_notices(binaries: Sequence[tuple[str, str, str]]) -> list[tuple[str,
     return [(name, str(source), "DATA") for source, name in notices]
 
 
-def check_runtime(bundle: Path, version: str) -> None:
+def check_runtime_layout(bundle: Path) -> None:
     check_public_paths(path.relative_to(bundle).as_posix() for path in bundle.rglob("*"))
     required_notices = ["licenses/CPython/LICENSE.txt", "licenses/PyInstaller/COPYING.txt"]
     if any((bundle / "_internal").glob("libgcc_s*")):
@@ -237,6 +237,10 @@ def check_runtime(bundle: Path, version: str) -> None:
         notice = bundle / "_internal" / name
         if not notice.is_file() or not notice.stat().st_size:
             raise ValueError(f"Runtime is missing its native license material: {name}")
+
+
+def check_runtime(bundle: Path, version: str) -> None:
+    check_runtime_layout(bundle)
     expected_version = stamped_version(read_build_identity(bundle, version))
     with tempfile.TemporaryDirectory(prefix="harmony runtime check ") as temporary:
         directory = Path(temporary)
@@ -406,8 +410,39 @@ def main() -> int:
     parser.add_argument(
         "--archive", action="store_true", help="Also verify a platform archive and write its SHA-256 sidecar"
     )
+    parser.add_argument("--mcpb-assets", type=Path, help="Pack reviewed native archives instead of running PyInstaller")
+    parser.add_argument(
+        "--runtime-sha256",
+        action="append",
+        default=[],
+        metavar="TARGET=SHA256",
+        help="Reviewed MCPB input; repeat per target",
+    )
     args = parser.parse_args()
+    if args.mcpb_assets is not None:
+        if args.target or args.archive or not args.source_commit or not args.runtime_sha256:
+            parser.error("--mcpb-assets requires --source-commit/--runtime-sha256; omit --target/--archive.")
+    elif args.runtime_sha256:
+        parser.error("--runtime-sha256 requires --mcpb-assets.")
     try:
+        if args.mcpb_assets is not None:
+            from release_artifacts import pack_mcpb
+
+            checksums = {}
+            for selected in args.runtime_sha256:
+                target, separator, digest = selected.partition("=")
+                if not separator or target in checksums:
+                    raise ValueError("Supply each MCPB runtime once as TARGET=SHA256.")
+                checksums[target] = digest
+            destination = pack_mcpb(
+                args.mcpb_assets,
+                args.output_dir,
+                source_version(PROJECT_ROOT, args.version),
+                args.source_commit,
+                checksums,
+            )
+            print(f"Verified MCPB: {destination}")
+            return 0
         destination = build_artifacts(
             args.output_dir,
             args.version,
@@ -415,7 +450,7 @@ def main() -> int:
             source_commit=args.source_commit,
             archive=args.archive,
         )
-    except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, TimeoutError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, BadZipFile, TimeoutError) as error:
         parser.exit(1, f"Runtime build failed: {error}\n")
     print(f"Verified runtime: {destination}")
     return 0

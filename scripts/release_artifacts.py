@@ -3,17 +3,27 @@
 import argparse
 import hashlib
 import json
+import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Any
 from zipfile import BadZipFile, ZipFile
 
-from build_artifacts import NATIVE_TARGETS, archive_extension, check_public_paths, source_identity, source_version
+from build_artifacts import (
+    NATIVE_TARGETS,
+    archive_extension,
+    check_public_paths,
+    check_runtime_layout,
+    source_identity,
+    source_version,
+)
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -21,6 +31,7 @@ from harmony_client.build_info import stamped_version
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TARGET = "linux-x86_64"
+MCPB_CLI_VERSION = "2.1.2"
 
 
 def validate_request(version: str, target: str, source: str, run_id: str, tag: str, digest: str) -> None:
@@ -171,6 +182,130 @@ def validate_assets(
     directory: Path, version: str, source: str, digest: str, *, target: str = TARGET
 ) -> tuple[Path, ...]:
     return validate_asset_set(directory, version, source, {target: digest})
+
+
+def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksums: Mapping[str, str]) -> Path:
+    if os.name == "nt":
+        raise ValueError("Pack MCPB on macOS or Linux to preserve native Unix executable modes.")
+    validate_asset_set(directory, version, source, checksums)
+    output = output.resolve()
+    if output.is_relative_to(directory.resolve()):
+        raise ValueError("Keep MCPB output outside the reviewed native asset directory.")
+    archive = output / f"harmony-{version}.mcpb"
+    checksum = archive.with_name(archive.name + ".sha256")
+    manifest_file = archive.with_suffix(".build.json")
+    if any(path.exists() for path in (archive, checksum, manifest_file)):
+        raise ValueError("The versioned MCPB/checksum/manifest already exists; choose another output directory.")
+    targets = [target for target in NATIVE_TARGETS if target in checksums]
+    template = PROJECT_ROOT / "packaging/mcpb"
+    manifest = json.loads((template / "manifest.json").read_text(encoding="utf-8"))
+    manifest["version"] = version
+    platforms = {"macos": "darwin", "windows": "win32", "linux": "linux"}
+    manifest["compatibility"] = {"platforms": sorted({platforms[target.split("-")[0]] for target in targets})}
+    if "windows-x86_64" in targets:
+        manifest["server"]["mcp_config"]["platform_overrides"] = {
+            "win32": {"command": "${__dirname}/server/windows-x86_64/harmony.exe"}
+        }
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="harmony-mcpb-", dir=output) as temporary:
+        staging = Path(temporary)
+        payload = staging / "payload"
+        (payload / "bin").mkdir(parents=True)
+        shutil.copy2(template / "bin/harmony", payload / "bin/harmony")
+        (payload / "bin/harmony").chmod(0o755)
+        (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        for target in targets:
+            native, _, _ = runtime_assets(directory, version, target)
+            extracted = staging / target
+            if archive_extension(target) == ".zip":
+                with ZipFile(native) as packed:
+                    packed.extractall(extracted)
+            else:
+                with tarfile.open(native, "r:gz") as packed:
+                    packed.extractall(extracted, filter="data")
+            runtime = extracted / f"harmony-{version}-{target}"
+            # The pinned packer dereferences links, so reject them instead of changing native layout.
+            if any(path.is_symlink() for path in runtime.rglob("*")):
+                raise ValueError("The MCPB CLI cannot preserve native symlinks; keep this runtime as a native archive.")
+            check_runtime_layout(runtime)
+            executable = runtime / ("harmony.exe" if target.startswith("windows-") else "harmony")
+            if not executable.is_file() or (
+                not target.startswith("windows-") and not executable.stat().st_mode & 0o111
+            ):
+                raise ValueError("The native runtime is missing its executable or Unix execute permission.")
+            (payload / "server").mkdir(exist_ok=True)
+            shutil.move(runtime, payload / "server" / target)
+        packed = staging / archive.name
+        npm = shutil.which("npm")
+        if npm is None:
+            raise ValueError("Install Node.js/npm on the build machine to run the pinned MCPB CLI.")
+        files = {}
+        for path in payload.rglob("*"):
+            if path.is_file():
+                with path.open("rb") as stream:
+                    files[path.relative_to(payload).as_posix()] = (
+                        hashlib.file_digest(stream, "sha256").digest(),
+                        path.stat().st_mode & 0o777,
+                    )
+        subprocess.run(
+            [
+                npm,
+                "exec",
+                "--yes",
+                f"--package=@anthropic-ai/mcpb@{MCPB_CLI_VERSION}",
+                "--",
+                "mcpb",
+                "pack",
+                str(payload),
+                str(packed),
+            ],
+            check=True,
+            timeout=300,
+        )
+        with ZipFile(packed) as bundle:
+            if set(bundle.namelist()) != set(files) or len(bundle.namelist()) != len(files):
+                raise ValueError("The MCPB packer omitted or added payload files.")
+            for name, (expected_digest, expected_mode) in files.items():
+                with bundle.open(name) as entry:
+                    digest = hashlib.sha256()
+                    for block in iter(lambda: entry.read(1024 * 1024), b""):
+                        digest.update(block)
+                    if digest.digest() != expected_digest:
+                        raise ValueError(f"The MCPB packer changed a payload file: {name}")
+                if (bundle.getinfo(name).external_attr >> 16) & 0o777 != expected_mode:
+                    raise ValueError(f"The MCPB packer changed native file permissions: {name}")
+        with packed.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        staged_checksum = staging / checksum.name
+        staged_checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        staged_manifest = staging / manifest_file.name
+        staged_manifest.write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "source_commit": source,
+                    "source_dirty": False,
+                    "targets": targets,
+                    "runtime_sha256": {target: checksums[target] for target in targets},
+                    "mcpb_cli_version": MCPB_CLI_VERSION,
+                    "archive": archive.name,
+                    "sha256": digest,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        published: list[Path] = []
+        try:
+            for src, dest in ((packed, archive), (staged_checksum, checksum), (staged_manifest, manifest_file)):
+                os.link(src, dest)
+                published.append(dest)
+        except OSError:
+            for dest in reversed(published):
+                dest.unlink()
+            raise
+    return archive
 
 
 def github(path: str, *, payload: dict[str, Any] | None = None, missing_ok: bool = False, method: str = "POST") -> Any:

@@ -86,6 +86,8 @@ def check_package(directory: Path) -> None:
             ".github/workflows/quality.yml",
             ".github/workflows/release.yml",
             "packaging/harmony.spec",
+            "packaging/mcpb/manifest.json",
+            "packaging/mcpb/bin/harmony",
             ".cursor-plugin/marketplace.json",
             "plugins/harmony/.cursor-plugin/plugin.json",
             "plugins/harmony/mcp.json",

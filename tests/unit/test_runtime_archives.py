@@ -6,8 +6,10 @@ import json
 import os
 import shutil
 import stat
+import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile, ZipInfo
 
 import pytest
 
@@ -172,3 +174,174 @@ def test_windows_archive_refuses_links_instead_of_losing_their_semantics(tmp_pat
     with pytest.raises(ValueError, match="symbolic links"):
         build.archive_runtime(bundle, "0.1.0", "windows-x86_64")
     assert list(tmp_path.iterdir()) == [bundle]
+
+
+def mcpb_assets(tmp_path, monkeypatch, targets):
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    checksums = {}
+    monkeypatch.setattr(build, "check_runtime", lambda *args: None)
+    for target in targets:
+        bundle, _ = runtime(tmp_path, target)
+        for name in ("CPython/LICENSE.txt", "PyInstaller/COPYING.txt"):
+            notice = bundle / "_internal/licenses" / name
+            notice.parent.mkdir(parents=True, exist_ok=True)
+            notice.write_text("runtime notice")
+        archive = build.archive_runtime(bundle, "0.1.0", target)
+        paths = release.runtime_assets(tmp_path, "0.1.0", target)
+        for path in paths:
+            shutil.copy2(path, assets / path.name)
+        checksums[target] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    return assets, checksums
+
+
+def fixture_mcpb_pack(arguments, **kwargs):
+    payload, output = map(Path, arguments[-2:])
+    with ZipFile(output, "w") as bundle:
+        for path in payload.rglob("*"):
+            if path.is_file():
+                entry = ZipInfo(path.relative_to(payload).as_posix())
+                entry.create_system = 3
+                entry.external_attr = (path.stat().st_mode & 0o777) << 16
+                bundle.writestr(entry, path.read_bytes())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
+def test_mcpb_reuses_reviewed_assets_and_preserves_all_native_files(tmp_path, monkeypatch):
+    targets = ["macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"]
+    assets, checksums = mcpb_assets(tmp_path, monkeypatch, targets)
+    calls = []
+
+    def pack(arguments, **kwargs):
+        assert arguments[1:-2] == ["exec", "--yes", "--package=@anthropic-ai/mcpb@2.1.2", "--", "mcpb", "pack"]
+        assert kwargs == {"check": True, "timeout": 300}
+        calls.append(arguments)
+        fixture_mcpb_pack(arguments, **kwargs)
+
+    monkeypatch.setattr(release.shutil, "which", lambda _: "/usr/bin/npm")
+    monkeypatch.setattr(release.subprocess, "run", pack)
+    output = tmp_path / "output with spaces"
+    archive = release.pack_mcpb(assets, output, "0.1.0", "a" * 40, checksums)
+    assert len(calls) == 1
+    with ZipFile(archive) as bundle:
+        manifest = json.loads(bundle.read("manifest.json"))
+        assert manifest["version"] == "0.1.0" and manifest["server"]["type"] == "binary"
+        assert manifest["compatibility"]["platforms"] == ["darwin", "linux", "win32"]
+        config = manifest["server"]["mcp_config"]
+        assert config["command"] == "${__dirname}/bin/harmony"
+        assert config["args"] == ["--profile", "production", "mcp", "serve"]
+        assert config["platform_overrides"] == {"win32": {"command": "${__dirname}/server/windows-x86_64/harmony.exe"}}
+        for target in targets:
+            executable = "harmony.exe" if target.startswith("windows-") else "harmony"
+            assert bundle.read(f"server/{target}/{executable}") == b"runtime fixture"
+            assert bundle.read(f"server/{target}/_internal/licenses/CPython/LICENSE.txt") == b"runtime notice"
+            assert (
+                json.loads(bundle.read(f"server/{target}/_internal/harmony_client/_build.json"))["source_commit"]
+                == "a" * 40
+            )
+    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    assert archive.with_name(archive.name + ".sha256").read_text() == f"{digest}  {archive.name}\n"
+    metadata = json.loads(archive.with_suffix(".build.json").read_text())
+    assert metadata["runtime_sha256"] == checksums and metadata["sha256"] == digest
+    assert metadata["mcpb_cli_version"] == "2.1.2" and metadata["source_commit"] == "a" * 40
+    with pytest.raises(ValueError, match="already exists"):
+        release.pack_mcpb(assets, output, "0.1.0", "a" * 40, checksums)
+    with pytest.raises(ValueError, match="outside the reviewed"):
+        release.pack_mcpb(assets, assets, "0.1.0", "a" * 40, checksums)
+    assert len(calls) == 1 and not list(output.glob("harmony-mcpb-*"))
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
+def test_mcpb_refuses_unreviewed_bytes_and_link_flattening_before_running_tool(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        release.subprocess, "run", lambda *args, **kwargs: pytest.fail("Invalid inputs must not run npm")
+    )
+    assets, checksums = mcpb_assets(tmp_path, monkeypatch, ["macos-arm64"])
+    archive, _, _ = release.runtime_assets(assets, "0.1.0", "macos-arm64")
+    original = archive.read_bytes()
+    archive.write_bytes(original + b"changed")
+    with pytest.raises(ValueError, match="checksum"):
+        release.pack_mcpb(assets, tmp_path / "output", "0.1.0", "a" * 40, checksums)
+    archive.write_bytes(original)
+    for path in release.runtime_assets(tmp_path, "0.1.0", "macos-arm64"):
+        path.unlink()
+    runtime_dir = tmp_path / "harmony-0.1.0-macos-arm64"
+    (runtime_dir / "_internal/link").symlink_to("../harmony")
+    build.archive_runtime(runtime_dir, "0.1.0", "macos-arm64")
+    for path in release.runtime_assets(tmp_path, "0.1.0", "macos-arm64"):
+        shutil.copy2(path, assets / path.name)
+    checksums["macos-arm64"] = hashlib.sha256(archive.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="cannot preserve native symlinks"):
+        release.pack_mcpb(assets, tmp_path / "output", "0.1.0", "a" * 40, checksums)
+    assert not list((tmp_path / "output").iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
+def test_mcpb_packer_failure_or_payload_loss_never_publishes_outputs(tmp_path, monkeypatch):
+    assets, checksums = mcpb_assets(tmp_path, monkeypatch, ["linux-x86_64"])
+    monkeypatch.setattr(release.shutil, "which", lambda _: "/usr/bin/npm")
+    for failure in ("tool", "missing", "permissions"):
+
+        def pack(arguments, failure=failure, **kwargs):
+            if failure == "tool":
+                raise subprocess.CalledProcessError(1, arguments)
+            payload = Path(arguments[-2])
+            executable = payload / "server/linux-x86_64/harmony"
+            if failure == "missing":
+                executable.unlink()
+            if failure == "permissions":
+                executable.chmod(0o644)
+            fixture_mcpb_pack(arguments, **kwargs)
+
+        monkeypatch.setattr(release.subprocess, "run", pack)
+        output = tmp_path / failure
+        with pytest.raises((ValueError, subprocess.CalledProcessError)):
+            release.pack_mcpb(assets, output, "0.1.0", "a" * 40, checksums)
+        assert not list(output.iterdir())
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The platform selector is a POSIX shell script")
+def test_mcpb_selector_chooses_cpu_forwards_arguments_and_fails_cleanly(tmp_path):
+    payload = tmp_path / "bundle with spaces"
+    (payload / "bin").mkdir(parents=True)
+    selector = payload / "bin/harmony"
+    shutil.copy2(SCRIPT.parents[1] / "packaging/mcpb/bin/harmony", selector)
+    selector.chmod(0o755)
+    commands = tmp_path / "commands"
+    commands.mkdir()
+    uname = commands / "uname"
+    uname.write_text('#!/bin/sh\ncase "$1" in -s) echo "$TEST_SYSTEM" ;; -m) echo "$TEST_CPU" ;; esac\n')
+    uname.chmod(0o755)
+    cases = [
+        ("Darwin", "arm64", "macos-arm64"),
+        ("Darwin", "x86_64", "macos-x86_64"),
+        ("Linux", "aarch64", "linux-arm64"),
+        ("Linux", "x86_64", "linux-x86_64"),
+    ]
+    for system, cpu, target in cases:
+        native = payload / "server" / target / "harmony"
+        native.parent.mkdir(parents=True)
+        native.write_text('#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n')
+        native.chmod(0o755)
+        environment = {
+            **os.environ,
+            "PATH": str(commands) + os.pathsep + os.defpath,
+            "TEST_SYSTEM": system,
+            "TEST_CPU": cpu,
+        }
+        result = subprocess.run(
+            [str(selector), "--profile", "space name", "mcp", "serve"],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert result.stdout.splitlines() == [str(native), "--profile", "space name", "mcp", "serve"]
+        assert not result.stderr
+    for system, cpu in [("Other", "x86_64"), ("Linux", "ppc64le"), ("Linux", "amd64")]:
+        if cpu == "amd64":
+            (payload / "server/linux-x86_64/harmony").unlink()
+        result = subprocess.run(
+            [str(selector)], capture_output=True, text=True, env={**environment, "TEST_SYSTEM": system, "TEST_CPU": cpu}
+        )
+        assert result.returncode == 1 and not result.stdout and "Harmony bundle" in result.stderr
