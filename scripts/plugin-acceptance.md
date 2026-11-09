@@ -146,18 +146,23 @@ not weaken OS protections or add a tunnel to bypass the current review boundary.
 
 ## Codex setup acceptance
 
-Install through the shared catalog using `codex plugin marketplace add` and
-`codex plugin add harmony@harmony-plugins`, or a copied local marketplace while
+Use an already installed review plugin, or install through the desktop Plugins
+UI or the shared catalog CLI (`codex plugin marketplace add` and
+`codex plugin add harmony@harmony-plugins`). Use a copied local marketplace while
 the release is private. The discovered skill is `harmony:harmony-setup` in the
 tested CLI; ask Codex to use that skill. It resolves its loaded path rather than
 assuming the marketplace source and install cache are interchangeable.
 
 The skill invokes the platform installer, reuses or creates the explicit Harmony
 login, and uses `codex mcp add` to register the resulting absolute executable with
-`--profile production mcp serve`. Confirm that `codex mcp get harmony --json`
+`--profile production mcp serve`. Confirm that `codex mcp get <selected-name> --json`
 contains that command/argument list and that unrelated MCP entries remain intact.
-A conflicting existing connection requires the user's intended upgrade/name to
-be clear; do not blindly replace another profile or server.
+List existing Harmony commands and preserve their actual names (for example
+`harmony-local`). A conflicting profile or ambiguous match requires the user's
+intended connection to be clear. For cache/session, browser or network sandbox
+restrictions, request execution approval for the affected command and retry once.
+If the approval category is disabled, record that policy blocker; do not label
+it an authentication failure or require a particular permission-mode name.
 
 Refresh MCP or start a new session. Reuse the bounded Claude/account rows above:
 permission-filtered discovery, one owned read compared with the same installed
@@ -169,7 +174,7 @@ results. Local transport fixtures do not prove anonymous release access or live
 authentication. Native hashes still marked `unreleased` must not be substituted.
 
 The separately registered MCP survives plugin removal; remove it with
-`codex mcp remove harmony` when desired. Logout uses Harmony's installed CLI and
+`codex mcp remove <selected-name>` when desired. Logout uses Harmony's installed CLI and
 clears its shared profile session. Do not delete unrelated configuration or caches.
 
 

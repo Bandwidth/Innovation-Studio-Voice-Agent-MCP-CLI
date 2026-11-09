@@ -405,6 +405,25 @@ def test_native_setup_returns_cached_executable_and_rejects_bad_downloads(fixtur
         later = run({"HARMONY_PLUGIN_FIXTURE_MODE": "http"})
         assert later.returncode == 0 and later.stdout == first.stdout and requests(case) == 1
         assert not list(case.cache.glob(".install-*"))
+        if target.startswith("macos-"):
+            denied = fixture_factory(target=target)
+            tools = denied.curl.parent
+            (tools / "shlock").write_text('#!/bin/sh\nprintf "shlock: open: Operation not permitted\\n" >&2\nexit 1\n')
+            (tools / "shlock").chmod(0o755)
+            (tools / "sleep").write_text('#!/bin/sh\nprintf "unexpected retry\\n" >&2\nexit 99\n')
+            (tools / "sleep").chmod(0o755)
+            denied_result = subprocess.run(
+                [str(denied.plugin / "bin/install-runtime")],
+                env=denied.env,
+                input="",
+                text=True,
+                capture_output=True,
+                timeout=5,
+            )
+            assert denied_result.returncode == 1 and not denied_result.stdout
+            assert "approval" in denied_result.stderr and "unexpected retry" not in denied_result.stderr
+            assert requests(denied) == 0
+            assert_no_install(denied)
         for variant in ("http", "corrupt", "traversal", "missing-internal", "marker", "executable-link"):
             bad = fixture_factory(variant, target=target)
             result = subprocess.run(

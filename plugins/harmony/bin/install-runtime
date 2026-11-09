@@ -50,7 +50,8 @@ harmony_lock="$harmony_entry.setup-lock"
 [ ! -L "$harmony_lock" ] || fail 'The cache lock must not be a symbolic link.'
 command -v shlock >/dev/null 2>&1 || fail 'macOS shlock is unavailable.'
 harmony_wait=0
-until shlock -f "$harmony_lock" -p "$$"; do
+until harmony_lock_error=$(shlock -f "$harmony_lock" -p "$$" 2>&1); do
+    [ -z "$harmony_lock_error" ] || fail 'Could not create the runtime cache lock. Check cache access and disk space; if sandboxed, request execution approval for this setup command.'
     harmony_wait=$((harmony_wait + 1))
     [ "$harmony_wait" -lt 150 ] || fail 'Timed out waiting for another installation.'
     sleep 1

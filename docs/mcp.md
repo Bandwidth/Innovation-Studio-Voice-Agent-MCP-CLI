@@ -167,14 +167,17 @@ Codex reuses this repository's `.claude-plugin/marketplace.json` and the same
 setup step; it does not ask Codex to import the Claude MCPB or launch a
 Cursor-specific command.
 
-Once the native release hashes are pinned:
+Install Harmony through the desktop Plugins UI or, once native release hashes
+are pinned, through the CLI:
 
 ```bash
 codex plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
 codex plugin add harmony@harmony-plugins
 ```
 
-In a new Codex session, ask it to use Harmony's setup skill. The skill resolves
+If Harmony is already installed, continue with its setup skill instead of
+repeating marketplace/plugin installation. In a new Codex session, ask it to use
+Harmony's setup skill. The skill resolves
 its own installed folder and runs `bin/install-runtime` on Mac/Linux or
 `bin/install-runtime.ps1` through Windows PowerShell. These installers support
 Mac arm64/x86_64, Windows x86_64 and Linux x86_64. Linux ARM remains a manual
@@ -189,8 +192,22 @@ Python or Node installation is needed. Keep `harmony`/`harmony.exe` with `_inter
 Windows execution and policy compatibility still require actual Windows acceptance;
 its existing native build job now runs the local installer check.
 
+Setup needs access to the normal user cache/session directories, credential
+store, network and browser. The skill requests the host's execution approval
+when a command needs access outside its sandbox. A native session-coordination
+error is not proof of sign-out; a restricted browser launch can fail even when
+the login configuration is correct. Retry the affected command once with the
+required approval. If requests are disabled (such as `sandbox_approval=false`),
+the host must permit that approval category before setup can continue. Permission
+mode labels alone do not establish that access; automatic review is not required.
+The skill does not change permission policies or require Full Access. See
+[Codex approval categories](https://learn.chatgpt.com/docs/agent-approvals-security).
+
 The user completes `--profile production setup` in the browser when a verified
-saved session is absent. The skill uses the normal Codex CLI to register:
+saved session is absent. The skill lists existing Harmony stdio commands and
+reuses their actual names, including names such as `harmony-local`. It confirms
+the effective profile and asks which entry to use if matches are ambiguous.
+For a new connection named `harmony`, it uses:
 
 ```bash
 codex mcp add harmony -- /absolute/path/to/harmony --profile production mcp serve
@@ -206,7 +223,7 @@ The setup skill preserves other MCP entries and checks for an existing Harmony
 connection before replacing it. A plugin upgrade does not silently repoint a
 separately registered server; rerun setup to adopt a newly pinned runtime.
 Removing the setup plugin does not remove that server or saved session. Use
-`codex mcp remove harmony` to remove the connection and the installed Harmony
+`codex mcp remove NAME` with the selected entry name to remove the connection and the installed Harmony
 executable's `--profile production auth logout` when you want to clear its session.
 
 Local catalog/skill discovery, Mac installation/cache reuse and absolute command
@@ -233,12 +250,17 @@ copy this into the supported Codex session:
 Set up Harmony on this machine from the official repository:
 https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
 
-Follow docs/mcp.md and install the Harmony plugin from its shared marketplace.
-Use its harmony-setup skill. Check that the Codex CLI is available first;
+Follow docs/mcp.md. Reuse an installed Harmony plugin, or install it from its
+shared marketplace using the host UI or supported CLI. Use its harmony-setup
+skill. Check that the Codex CLI is available first;
 if it is missing, explain the prerequisite rather than installing other runtimes.
 Use only the pinned native release and verify its checksum. Preserve my other
-MCP connections. Let me complete browser sign-in; keep credentials out of chat.
-Confirm connection with one owned-resource read and a cached restart, then
+MCP connections, reusing the actual name of an existing Harmony connection.
+Request command-level execution approval when setup needs cache/session writes,
+network, native credential storage or browser launch outside the sandbox.
+If approval requests are disabled, explain the required host capability and stop;
+do not change permission policies. Let me complete browser sign-in and native
+store prompts; keep credentials out of chat. Confirm connection with one owned-resource read and a cached restart, then
 report the installed version and result. Do not create or change account resources.
 If the release is unavailable or unpinned, stop and report that exact issue.
 ```

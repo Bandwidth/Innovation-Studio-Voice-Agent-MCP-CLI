@@ -678,6 +678,11 @@ a browser, register Codex or run account operations themselves. The skill keeps
 those steps explicit, reuses a verified saved session and preserves other MCP
 entries. No runtime package-manager dependency or server supervisor is added.
 
+The Mac native setup helper retries silent `shlock` contention within its existing
+150-second bound. Reported lock errors stop immediately with cache-access and
+execution-approval guidance. The setup skill handles permission requests and
+existing connection names; no native runtime rebuild is needed for those changes.
+
 The fixed `runtime.tsv` now has Mac arm64/x86_64 and Windows x86_64 rows as well
 as the original Linux row. Keep pins `unreleased` until their genuine native
 archives are reviewed/published; then set each desired row's actual native hash
