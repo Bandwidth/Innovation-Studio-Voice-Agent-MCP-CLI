@@ -166,7 +166,8 @@ described below. Live client acceptance remains separate from local packing.
 Cursor catalog. The folder contains a manifest for each host: Cursor selects
 `mcp.json`, while Claude Code selects the versioned GitHub MCPB URL. Metadata
 checks keep the shared identity, version and publisher fields aligned. A new
-runtime/package version requires updating both host manifests and the MCPB URL;
+runtime/package version requires updating the Cursor, Claude and Codex manifests,
+the native catalog versions/URLs and the MCPB URL;
 release wiring must publish that exact asset before claiming installation works.
 There is no additional hosted MCP endpoint or customer-side downloader here.
 

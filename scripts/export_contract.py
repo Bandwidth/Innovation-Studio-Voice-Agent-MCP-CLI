@@ -69,7 +69,7 @@ def build_export(
     reference_python: Path,
     api_prefix: str = "/v1",
 ) -> tuple[bytes, bytes, bytes]:
-    if not re.fullmatch(r"[0-9a-f]{40,64}", source_revision):
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source_revision):
         raise ValueError("Source revision must be a full Git object ID")
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", api_prefix):
         raise ValueError("Invalid API prefix")

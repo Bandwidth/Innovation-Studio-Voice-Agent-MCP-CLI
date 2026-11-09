@@ -370,7 +370,9 @@ Failed, partial, incomplete, and uncertain operations set `isError`. Accepted
 and pending writes remain successful submissions; they do not promise backend
 readiness. Calendar consent links retain the browser-authorization status.
 Inspect retained state before following up after a partial or unknown mutation.
-The adapter adds no automatic mutation retry, polling, or resume mechanism.
+The transport adds no automatic mutation retry or resume mechanism. Complete
+creation and existing-skill attachment use bounded projection reads in the
+shared operations; other accepted updates require explicit readback.
 
 Unknown/private names return a safe `unknown_tool` result without contacting
 the session provider or API. Input, permission, and API errors use the shared

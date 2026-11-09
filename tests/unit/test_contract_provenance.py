@@ -87,6 +87,11 @@ def test_export_separates_private_inputs_and_captures_imported_dependency(refere
     )
     with pytest.raises(ValueError, match="source-file checksums"):
         exporter.source_files_checksum({"source.py": "invalid"})
+    for revision in ("", "a" * 39, "a" * 41, "a" * 63, "a" * 65, "g" * 40):
+        with pytest.raises(ValueError, match="full Git object ID"):
+            exporter.build_export(inputs[0], inputs[1], revision, inputs[3])
+    _, _, sha256_record = exporter.build_export(inputs[0], inputs[1], "b" * 64, inputs[3])
+    assert json.loads(sha256_record)["source_revision"] == "b" * 64
 
 
 def test_packaged_public_record_rejects_private_fields_bad_shapes_and_checksum_drift():
