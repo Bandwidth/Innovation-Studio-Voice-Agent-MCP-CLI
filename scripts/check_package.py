@@ -65,6 +65,9 @@ def check_package(directory: Path) -> None:
             "src/harmony_client/mcp/__init__.py",
             "src/harmony_client/mcp/server.py",
             "src/harmony_client/mcp/tools.py",
+            "src/harmony_client/mcp/auth.py",
+            "src/harmony_client/auth/service.py",
+            "tests/unit/test_mcp_auth.py",
             "src/harmony_client/mcp/instructions.py",
             "tests/live-tests/test_shared_interface.py",
             "tests/live-tests/test_cli_interface.py",
@@ -86,6 +89,9 @@ def check_package(directory: Path) -> None:
             ".github/workflows/quality.yml",
             ".github/workflows/release.yml",
             "packaging/harmony.spec",
+            "packaging/claude/launch.sh",
+            "packaging/claude/launch.ps1",
+            "packaging/claude/SETUP.md",
             "packaging/mcpb/manifest.json",
             "packaging/mcpb/SETUP.md",
             "packaging/mcpb/bin/harmony",
@@ -192,8 +198,18 @@ elif mode == "mcp-tools":
     if not instructions or "harmony --profile production setup" not in instructions:
         raise SystemExit("Packaged MCP server is missing selected-profile setup instructions")
     for name, tool in tools.items():
-        if tool.input_schema != public_input_schema(name):
-            raise SystemExit("Packaged MCP schema differs from the bundled contract")
+        expected = public_input_schema(name)
+        if name in {"create_agent", "add_agent_skill"}:
+            if "oneOf" not in expected or {"oneOf", "anyOf", "allOf"} & tool.input_schema.keys():
+                raise SystemExit("Packaged MCP creation schemas must keep strict validation separate from presentation")
+            expected.pop("oneOf")
+            expected["description"] = tool.input_schema.get("description")
+            if not expected["description"]:
+                raise SystemExit("Packaged MCP creation modes need explicit guidance")
+            if name == "add_agent_skill":
+                expected["required"] = ["agent_id"]
+        if tool.input_schema != expected:
+            raise SystemExit("Packaged MCP schema differs from its reviewed contract presentation")
         if tool.output_schema is None or tool.annotations is None:
             raise SystemExit("Packaged MCP tools must declare result schemas and annotations")
     print("Wheel MCP schemas and dispatch load without credentials or API access.")

@@ -30,7 +30,7 @@ async def invoke(surface, handler, name, args) -> dict[str, Any]:
     if surface == "mcp":
         server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(handler))
         async with Client(server, cache=None) as connection:
-            assert len((await connection.list_tools()).tools) == 32
+            assert len((await connection.list_tools()).tools) == 33
             result = await connection.call_tool(name, args)
             return cast(dict[str, Any], result.structured_content)
     async with client:

@@ -16,13 +16,13 @@ import tempfile
 import time
 from pathlib import Path
 from typing import Any
-from zipfile import BadZipFile
+from zipfile import BadZipFile, ZipFile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-from build_artifacts import archive_extension, check_stdio, clean_environment, target_name
-from release_artifacts import archived_identity
+from build_artifacts import archive_extension, check_stdio, clean_environment, source_version, target_name
+from release_artifacts import archived_identity, check_claude_zip, claude_payload
 
 from harmony_client.build_info import stamped_version
 
@@ -237,12 +237,12 @@ function global:curl.exe {
     Copy-Item -LiteralPath $env:HARMONY_PLUGIN_FIXTURE_ARCHIVE -Destination $arguments[$index + 1]
     $global:LASTEXITCODE = 0
 }
-& $env:HARMONY_PLUGIN_FIXTURE_INSTALLER
+& $env:HARMONY_PLUGIN_FIXTURE_INSTALLER @args
 exit $LASTEXITCODE
 """
 
 
-def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
+def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: Path | None = None) -> dict[str, Any]:
     target = target_name(platform.system(), platform.machine())
     if target == "linux-arm64":
         raise ValueError("The automated Codex setup currently supports the four desktop targets.")
@@ -252,7 +252,13 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
     plugin, _, _ = plugin_configuration(PROJECT_ROOT)
     output.mkdir(parents=True, exist_ok=False)
     copied = output / "plugin with spaces"
-    shutil.copytree(plugin, copied, symlinks=True)
+    if claude_plugin is None:
+        shutil.copytree(plugin, copied, symlinks=True)
+    else:
+        version = source_version(PROJECT_ROOT)
+        check_claude_zip(claude_plugin, claude_payload(version, target, digest))
+        with ZipFile(claude_plugin) as packed:
+            packed.extractall(copied)
     version, url = pin_fixture(copied, digest, target=target)
     identity = archived_identity(archive, f"harmony-{version}-{target}", target)
     runtime_version = stamped_version(identity)
@@ -266,6 +272,8 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="harmony installer acceptance ") as temporary:
         directory = Path(temporary)
         installer = copied / "bin" / ("install-runtime.ps1" if sys.platform == "win32" else "install-runtime")
+        if claude_plugin is not None:
+            installer = copied / "server" / ("launch.ps1" if sys.platform == "win32" else "launch.sh")
         command = (
             [
                 shutil.which("powershell.exe") or "powershell.exe",
@@ -275,8 +283,9 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
                 str(tools / "installer.ps1"),
             ]
             if sys.platform == "win32"
-            else [str(installer)]
+            else (["/bin/sh", str(installer)] if claude_plugin is not None else [str(installer)])
         )
+        invocation = command + (["--version"] if claude_plugin is not None else [])
         environment = clean_environment(directory) | {
             "PATH": str(tools) + os.pathsep + os.defpath,
             "XDG_CACHE_HOME": str(directory / "cache with spaces"),
@@ -290,7 +299,7 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
                 if name in os.environ:
                     environment[name] = os.environ[name]
         first = subprocess.run(
-            command,
+            invocation,
             cwd=output,
             env=environment,
             capture_output=True,
@@ -299,7 +308,22 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
             timeout=160,
             check=True,
         )
-        executable = Path(first.stdout.strip())
+        if claude_plugin is None:
+            executable = Path(first.stdout.strip())
+        else:
+            cache = (
+                (Path(environment["LOCALAPPDATA"]) / "Harmony")
+                if sys.platform == "win32"
+                else (Path(environment["XDG_CACHE_HOME"]) / "harmony")
+            )
+            executable = (
+                cache
+                / "runtimes"
+                / f"{version}-{target}-{digest}"
+                / ("harmony.exe" if sys.platform == "win32" else "harmony")
+            )
+            if first.stdout.strip() != "harmony " + runtime_version:
+                raise ValueError("The uploaded plugin did not launch the reviewed native version.")
         if not executable.is_absolute() or not executable.is_relative_to(directory) or not executable.is_file():
             raise ValueError("Installer stdout must contain only the absolute cached executable path.")
         expected = subprocess.check_output(
@@ -308,7 +332,7 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
         if expected != "harmony " + runtime_version:
             raise ValueError("Installed executable differs from the reviewed native build.")
         later = subprocess.run(
-            command,
+            invocation,
             cwd=output,
             env=environment | {"HARMONY_PLUGIN_FIXTURE_MODE": "http"},
             capture_output=True,
@@ -319,9 +343,18 @@ def check_installer(archive: Path, digest: str, output: Path) -> dict[str, Any]:
         )
         if later.stdout != first.stdout or (directory / "requests").read_text().count("REQUEST\n") != 1:
             raise ValueError("Cached setup changed the installation or attempted another download.")
-        asyncio.run(check_stdio(executable, directory, environment, expected_version=runtime_version))
+        runtime_command = command if claude_plugin is not None else [str(executable)]
+        asyncio.run(
+            check_stdio(
+                Path(runtime_command[0]),
+                directory,
+                environment,
+                expected_version=runtime_version,
+                arguments=[*runtime_command[1:], "--profile", "production", "mcp", "serve"],
+            )
+        )
         tools_result = subprocess.check_output(
-            [str(executable), "tools", "list", "--json"], env=environment, text=True, timeout=30
+            [*runtime_command, "tools", "list", "--json"], env=environment, text=True, timeout=30
         )
         if json.loads(tools_result)["data"]["count"] != 32:
             raise ValueError("The installed CLI must preserve the 32-tool catalog.")
@@ -345,10 +378,14 @@ def main() -> int:
     parser.add_argument(
         "--installer", action="store_true", help="Check native Codex setup instead of the Linux MCP launcher"
     )
+    parser.add_argument("--claude-plugin", type=Path, help="With --installer, check the extracted Claude upload ZIP")
     args = parser.parse_args()
+    if args.claude_plugin is not None and not args.installer:
+        parser.error("--claude-plugin requires --installer.")
     try:
         checker = check_installer if args.installer else check_plugin
-        report = checker(args.archive.resolve(), args.sha256, args.output_dir.resolve())
+        options = {"claude_plugin": args.claude_plugin.resolve()} if args.claude_plugin is not None else {}
+        report = checker(args.archive.resolve(), args.sha256, args.output_dir.resolve(), **options)
     except (
         OSError,
         ValueError,

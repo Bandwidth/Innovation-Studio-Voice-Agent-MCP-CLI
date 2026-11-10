@@ -14,6 +14,7 @@ from harmony_client.api.errors import client_error_result
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
+from harmony_client.mcp.auth import SIGN_IN_TOOL
 from harmony_client.mcp.instructions import login_required_message
 from harmony_client.operations import OPERATION_HANDLERS
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
@@ -37,6 +38,30 @@ _OUTPUT_SCHEMA: dict[str, Any] = {
 }
 
 
+_MODE_GUIDANCE = {
+    "create_agent": (
+        "Use either primitive fields (name, voice and greeting are required) or definition alone. "
+        "Do not mix definition with other fields. The server validates the selected mode before any API call."
+    ),
+    "add_agent_skill": (
+        "Use either agent_id, skill_name, description and skill_type with optional creation fields, "
+        "or only agent_id and skill_id to attach an existing skill. "
+        "The server rejects mixed modes and validates required fields before any API call."
+    ),
+}
+
+
+def _input_schema(name: str) -> dict[str, Any]:
+    schema = deepcopy(public_input_schema(name))
+    if name in _MODE_GUIDANCE:
+        # Hosts can reject root unions; dispatch still validates the complete schema.
+        schema.pop("oneOf", None)
+        schema["description"] = _MODE_GUIDANCE[name]
+        if name == "add_agent_skill":
+            schema["required"] = ["agent_id"]
+    return schema
+
+
 def tool_result(result: OperationResult, *, profile: Profile | None = None) -> types.CallToolResult:
     envelope = result.as_dict()
     summary = f"{result.operation}: {result.status.value.replace('_', ' ')}."
@@ -48,6 +73,10 @@ def tool_result(result: OperationResult, *, profile: Profile | None = None) -> t
         summary += " Inspect retained steps and resource IDs before continuing."
     elif result.status in {ResultStatus.INCOMPLETE, ResultStatus.UNATTEMPTED}:
         summary += " Inspect retained progress; submission is incomplete."
+    elif result.pending and result.operation == "sign_in":
+        summary += (
+            " Let the user finish browser sign-in, then call sign_in with action=status after the returned delay."
+        )
     elif result.pending:
         summary += " Backend processing is pending; read the resource to confirm readiness."
     elif result.status == ResultStatus.REQUIRES_BROWSER_AUTHORIZATION:
@@ -74,8 +103,8 @@ class MCPTools:
         self._tools = {
             spec.name: types.Tool(
                 name=spec.name,
-                description=public_tool_description(spec.name),
-                input_schema=public_input_schema(spec.name)
+                description=" ".join(filter(None, (public_tool_description(spec.name), _MODE_GUIDANCE.get(spec.name)))),
+                input_schema=_input_schema(spec.name)
                 if spec.name in {"create_agent", "update_agent", "add_agent_skill"}
                 else deepcopy(schemas[spec.name]["input_schema"]),
                 output_schema=deepcopy(_OUTPUT_SCHEMA),
@@ -102,11 +131,7 @@ class MCPTools:
                 )
         except ClientError as error:
             if error.code == ErrorCode.AUTHENTICATION_REQUIRED:
-                raise MCPError(
-                    -32001,
-                    login_required_message(runtime.profile),
-                    data=error.as_dict(),
-                ) from None
+                return types.ListToolsResult(tools=[SIGN_IN_TOOL.model_copy(deep=True)])
             raise MCPError(-32002, error.message, data=error.as_dict()) from None
         except Exception:
             raise MCPError(
@@ -114,11 +139,42 @@ class MCPTools:
                 "Harmony session verification is unavailable. Try again later.",
                 data={"code": ErrorCode.AUTHENTICATION_UNAVAILABLE.value},
             ) from None
-        return types.ListToolsResult(tools=[self._tools[spec.name].model_copy(deep=True) for spec in PUBLIC_TOOLS])
+        return types.ListToolsResult(
+            tools=[
+                SIGN_IN_TOOL.model_copy(deep=True),
+                *[self._tools[spec.name].model_copy(deep=True) for spec in PUBLIC_TOOLS],
+            ]
+        )
 
     async def call_tool(
         self, context: ServerRequestContext[MCPRuntime], params: types.CallToolRequestParams
     ) -> types.CallToolResult:
+        if params.name == SIGN_IN_TOOL.name:
+            runtime = context.lifespan_context
+            if runtime.sign_in is None:
+                return tool_result(
+                    OperationResult(
+                        "sign_in",
+                        ResultStatus.FAILED,
+                        error=ClientError(
+                            ErrorCode.AUTHENTICATION_UNAVAILABLE, "Sign-in is unavailable in this server context."
+                        ),
+                    )
+                )
+            notify = context.session.send_tool_list_changed if context.protocol_version < "2026-07-28" else None
+            try:
+                result = await runtime.sign_in.run(params.arguments or {}, notify=notify)
+            except ClientError as error:
+                result = OperationResult("sign_in", ResultStatus.FAILED, error=error)
+            except Exception:
+                result = OperationResult(
+                    "sign_in",
+                    ResultStatus.FAILED,
+                    error=ClientError(
+                        ErrorCode.AUTHENTICATION_UNAVAILABLE, "Harmony sign-in is unavailable. Try again later."
+                    ),
+                )
+            return tool_result(result, profile=runtime.profile)
         spec = PUBLIC_TOOLS_BY_NAME.get(params.name)
         if spec is None:
             return tool_result(

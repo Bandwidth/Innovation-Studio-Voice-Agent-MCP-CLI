@@ -6,14 +6,16 @@ from dataclasses import dataclass
 
 import anyio
 import httpx
-from mcp.server.lowlevel import Server
+from mcp.server.lowlevel import NotificationOptions, Server
 from mcp.server.stdio import stdio_server
 
 from harmony_client.api.client import ProvisioningClient
 from harmony_client.auth.manager import SessionManager
+from harmony_client.auth.service import AuthService
 from harmony_client.auth.session import UserSessionProvider
 from harmony_client.build_info import runtime_version
 from harmony_client.config import Profile
+from harmony_client.mcp.auth import MCPSignIn
 from harmony_client.mcp.instructions import server_instructions
 from harmony_client.mcp.tools import MCPTools
 from harmony_client.operations import OperationContext
@@ -24,6 +26,7 @@ class MCPRuntime:
     profile: Profile
     sessions: UserSessionProvider
     operations: OperationContext
+    sign_in: MCPSignIn | None = None
 
 
 def create_server(
@@ -31,17 +34,20 @@ def create_server(
     *,
     sessions: UserSessionProvider | None = None,
     api_transport: httpx.AsyncBaseTransport | None = None,
+    auth_service: AuthService | None = None,
 ) -> Server[MCPRuntime]:
     @asynccontextmanager
     async def lifespan(server: Server[MCPRuntime]) -> AsyncIterator[MCPRuntime]:
         provider = sessions if sessions is not None else SessionManager(profile)
         resources = AsyncExitStack()
+        sign_in = MCPSignIn(profile, service=auth_service, api_transport=api_transport)
         try:
             client = await resources.enter_async_context(ProvisioningClient(profile, provider, transport=api_transport))
-            yield MCPRuntime(profile, provider, OperationContext(client))
+            yield MCPRuntime(profile, provider, OperationContext(client), sign_in)
         finally:
             # SDK cancel scopes must not interrupt pooled HTTP connection cleanup.
             with anyio.CancelScope(shield=True):
+                await sign_in.close()
                 await resources.aclose()
 
     tools = MCPTools()
@@ -63,4 +69,6 @@ async def serve(
 ) -> None:
     server = create_server(profile, sessions=sessions, api_transport=api_transport)
     async with stdio_server() as (read_stream, write_stream):
-        await server.run(read_stream, write_stream, server.create_initialization_options())
+        await server.run(
+            read_stream, write_stream, server.create_initialization_options(NotificationOptions(tools_changed=True))
+        )

@@ -55,12 +55,27 @@ async def test_catalog_preserves_all_public_schemas_annotations_and_metadata() -
     client, context, sessions = setup()
     async with client:
         result = await MCPTools().list_tools(context, None)
-    assert len(result.tools) == 32 and result.next_cursor is None and sessions.calls == 1
-    assert {tool.name for tool in result.tools} == set(PUBLIC_TOOLS_BY_NAME)
+    assert len(result.tools) == 33 and result.next_cursor is None and sessions.calls == 1
+    assert {tool.name for tool in result.tools} == {"sign_in", *PUBLIC_TOOLS_BY_NAME}
     for tool in result.tools:
+        if tool.name == "sign_in":
+            Draft202012Validator.check_schema(tool.input_schema)
+            continue
+        assert tool.description is not None
         spec = PUBLIC_TOOLS_BY_NAME[tool.name]
-        assert tool.input_schema == public_input_schema(tool.name)
-        assert tool.description == public_tool_description(spec.name) and tool.annotations is not None
+        canonical = public_input_schema(tool.name)
+        assert not {"oneOf", "anyOf", "allOf"} & tool.input_schema.keys()
+        if tool.name in {"create_agent", "add_agent_skill"}:
+            assert "oneOf" in canonical
+            expected = {key: value for key, value in canonical.items() if key != "oneOf"}
+            expected["description"] = tool.input_schema["description"]
+            if tool.name == "add_agent_skill":
+                expected["required"] = ["agent_id"]
+            assert tool.input_schema == expected
+            assert "server" in tool.description and "mode" in tool.description
+        else:
+            assert tool.input_schema == canonical
+        assert tool.description.startswith(public_tool_description(spec.name)) and tool.annotations is not None
         assert tool.annotations.model_dump(by_alias=True, exclude_none=True) == spec.annotations.as_dict()
         assert tool.meta == {
             "harmony/category": spec.category,
@@ -78,7 +93,7 @@ async def test_list_returns_full_catalog_and_copies_schema_objects() -> None:
         first = await adapter.list_tools(context, None)
         first.tools[0].input_schema["properties"] = {"private-input": {}}
         second = await adapter.list_tools(context, None)
-    assert len(first.tools) == 32 and len(second.tools) == 32 and sessions.calls == 2
+    assert len(first.tools) == 33 and len(second.tools) == 33 and sessions.calls == 2
     assert "create_agent" in {tool.name for tool in second.tools}
     assert "private-input" not in json.dumps([tool.model_dump() for tool in second.tools])
 
@@ -108,12 +123,15 @@ async def test_list_errors_are_actionable_without_leaking_or_returning_an_empty_
 
         monkeypatch.setattr(sessions, "get_session", wrong)
     async with client:
-        with pytest.raises(MCPError) as caught:
-            await MCPTools().list_tools(context, None)
-    assert caught.value.code == (-32001 if kind in {"missing", "other_profile"} else -32002)
-    if kind in {"missing", "other_profile"}:
-        assert "harmony --profile unit setup" in caught.value.message
-    assert "private-bearer-token" not in str(caught.value) + json.dumps(caught.value.data)
+        if kind in {"missing", "other_profile"}:
+            result = await MCPTools().list_tools(context, None)
+            assert [tool.name for tool in result.tools] == ["sign_in"]
+            assert "private-bearer-token" not in result.model_dump_json()
+        else:
+            with pytest.raises(MCPError) as caught:
+                await MCPTools().list_tools(context, None)
+            assert caught.value.code == -32002
+            assert "private-bearer-token" not in str(caught.value) + json.dumps(caught.value.data)
 
 
 async def test_catalog_rejects_unneeded_cursors_without_session_access() -> None:
@@ -312,22 +330,21 @@ async def test_sdk_client_lists_and_calls_shared_tools_in_both_protocol_modes(mo
     async with Client(server, mode=mode, cache=None) as connection:
         assert sessions.calls == 0
         catalog = await connection.list_tools()
-        assert len(catalog.tools) == 32 and sessions.calls == 1
+        assert len(catalog.tools) == 33 and sessions.calls == 1
         result = await connection.call_tool("get_agent", {"agent_id": AGENT_ID})
         assert assert_result(result)["data"]["name"] == "SDK Example" and not result.is_error
     assert len(requests) == 1 and sessions.calls == 2
 
 
-async def test_sdk_list_missing_login_returns_protocol_error_not_empty_catalog() -> None:
+async def test_sdk_list_missing_login_returns_only_explicit_sign_in() -> None:
     client, _, sessions = setup()
     sessions.error = ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Run harmony setup.")
     server = create_server(
         client.profile, sessions=sessions, api_transport=httpx.MockTransport(lambda r: httpx.Response(200, json={}))
     )
     async with Client(server, mode="legacy", cache=None) as connection:
-        with pytest.raises(MCPError) as caught:
-            await connection.list_tools()
-        assert caught.value.code == -32001 and "harmony --profile unit setup" in caught.value.message
+        catalog = await connection.list_tools()
+        assert [tool.name for tool in catalog.tools] == ["sign_in"]
 
 
 _STDIO_BOOTSTRAP = """
@@ -400,17 +417,17 @@ async def test_actual_stdio_catalog_and_dispatch_without_user_credentials(signed
                 "clientInfo": {"name": "offline-wire-test", "version": "1"},
             },
         )
-        assert "tools" in initialized["result"]["capabilities"]
+        assert initialized["result"]["capabilities"]["tools"]["listChanged"] is True
         process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         catalog = await request(2, "tools/list")
         called = await request(3, "tools/call", {"name": "get_agent", "arguments": {"agent_id": AGENT_ID}})
         if signed_in:
-            assert {tool["name"] for tool in catalog["result"]["tools"]} == set(PUBLIC_TOOLS_BY_NAME)
+            assert {tool["name"] for tool in catalog["result"]["tools"]} == {"sign_in", *PUBLIC_TOOLS_BY_NAME}
             assert called["result"].get("isError", False) is False
             assert called["result"]["structuredContent"]["data"]["name"] == "Wire Example"
             assert json.loads(called["result"]["content"][1]["text"]) == called["result"]["structuredContent"]
         else:
-            assert catalog["error"]["code"] == -32001 and "harmony --profile unit setup" in catalog["error"]["message"]
+            assert [tool["name"] for tool in catalog["result"]["tools"]] == ["sign_in"]
             assert called["result"]["isError"] is True
             assert called["result"]["structuredContent"]["error"]["code"] == "authentication_required"
         rejected = await request(4, "tools/call", {"name": "allocate_endpoint", "arguments": {}})

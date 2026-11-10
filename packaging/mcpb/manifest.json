@@ -4,7 +4,7 @@
   "display_name": "Harmony",
   "version": "0.0.0",
   "description": "Manage Harmony voice agents, skills, FAQs, calls and routing.",
-  "long_description": "Open SETUP.md in the installed bundle, run the bundled Harmony CLI setup command and complete browser sign-in before refreshing MCP tools. Sessions use the OS credential store; no tokens belong in chat or MCP configuration.",
+  "long_description": "After connecting, ask Claude to use sign_in to start browser login; the user completes sign-in and credentials stay in the native OS store. Refresh tools after success. SETUP.md also documents optional CLI login. No tokens belong in chat or MCP configuration.",
   "author": {
     "name": "Bandwidth",
     "email": "harmony@bandwidth.com"

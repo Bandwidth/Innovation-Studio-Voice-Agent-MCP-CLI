@@ -1,4 +1,4 @@
-"""Build native CLI/MCP runtimes or package reviewed runtimes as MCPB."""
+"""Build native CLI/MCP runtimes and package reviewed Claude adapters."""
 
 import argparse
 import asyncio
@@ -411,21 +411,50 @@ def main() -> int:
     parser.add_argument(
         "--archive", action="store_true", help="Also verify a platform archive and write its SHA-256 sidecar"
     )
-    parser.add_argument("--mcpb-assets", type=Path, help="Pack reviewed native archives instead of running PyInstaller")
+    packaging = parser.add_mutually_exclusive_group()
+    packaging.add_argument(
+        "--mcpb-assets", type=Path, help="Pack reviewed native archives instead of running PyInstaller"
+    )
+    packaging.add_argument(
+        "--claude-plugin-assets",
+        type=Path,
+        help="Package a Claude upload ZIP and setup prompt from reviewed native assets",
+    )
     parser.add_argument(
         "--runtime-sha256",
         action="append",
         default=[],
         metavar="TARGET=SHA256",
-        help="Reviewed MCPB input; repeat per target",
+        help="Reviewed packaging input; repeat per target",
     )
     args = parser.parse_args()
     if args.mcpb_assets is not None:
         if args.target or args.archive or not args.source_commit or not args.runtime_sha256:
             parser.error("--mcpb-assets requires --source-commit/--runtime-sha256; omit --target/--archive.")
+    elif args.claude_plugin_assets is not None:
+        if args.archive or not args.target or not args.source_commit or len(args.runtime_sha256) != 1:
+            parser.error(
+                "--claude-plugin-assets requires --target/--source-commit and one --runtime-sha256; omit --archive."
+            )
     elif args.runtime_sha256:
-        parser.error("--runtime-sha256 requires --mcpb-assets.")
+        parser.error("--runtime-sha256 requires a packaging input directory.")
     try:
+        if args.claude_plugin_assets is not None:
+            from release_artifacts import pack_claude_plugin
+
+            target, separator, digest = args.runtime_sha256[0].partition("=")
+            if not separator or target != args.target:
+                raise ValueError("The Claude runtime checksum must match --target.")
+            destination = pack_claude_plugin(
+                args.claude_plugin_assets,
+                args.output_dir,
+                source_version(PROJECT_ROOT, args.version),
+                args.source_commit,
+                target,
+                digest,
+            )
+            print(f"Verified Claude ZIP and setup prompt: {destination}")
+            return 0
         if args.mcpb_assets is not None:
             from release_artifacts import pack_mcpb
 

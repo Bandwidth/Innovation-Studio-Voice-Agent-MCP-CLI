@@ -6,7 +6,7 @@ from contextlib import AsyncExitStack
 import httpx
 import pytest
 from joserfc.jwk import RSAKey
-from mcp import Client, MCPError, types
+from mcp import Client, types
 
 from harmony_client.auth.manager import SessionManager
 from harmony_client.auth.oauth_client import LoginResult, OAuthClient
@@ -134,9 +134,7 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
     async with AsyncExitStack() as resources:
         client = await resources.enter_async_context(Client(make_server(), mode="legacy", cache=None))
         assert not backend.values and not requests and oauth.logins == 0
-        with pytest.raises(MCPError) as missing:
-            await client.list_tools()
-        assert missing.value.code == -32001 and login_required_message(profile) == missing.value.message
+        assert [tool.name for tool in (await client.list_tools()).tools] == ["sign_in"]
         called = await client.call_tool("get_agent", {"agent_id": AGENT_ID})
         assert called.is_error and isinstance(called.content[0], types.TextContent)
         assert login_required_message(profile) in called.content[0].text
@@ -146,7 +144,7 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
         if reconnect:
             await resources.aclose()
             client = await resources.enter_async_context(Client(make_server(), mode="legacy", cache=None))
-        assert len((await client.list_tools()).tools) == 32
+        assert len((await client.list_tools()).tools) == 33
         read = await client.call_tool("get_agent", {"agent_id": AGENT_ID})
         assert read.structured_content is not None
         assert not read.is_error and read.structured_content["data"]["name"] == "Shared Example"
@@ -160,9 +158,7 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
         assert len(requests) == before + 1
 
         assert (await commands.run("logout")).ok and not backend.values
-        with pytest.raises(MCPError) as signed_out:
-            await client.list_tools()
-        assert signed_out.value.code == -32001
+        assert [tool.name for tool in (await client.list_tools()).tools] == ["sign_in"]
         rejected = await client.call_tool("get_agent", {"agent_id": AGENT_ID})
         assert rejected.structured_content is not None
         assert rejected.is_error and rejected.structured_content["error"]["code"] == "authentication_required"

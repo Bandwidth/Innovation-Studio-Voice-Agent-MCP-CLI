@@ -1,7 +1,7 @@
 # Harmony voice-agent MCP and CLI
 
 Manage Harmony voice agents through a local MCP server or CLI. Both interfaces
-use the same 32 operations and saved, account-scoped session to call the Harmony
+use the same 32 business operations and saved, account-scoped session to call the Harmony
 provisioning API over HTTPS.
 
 Create an agent with multiple lead-qualification skills and an FAQ knowledge base,
@@ -21,10 +21,15 @@ connection has been tested on Linux x86-64. This repository also contains one
 release pin and marketplace publication remain pending. Build targets and their
 acceptance limits are described in the [build guide](scripts/README.md#native-runtime-build).
 
-Claude Desktop and Claude Code use an additional MCPB package of the same native
-runtime. Their wrapper, setup instructions and reviewed release workflow are
-implemented; publication and live host acceptance remain pending. See the
-[Claude setup guide](docs/mcp.md#claude-desktop-and-claude-code).
+Claude Code supports [direct native MCP installation](docs/mcp.md#claude-code-direct-mcp-installation)
+without a plugin or MCPB, including local Desktop Code-tab sessions that permit
+stdio servers. The existing installer returns the executable for Claude's MCP
+registration. Claude Desktop has two installation options: **MCPB** for standard Desktop
+with Extensions, or a platform-specific **ZIP plugin** for third-party (3p)
+Desktop's local Code tab. ZIPs and matching setup/prompt files are release assets;
+the ZIP reuses the existing native installer and cache. The private Mac ARM upload
+path worked in the owner's app; public delivery and other-platform acceptance
+remain separate. See the [Claude setup guide](docs/mcp.md#claude-desktop).
 
 Codex uses the same plugin catalog with a setup skill that installs and registers
 the matching native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
@@ -63,9 +68,12 @@ Configure the host to launch the installed executable with these arguments:
 
 The surrounding configuration depends on the host. The host launches this process
 and connects to stdin/stdout. Run setup on the same machine and profile first,
-then refresh the host's tools or reconnect. Startup does not sign in or call the
-API. Runtime tool discovery exposes the supported catalog after sign-in.
-The backend authorizes every resource request.
+then refresh the host's tools or reconnect. Alternatively, connect first and ask
+its `sign_in` tool to start browser login; the user completes sign-in without
+an agent-controlled terminal. Signed-out discovery exposes only this tool.
+After login, MCP offers all 32 business tools plus `sign_in`; CLI inventory
+remains 32. Startup does not sign in or call the API. The backend validates
+opaque access tokens and authorizes every resource request.
 
 See the [MCP guide](docs/mcp.md) for lifecycle, discovery, results and source-checkout
 configuration. Public tool schemas are the callable interface; installed code and

@@ -346,3 +346,117 @@ def test_mcpb_selector_chooses_cpu_forwards_arguments_and_fails_cleanly(tmp_path
             [str(selector)], capture_output=True, text=True, env={**environment, "TEST_SYSTEM": system, "TEST_CPU": cpu}
         )
         assert result.returncode == 1 and not result.stdout and "Harmony bundle" in result.stderr
+
+
+def test_claude_zip_reuses_native_pins_and_produces_versioned_setup_assets(tmp_path, monkeypatch, capsys):
+    targets = list(release.CLAUDE_TARGETS)
+    assets, checksums = mcpb_assets(tmp_path, monkeypatch, targets)
+    originals = {path.name: path.read_bytes() for path in assets.iterdir()}
+    output = tmp_path / "Claude output with spaces"
+    for index, target in enumerate(targets):
+        if index == 0:
+            monkeypatch.setattr(
+                sys,
+                "argv",
+                [
+                    "build_artifacts.py",
+                    "--claude-plugin-assets",
+                    str(assets),
+                    "--output-dir",
+                    str(output),
+                    "--version",
+                    "0.1.0",
+                    "--source-commit",
+                    "a" * 40,
+                    "--target",
+                    target,
+                    "--runtime-sha256",
+                    target + "=" + checksums[target],
+                ],
+            )
+            assert build.main() == 0 and "Verified Claude ZIP" in capsys.readouterr().out
+        else:
+            release.pack_claude_plugin(assets, output, "0.1.0", "a" * 40, target, checksums[target])
+        paths = release.claude_assets(output, "0.1.0", target)
+        assert len(paths) == 5 and all(path.is_file() for path in paths)
+        release.validate_claude_assets(output, "0.1.0", "a" * 40, target, checksums[target])
+        with ZipFile(paths[0]) as zipped:
+            names = zipped.namelist()
+            assert names.count(".claude-plugin/plugin.json") == 1 and ".mcp.json" in names
+            assert not any(name.startswith("bin/") or name.endswith((".mcpb", ".zip")) for name in names)
+            manifest = json.loads(zipped.read(".claude-plugin/plugin.json"))
+            assert manifest["name"] == "harmony" and "mcpServers" not in manifest
+            config = json.loads(zipped.read(".mcp.json"))["mcpServers"]["harmony"]
+            assert config["args"][-4:] == ["--profile", "production", "mcp", "serve"]
+            assert "${CLAUDE_PLUGIN_ROOT}" in " ".join(config["args"])
+            assert checksums[target].encode() in zipped.read("runtime.tsv")
+            assert paths[2].read_bytes() == zipped.read("README.md")
+            if target.startswith("windows"):
+                assert config["command"] == "powershell.exe"
+                assert (
+                    zipped.read("server/install-runtime.ps1")
+                    == (release.PROJECT_ROOT / "plugins/harmony/bin/install-runtime.ps1")
+                    .read_text(encoding="utf-8")
+                    .encode()
+                )
+            else:
+                assert config["command"] == "/bin/sh"
+                installer = zipped.read("server/install-runtime")
+                assert b'/bin/sh "$harmony_plugin/server/harmony" --version' in installer
+        with pytest.raises(ValueError, match="already exists"):
+            release.pack_claude_plugin(assets, output, "0.1.0", "a" * 40, target, checksums[target])
+    assert originals == {path.name: path.read_bytes() for path in assets.iterdir()}
+    for path in output.iterdir():
+        shutil.copy2(path, assets / path.name)
+    selected = release.validate_asset_set(assets, "0.1.0", "a" * 40, checksums, include_claude_zip=True)
+    assert len(selected) == len(targets) * 8
+    baseline = release.claude_payload("0.1.0", "windows-x86_64", checksums["windows-x86_64"])
+    checkout = tmp_path / "Windows line endings"
+    for relative in ("packaging/claude", "plugins/harmony"):
+        shutil.copytree(release.PROJECT_ROOT / relative, checkout / relative)
+    for path in checkout.rglob("*"):
+        if path.is_file():
+            path.write_bytes(path.read_text(encoding="utf-8").replace("\n", "\r\n").encode())
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(release, "PROJECT_ROOT", checkout)
+        assert release.claude_payload("0.1.0", "windows-x86_64", checksums["windows-x86_64"]) == baseline
+
+
+def test_claude_zip_rejects_payload_prompt_and_provenance_drift(tmp_path, monkeypatch):
+    target = "macos-arm64"
+    assets, checksums = mcpb_assets(tmp_path, monkeypatch, [target])
+    output = tmp_path / "output"
+    release.pack_claude_plugin(assets, output, "0.1.0", "a" * 40, target, checksums[target])
+    archive, sidecar, prompt, prompt_sidecar, metadata = release.claude_assets(output, "0.1.0", target)
+    originals = {p: p.read_bytes() for p in output.iterdir()}
+    for variant in ["extra", "script", "pin", "symlink", "nested", "prompt", "metadata", "missing"]:
+        for path, data in originals.items():
+            path.write_bytes(data)
+        if variant in {"extra", "script", "pin", "symlink", "nested"}:
+            with ZipFile(archive) as zipped:
+                members = [(item, zipped.read(item)) for item in zipped.infolist()]
+            with ZipFile(archive, "w") as zipped:
+                for item, data in members:
+                    if variant == "script" and item.filename == "server/launch.sh":
+                        data = b"unreviewed shell command"
+                    if variant == "pin" and item.filename == "runtime.tsv":
+                        data = b"unreviewed runtime"
+                    if variant == "symlink" and item.filename == "server/launch.sh":
+                        item.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    zipped.writestr(item, data)
+                if variant in {"extra", "nested"}:
+                    zipped.writestr("../extra" if variant == "extra" else "nested.zip", b"unreviewed")
+            digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+            sidecar.write_text(f"{digest}  {archive.name}\n")
+            metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"sha256": digest}))
+        elif variant == "prompt":
+            prompt.write_text("unreviewed instructions")
+            prompt_sidecar.write_text(f"{hashlib.sha256(prompt.read_bytes()).hexdigest()}  {prompt.name}\n")
+        elif variant == "metadata":
+            metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"source_commit": "b" * 40}))
+        else:
+            prompt.unlink()
+        with pytest.raises((ValueError, FileNotFoundError)):
+            release.validate_claude_assets(output, "0.1.0", "a" * 40, target, checksums[target])
+    with pytest.raises(ValueError, match="supported desktop"):
+        release.claude_payload("0.1.0", "linux-arm64", checksums[target])

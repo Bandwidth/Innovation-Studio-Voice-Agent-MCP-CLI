@@ -1,4 +1,4 @@
-"""Validate and explicitly publish reviewed native runtime and MCPB artifacts."""
+"""Validate and explicitly publish reviewed native and Claude client artifacts."""
 
 import argparse
 import hashlib
@@ -14,7 +14,7 @@ import tempfile
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
-from zipfile import BadZipFile, ZipFile
+from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile, ZipInfo
 
 from build_artifacts import (
     NATIVE_TARGETS,
@@ -32,6 +32,7 @@ from harmony_client.build_info import stamped_version
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 TARGET = "linux-x86_64"
 MCPB_CLI_VERSION = "2.1.2"
+CLAUDE_TARGETS = tuple(target for target in NATIVE_TARGETS if target != "linux-arm64")
 
 
 def validate_request(version: str, target: str, source: str, run_id: str, tag: str, digest: str) -> None:
@@ -165,12 +166,25 @@ def validate_runtime_assets(
 
 
 def validate_asset_set(
-    directory: Path, version: str, source: str, checksums: Mapping[str, str], *, mcpb_digest: str | None = None
+    directory: Path,
+    version: str,
+    source: str,
+    checksums: Mapping[str, str],
+    *,
+    mcpb_digest: str | None = None,
+    include_claude_zip: bool = False,
 ) -> tuple[Path, ...]:
     if not checksums or set(checksums) - set(NATIVE_TARGETS):
         raise ValueError("Select a nonempty set of supported native runtime targets.")
     selected = {target: runtime_assets(directory, version, target) for target in NATIVE_TARGETS if target in checksums}
     assets = tuple(path for paths in selected.values() for path in paths)
+    if include_claude_zip:
+        assets += tuple(
+            path
+            for target in CLAUDE_TARGETS
+            if target in checksums
+            for path in claude_assets(directory, version, target)
+        )
     if mcpb_digest is not None:
         assets += mcpb_assets(directory, version)
     if set(directory.iterdir()) != set(assets) or any(path.is_symlink() or not path.is_file() for path in assets):
@@ -179,6 +193,10 @@ def validate_asset_set(
         )
     for target, paths in selected.items():
         validate_runtime_assets(paths, version, source, checksums[target], target)
+    if include_claude_zip:
+        for target in CLAUDE_TARGETS:
+            if target in checksums:
+                validate_claude_assets(directory, version, source, target, checksums[target])
     if mcpb_digest is not None:
         validate_mcpb_assets(directory, version, source, checksums, mcpb_digest)
     return assets
@@ -188,6 +206,172 @@ def validate_assets(
     directory: Path, version: str, source: str, digest: str, *, target: str = TARGET
 ) -> tuple[Path, ...]:
     return validate_asset_set(directory, version, source, {target: digest})
+
+
+def claude_assets(directory: Path, version: str, target: str) -> tuple[Path, ...]:
+    stem = f"harmony-{version}-claude-{target}"
+    return (
+        directory / f"{stem}.zip",
+        directory / f"{stem}.zip.sha256",
+        directory / f"{stem}-setup.md",
+        directory / f"{stem}-setup.md.sha256",
+        directory / f"{stem}.build.json",
+    )
+
+
+def claude_payload(version: str, target: str, digest: str) -> dict[str, bytes]:
+    if target not in CLAUDE_TARGETS or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Claude ZIP requires a supported desktop target and native SHA-256.")
+    manifest = json.loads((PROJECT_ROOT / "plugins/harmony/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
+    manifest.pop("mcpServers", None)
+    manifest["version"] = version
+    windows = target == "windows-x86_64"
+    launcher = "launch.ps1" if windows else "launch.sh"
+    command = "powershell.exe" if windows else "/bin/sh"
+    args = (["-NoProfile", "-NonInteractive", "-File"] if windows else []) + [
+        "${CLAUDE_PLUGIN_ROOT}/server/" + launcher,
+        "--profile",
+        "production",
+        "mcp",
+        "serve",
+    ]
+    prompt = (PROJECT_ROOT / "packaging/claude/SETUP.md").read_text(encoding="utf-8")
+    for name, value in (("VERSION", version), ("TARGET", target), ("RUNTIME_SHA256", digest)):
+        prompt = prompt.replace("{{" + name + "}}", value)
+    config = {"mcpServers": {"harmony": {"type": "stdio", "command": command, "args": args}}}
+    native = f"harmony-{version}-{target}{archive_extension(target)}"
+    url = f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/{native}"
+    files = {
+        ".claude-plugin/plugin.json": (json.dumps(manifest, indent=2) + "\n").encode(),
+        ".mcp.json": (json.dumps(config, indent=2) + "\n").encode(),
+        "runtime.tsv": f"{version}\t{target}\t{digest}\t{url}\n".encode(),
+        "README.md": prompt.encode(),
+        f"server/{launcher}": (PROJECT_ROOT / "packaging/claude" / launcher).read_text(encoding="utf-8").encode(),
+    }
+    if windows:
+        files["server/install-runtime.ps1"] = (
+            (PROJECT_ROOT / "plugins/harmony/bin/install-runtime.ps1").read_text(encoding="utf-8").encode()
+        )
+    else:
+        installer = (PROJECT_ROOT / "plugins/harmony/bin/install-runtime").read_text(encoding="utf-8")
+        old = '"$harmony_plugin/bin/harmony" --version'
+        if installer.count(old) != 1:
+            raise ValueError("The POSIX installer's Linux launch path changed; review the Claude adapter.")
+        # Uploads prohibit top-level bin; reuse the Linux launcher through its shell.
+        installer = installer.replace(old, '/bin/sh "$harmony_plugin/server/harmony" --version')
+        files["server/install-runtime"] = installer.encode()
+        if target == "linux-x86_64":
+            files["server/harmony"] = (
+                (PROJECT_ROOT / "plugins/harmony/bin/harmony").read_text(encoding="utf-8").encode()
+            )
+    return files
+
+
+def check_claude_zip(archive: Path, files: Mapping[str, bytes]) -> None:
+    with ZipFile(archive) as packed:
+        members = packed.infolist()
+        if len(members) != len(files) or {item.filename for item in members} != set(files):
+            raise ValueError("The Claude ZIP must contain exactly the reviewed plugin files.")
+        if sum(item.file_size for item in members) > 200_000_000 or len(members) > 5000:
+            raise ValueError("The Claude upload exceeds the file or uncompressed size limit.")
+        for item in members:
+            name = item.filename
+            if (
+                not re.fullmatch(r"[A-Za-z0-9 _./(),-]+", name)
+                or len(name) > 472
+                or len(PurePosixPath(name).parts) > 12
+                or any(len(part) > 255 for part in PurePosixPath(name).parts)
+                or name.startswith("bin/")
+                or name.endswith(".zip")
+                or stat.S_IFMT(item.external_attr >> 16) == stat.S_IFLNK
+                or item.flag_bits & 1
+                or item.compress_type not in {ZIP_DEFLATED, ZIP_STORED}
+                or item.file_size != len(files[name])
+                or packed.read(item) != files[name]
+            ):
+                raise ValueError("The Claude ZIP layout or contents differ from the reviewed source.")
+    if archive.stat().st_size > 200_000_000:
+        raise ValueError("The Claude ZIP exceeds the upload size limit.")
+
+
+def validate_claude_assets(directory: Path, version: str, source: str, target: str, digest: str) -> None:
+    archive, checksum, prompt, prompt_checksum, metadata = claude_assets(directory, version, target)
+    files = claude_payload(version, target, digest)
+    check_claude_zip(archive, files)
+    actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+    prompt_digest = hashlib.sha256(files["README.md"]).hexdigest()
+    expected = {
+        "version": version,
+        "target": target,
+        "source_commit": source,
+        "source_dirty": False,
+        "runtime_sha256": digest,
+        "archive": archive.name,
+        "sha256": actual,
+        "prompt": prompt.name,
+        "prompt_sha256": prompt_digest,
+    }
+    if (
+        checksum.read_text() != f"{actual}  {archive.name}\n"
+        or prompt.read_bytes() != files["README.md"]
+        or prompt_checksum.read_text() != f"{prompt_digest}  {prompt.name}\n"
+        or json.loads(metadata.read_text()) != expected
+    ):
+        raise ValueError("The Claude ZIP/prompt checksums or source metadata differ from the reviewed inputs.")
+
+
+def pack_claude_plugin(directory: Path, output: Path, version: str, source: str, target: str, digest: str) -> Path:
+    files = claude_payload(version, target, digest)
+    validate_runtime_assets(runtime_assets(directory, version, target), version, source, digest, target)
+    if output.resolve().is_relative_to(directory.resolve()):
+        raise ValueError("Keep Claude ZIP output outside the reviewed native asset directory.")
+    destinations = claude_assets(output, version, target)
+    if any(path.exists() for path in destinations):
+        raise ValueError("The versioned Claude ZIP/prompt already exists; choose another output directory.")
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="harmony-claude-", dir=output) as temporary:
+        staging = Path(temporary)
+        archive, checksum, prompt, prompt_checksum, metadata = claude_assets(staging, version, target)
+        with ZipFile(archive, "w", compression=ZIP_DEFLATED) as packed:
+            for name, data in sorted(files.items()):
+                entry = ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | 0o644) << 16
+                packed.writestr(entry, data, compress_type=ZIP_DEFLATED)
+        sha = hashlib.sha256(archive.read_bytes()).hexdigest()
+        prompt_sha = hashlib.sha256(files["README.md"]).hexdigest()
+        checksum.write_text(f"{sha}  {archive.name}\n", encoding="utf-8")
+        prompt.write_bytes(files["README.md"])
+        prompt_checksum.write_text(f"{prompt_sha}  {prompt.name}\n", encoding="utf-8")
+        metadata.write_text(
+            json.dumps(
+                {
+                    "version": version,
+                    "target": target,
+                    "source_commit": source,
+                    "source_dirty": False,
+                    "runtime_sha256": digest,
+                    "archive": archive.name,
+                    "sha256": sha,
+                    "prompt": prompt.name,
+                    "prompt_sha256": prompt_sha,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        validate_claude_assets(staging, version, source, target, digest)
+        published: list[Path] = []
+        try:
+            for src, dest in zip(claude_assets(staging, version, target), destinations, strict=True):
+                os.link(src, dest)
+                published.append(dest)
+        except OSError:
+            for dest in reversed(published):
+                dest.unlink()
+            raise
+    return destinations[0]
 
 
 def mcpb_assets(directory: Path, version: str) -> tuple[Path, Path, Path]:
@@ -439,6 +623,7 @@ def deliver(
     release_id: int | None = None,
     runtime_checksums: Mapping[str, str] | None = None,
     mcpb_digest: str | None = None,
+    include_claude_zip: bool = False,
 ) -> tuple[Path, ...]:
     if release_id is not None and (publish or release_id <= 0):
         raise ValueError("Supply a positive draft release ID without --publish.")
@@ -461,7 +646,9 @@ def deliver(
     source_version(PROJECT_ROOT, version)
     if source_identity(PROJECT_ROOT, source) != (source, False):
         raise ValueError("Release validation requires an unchanged checkout of the reviewed source.")
-    assets = validate_asset_set(directory, version, source, checksums, mcpb_digest=mcpb_digest)
+    assets = validate_asset_set(
+        directory, version, source, checksums, mcpb_digest=mcpb_digest, include_claude_zip=include_claude_zip
+    )
     if mcpb_digest is not None:
         wrapper = json.loads((PROJECT_ROOT / "plugins/harmony/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
         url = f"https://github.com/{repository}/releases/download/{tag}/harmony-{version}.mcpb"
@@ -501,7 +688,12 @@ def deliver(
                 for target in NATIVE_TARGETS
                 if target in checksums
             )
-            + (f"\n- `harmony-{version}.mcpb`: `{mcpb_digest}`" if mcpb_digest else ""),
+            + (f"\n- `harmony-{version}.mcpb`: `{mcpb_digest}`" if mcpb_digest else "")
+            + (
+                "\n\nClaude Desktop: ZIP plugins and setup prompts are included for the selected desktop targets. Standard Desktop can alternatively use the MCPB when included."
+                if include_claude_zip
+                else ""
+            ),
         },
     )
     subprocess.run(
@@ -529,6 +721,9 @@ def main() -> int:
         help="Reviewed runtime checksum; repeat for each selected target",
     )
     parser.add_argument("--mcpb-sha256", help="Also include this reviewed MCPB and its sidecars")
+    parser.add_argument(
+        "--include-claude-zip", action="store_true", help="Include the reviewed desktop ZIP plugins and setup prompts"
+    )
     parser.add_argument("--repository", required=True)
     parser.add_argument("--default-branch", required=True)
     mode = parser.add_mutually_exclusive_group()
@@ -559,6 +754,7 @@ def main() -> int:
             release_id=args.release_id,
             runtime_checksums=checksums,
             mcpb_digest=args.mcpb_sha256,
+            include_claude_zip=args.include_claude_zip,
         )
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, tarfile.TarError, BadZipFile) as error:
         parser.exit(1, f"Release delivery failed: {error}\n")

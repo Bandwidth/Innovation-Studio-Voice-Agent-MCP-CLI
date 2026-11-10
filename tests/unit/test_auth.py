@@ -109,6 +109,8 @@ async def test_callback_timeout_or_cancel_releases_port(auth_env: AuthEnvironmen
         "invalid_expiry",
         "denied",
         "browser",
+        "browser_fallback",
+        "browser_exception",
         "token_error",
     ],
 )
@@ -133,7 +135,9 @@ async def test_browser_login_pkce_and_validation(auth_env: AuthEnvironment, fail
             deliveries.append(asyncio.create_task(callback_request(profile.callback_url + "?" + urlencode(query))))
 
         loop.call_soon_threadsafe(deliver)
-        return True
+        if failure == "browser_exception":
+            raise OSError("private-launch-error")
+        return failure != "browser_fallback"
 
     def handler(request: httpx.Request) -> httpx.Response:
         nonlocal exchanges
@@ -179,8 +183,11 @@ async def test_browser_login_pkce_and_validation(auth_env: AuthEnvironment, fail
         profile,
         transport=httpx.MockTransport(handler),
         browser_opener=opener,
+        browser_ready=(lambda url, opened: authorize.update(parse_qs(urlsplit(url).query)))
+        if failure in {"browser_fallback", "browser_exception"}
+        else None,
     )
-    if failure is None:
+    if failure in {None, "browser_fallback", "browser_exception"}:
         result = await login.login(timeout=1)
         assert result.session.principal.subject == "user-1" and result.refresh_token == "private-refresh"
         assert result.nonce == authorize["nonce"][0]

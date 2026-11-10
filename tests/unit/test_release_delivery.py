@@ -9,6 +9,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import textwrap
 from copy import deepcopy
 from pathlib import Path
@@ -112,6 +113,26 @@ def add_mcpb(args):
     args["mcpb_digest"] = hashlib.sha256(archive.read_bytes()).hexdigest()
 
 
+def add_claude(args):
+    project = Path(__file__).parents[2]
+    wrapper = release.PROJECT_ROOT / "plugins/harmony/.claude-plugin/plugin.json"
+    previous = wrapper.read_bytes() if args.get("mcpb_digest") else None
+    for relative in ("packaging/claude", "plugins/harmony"):
+        shutil.copytree(project / relative, release.PROJECT_ROOT / relative, dirs_exist_ok=True)
+    if previous is not None:
+        wrapper.write_bytes(previous)
+    checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+    for target, digest in checksums.items():
+        if target not in release.CLAUDE_TARGETS:
+            continue
+        with tempfile.TemporaryDirectory(dir=args["directory"].parent) as folder:
+            output = Path(folder)
+            release.pack_claude_plugin(args["directory"], output, "0.1.0", SOURCE, target, digest)
+            for path in release.claude_assets(output, "0.1.0", target):
+                shutil.copy2(path, args["directory"] / path.name)
+    args["include_claude_zip"] = True
+
+
 def rewrite_mcpb(args, variant):
     archive, checksum, identity = release.mcpb_assets(args["directory"], "0.1.0")
     with ZipFile(archive) as bundle:
@@ -213,6 +234,8 @@ def delivery(tmp_path, monkeypatch):
             next(args["directory"].glob("*.tar.gz")).write_bytes(b"changed after validation")
         if state.get("upload_mcpb_drift"):
             next(args["directory"].glob("*.mcpb")).write_bytes(b"changed after validation")
+        if state.get("upload_claude_drift"):
+            next(args["directory"].glob("*-claude-*.zip")).write_bytes(b"changed after validation")
         return subprocess.CompletedProcess(arguments, 0)
 
     monkeypatch.setattr(release, "github", github)
@@ -596,6 +619,7 @@ def test_upload_failure_or_post_upload_drift_never_publishes(delivery):
     args, state = delivery
     add_runtimes(args, ("macos-arm64", "windows-x86_64"))
     add_mcpb(args)
+    add_claude(args)
     state["existing"] = "never-match"
     originals = {path: path.read_bytes() for path in args["directory"].iterdir()}
     for failure in (
@@ -607,6 +631,7 @@ def test_upload_failure_or_post_upload_drift_never_publishes(delivery):
         "extra_asset",
         "upload_file_drift",
         "upload_mcpb_drift",
+        "upload_claude_drift",
     ):
         state["calls"].clear()
         state["uploads"].clear()
@@ -707,8 +732,11 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
         if additions:
             add_runtimes(args, sorted(additions))
         checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+        for path in args["directory"].glob("*-claude-*"):
+            path.unlink()
         if bundle:
             add_mcpb(args)
+        add_claude(args)
         output = args["directory"].parent / f"outputs-{selection}-{bundle}"
         for name, value in (
             environment
@@ -731,6 +759,8 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
         pattern = outputs["artifact_pattern"]
         assert pattern.startswith("harmony-0.1.0-") and pattern.endswith(SOURCE) and "*" not in pattern
         assert all(target in pattern for target in targets)
+        claude_pattern = outputs["claude_artifact_pattern"]
+        assert "-claude-" in claude_pattern and "linux-arm64" not in claude_pattern
         if selection == "desktop":
             assert "linux-arm64" not in pattern
         monkeypatch.setenv("RUNTIME_CHECKSUMS", outputs["checksums"])
@@ -740,7 +770,7 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
         assert not mutations(state) and not state["uploads"]
         emitted = output.read_text().split("files<<HARMONY_RELEASE_FILES\n", 1)[1]
         files = emitted.split("\nHARMONY_RELEASE_FILES", 1)[0].splitlines()
-        assert len(files) == 3 * len(targets) + (3 if bundle else 0)
+        assert len(files) == 3 * len(targets) + 5 * len(targets & set(release.CLAUDE_TARGETS)) + (3 if bundle else 0)
         assert set(files) == {str(path.resolve()) for path in args["directory"].iterdir()}
         monkeypatch.setenv("RELEASE_ID", "7")
         with pytest.raises(SystemExit) as exited:
@@ -845,3 +875,25 @@ def test_workflow_packs_selected_native_inputs_as_a_closed_review_set(delivery, 
     assert (
         len(release.validate_asset_set(directory, "0.1.0", SOURCE, args["runtime_checksums"], mcpb_digest=digest)) == 12
     )
+
+
+def test_claude_upload_assets_promote_with_native_and_optional_mcpb(delivery):
+    args, state = delivery
+    add_runtimes(args, ("macos-arm64", "windows-x86_64"))
+    add_mcpb(args)
+    add_claude(args)
+    state["existing"] = "never-match"
+    assets = release.deliver(**args)
+    assert len(assets) == 27 and not mutations(state)
+    prompt = next(path for path in assets if path.name.endswith("-setup.md"))
+    original = prompt.read_bytes()
+    prompt.write_text("unreviewed instructions")
+    state["calls"].clear()
+    with pytest.raises(ValueError, match="checksums or source metadata"):
+        release.deliver(**args, publish=True)
+    assert not state["calls"] and not state["uploads"]
+    prompt.write_bytes(original)
+    release.deliver(**args, publish=True)
+    assert len(state["uploads"]) == 1 and len(mutations(state)) == 3
+    assert str(prompt.resolve()) in state["uploads"][0]
+    assert mutations(state)[-1][1]["draft"] is False

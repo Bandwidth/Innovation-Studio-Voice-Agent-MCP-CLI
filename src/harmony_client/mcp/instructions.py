@@ -6,8 +6,9 @@ from harmony_client.contracts.agent_definition import AGENT_VARIABLES_GUIDANCE
 
 def login_required_message(profile: Profile) -> str:
     return (
-        f"Run 'harmony --profile {profile.name} setup' in a terminal on this machine, "
-        "complete browser sign-in, then refresh tools or reconnect."
+        "With the user's agreement, call sign_in with action=start and let the user complete browser sign-in. "
+        "Check action=status after the returned delay, then refresh tools or reconnect. "
+        f"Alternatively run 'harmony --profile {profile.name} setup' in a terminal on this machine."
     )
 
 
@@ -15,13 +16,16 @@ def server_instructions(profile: Profile) -> str:
     return "\n\n".join(
         (
             f"Manage Harmony voice agents and calls for the signed-in account in profile '{profile.name}'. "
-            "Use the advertised tools and their input schemas; the full permitted catalog has 32 tools.",
+            "Use the advertised tools and their input schemas; the full permitted catalog has 32 tools for business operations plus the sign_in authentication tool.",
             "Sign-in is an explicit user action. "
             + login_required_message(profile)
             + " The CLI and this local MCP process share the saved session. "
             "Never request or pass passwords, access tokens, or refresh tokens through tool arguments or results. "
-            "Initialization does not open a browser. Each tools/list request reads the current session; "
-            "if the host caches tools or stops after a login error, refresh its tools or reconnect after setup.",
+            "Initialization and ordinary account calls do not open a browser. Signed-out discovery offers only sign_in. "
+            "Use sign_in only for an explicit sign-in request, never to retry a mutation. Its start action returns "
+            "promptly while login runs; status checks do not open another browser. An authorization_url, when "
+            "returned, is for the user to open on this execution machine, not for the model to complete consent. "
+            "After successful sign-in refresh tools or reconnect if the host retains its earlier catalog.",
             "Permission changes and logout apply to subsequent requests. A previously listed tool does not "
             "grant permission to call it. An insufficient-permissions error is distinct from missing login; "
             "signing in again does not itself add account permissions.",

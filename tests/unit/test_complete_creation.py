@@ -211,7 +211,7 @@ def test_create_basic_rejects_complete_mode_and_help_describes_new_command(monke
     assert caught.value.code == 0 and "--file" in capsys.readouterr().out
 
 
-async def test_sdk_mcp_complete_mode_uses_same_workflow_and_keeps_catalog_at_32():
+async def test_sdk_mcp_complete_mode_uses_same_workflow_and_keeps_32_business_tools_plus_sign_in():
     stack = Stack()
     progress_updates = []
 
@@ -222,9 +222,11 @@ async def test_sdk_mcp_complete_mode_uses_same_workflow_and_keeps_catalog_at_32(
     server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(stack))
     async with Client(server, mode="auto", cache=None) as connection:
         catalog = await connection.list_tools()
-        assert len(catalog.tools) == 32
+        assert len(catalog.tools) == 33
         schema = next(tool.input_schema for tool in catalog.tools if tool.name == "create_agent")
-        assert schema == create_agent_input_schema()
+        canonical = create_agent_input_schema()
+        assert "oneOf" in canonical and "oneOf" not in schema
+        assert schema["properties"] == canonical["properties"] and schema["$defs"] == canonical["$defs"]
         result = await connection.call_tool("create_agent", {"definition": definition()}, progress_callback=report)
     body = result.structured_content
     assert body["configuration_submitted"] and body["resources"]["agent_id"] == AGENT_ID and not result.is_error

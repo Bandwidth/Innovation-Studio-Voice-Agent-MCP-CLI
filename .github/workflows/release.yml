@@ -71,6 +71,7 @@ jobs:
       matrix: ${{ steps.request.outputs.matrix }}
       checksums: ${{ steps.request.outputs.checksums }}
       artifact_pattern: ${{ steps.request.outputs.artifact_pattern }}
+      claude_artifact_pattern: ${{ steps.request.outputs.claude_artifact_pattern }}
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -154,11 +155,15 @@ jobs:
                   raise SystemExit(str(error)) from None
           selector = names[0] if len(names) == 1 else "@(" + "|".join(names) + ")"
           pattern = f"harmony-{version}-{selector}-{os.environ['SOURCE_COMMIT']}"
+          desktop_names = [name for name in names if name != "linux-arm64"]
+          desktop_selector = desktop_names[0] if len(desktop_names) == 1 else "@(" + "|".join(desktop_names) + ")"
+          claude_pattern = f"harmony-{version}-claude-{desktop_selector}-{os.environ['SOURCE_COMMIT']}" if desktop_names else ""
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write(f"version={version}\n")
               output.write("matrix=" + json.dumps({"include": selected}) + "\n")
               output.write("checksums=" + json.dumps(checksums, separators=(",", ":")) + "\n")
               output.write(f"artifact_pattern={pattern}\n")
+              output.write(f"claude_artifact_pattern={claude_pattern}\n")
           PY
 
   quality:
@@ -190,6 +195,7 @@ jobs:
         run: |
           sh -n plugins/harmony/bin/harmony
           sh -n packaging/mcpb/bin/harmony
+          sh -n packaging/claude/launch.sh
           sh -n plugins/harmony/bin/install-runtime
           uv run --frozen --no-sync ruff check .
           uv run --frozen --no-sync ruff format --check .
@@ -279,6 +285,40 @@ jobs:
           uv run --frozen --no-sync python scripts/check_plugin.py --installer \
             --archive "$runtime_archive" --sha256 "$archive_sha" \
             --output-dir "$RUNNER_TEMP/harmony-codex-setup-acceptance"
+
+      - name: Build Claude upload ZIP and setup prompt
+        if: matrix.target != 'linux-arm64'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        shell: bash
+        run: |
+          suffix=.tar.gz
+          if [ "$RELEASE_TARGET" = windows-x86_64 ]; then suffix=.zip; fi
+          runtime_archive="dist/native/harmony-$RELEASE_VERSION-$RELEASE_TARGET$suffix"
+          read -r archive_sha archive_name < "$runtime_archive.sha256"
+          uv run --frozen --no-sync python scripts/build_artifacts.py \
+            --claude-plugin-assets dist/native --output-dir dist/claude \
+            --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" \
+            --source-commit "$SOURCE_COMMIT" --runtime-sha256 "$RELEASE_TARGET=$archive_sha"
+          uv run --frozen --no-sync python scripts/check_plugin.py --installer \
+            --archive "$runtime_archive" --sha256 "$archive_sha" \
+            --claude-plugin "dist/claude/harmony-$RELEASE_VERSION-claude-$RELEASE_TARGET.zip" \
+            --output-dir "$RUNNER_TEMP/harmony-claude-upload-acceptance"
+
+      - name: Upload Claude plugin review artifacts
+        if: matrix.target != 'linux-arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-claude-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            dist/claude/*.zip
+            dist/claude/*-setup.md
+            dist/claude/*.sha256
+            dist/claude/*.build.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload native review artifacts
         uses: actions/upload-artifact@v4
@@ -406,6 +446,16 @@ jobs:
           run-id: ${{ inputs.review_run_id }}
           github-token: ${{ github.token }}
 
+      - name: Download reviewed Claude plugin artifacts
+        if: needs.prepare.outputs.claude_artifact_pattern != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ needs.prepare.outputs.claude_artifact_pattern }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/reviewed-runtime
+          run-id: ${{ inputs.review_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Download the reviewed MCPB
         if: inputs.include_mcpb
         uses: actions/download-artifact@v4
@@ -426,7 +476,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "scripts")
-          from release_artifacts import main, mcpb_assets, runtime_assets
+          from release_artifacts import CLAUDE_TARGETS, claude_assets, main, mcpb_assets, runtime_assets
 
           directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
           version = os.environ["RELEASE_VERSION"]
@@ -440,6 +490,7 @@ jobs:
               "--tag", os.environ["RELEASE_TAG"],
               "--repository", os.environ["RELEASE_REPOSITORY"],
               "--default-branch", os.environ["DEFAULT_BRANCH"],
+              "--include-claude-zip",
           ]
           for target, digest in checksums.items():
               sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
@@ -449,6 +500,11 @@ jobs:
           if status:
               raise SystemExit(status)
           assets = [str(path.resolve()) for target in checksums for path in runtime_assets(directory, version, target)]
+          assets.extend(
+              str(path.resolve())
+              for target in checksums if target in CLAUDE_TARGETS
+              for path in claude_assets(directory, version, target)
+          )
           if os.environ.get("MCPB_SHA256"):
               assets.extend(str(path.resolve()) for path in mcpb_assets(directory, version))
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
@@ -488,7 +544,7 @@ jobs:
           from pathlib import Path
 
           sys.path.insert(0, "scripts")
-          from release_artifacts import main, mcpb_assets, runtime_assets
+          from release_artifacts import CLAUDE_TARGETS, claude_assets, main, mcpb_assets, runtime_assets
 
           directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
           version = os.environ["RELEASE_VERSION"]
@@ -502,6 +558,7 @@ jobs:
               "--tag", os.environ["RELEASE_TAG"],
               "--repository", os.environ["RELEASE_REPOSITORY"],
               "--default-branch", os.environ["DEFAULT_BRANCH"],
+              "--include-claude-zip",
           ]
           for target, digest in checksums.items():
               sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])

@@ -78,7 +78,7 @@ numbers, change routing or initiate calendar consent for this delivery check.
 
 | Check | Expected result |
 | --- | --- |
-| Discovery after setup | Tools match account permissions; a read/write account exposes the 32-tool catalog. |
+| Discovery after setup | Tools match account permissions; a read/write account exposes 32 business tools plus `sign_in`. |
 | CLI and MCP read parity | Find the same account-owned agent and read it through both interfaces. If none exists, compare an owned knowledge base and record the agent-read gap. |
 | Process restart | Stop only the test MCP process, reconnect, and repeat a read without signing in again. |
 | Logout propagation | Run `./plugins/harmony/bin/harmony --profile production auth logout`; later account reads from the running MCP process fail. This clears the shared local profile session. |
@@ -98,6 +98,44 @@ Actual anonymous GitHub release download, marketplace installation and their
 network/startup timings remain separate post-approval deployment checks. Local
 fixture timings measure the launcher and process, not GitHub transfer latency.
 
+
+## Claude Desktop ZIP upload acceptance
+
+Choose the versioned ZIP and `-setup.md` for the execution machine from the same
+GitHub Release, verify their sidecars, then use **Customize → Plugins → Upload
+plugin**. Drag/drop the ZIP, enable Harmony and start a fresh local Code session.
+Paste the released setup prompt. Standard Desktop with Extensions can instead
+install the release MCPB; third-party (3p) editions may require the ZIP route.
+
+Check startup, explicit MCP `sign_in`, 33-tool discovery for a read/write account
+(including create_agent/add_agent_skill), one owned read and restart/session reuse.
+This checks no mutations or phone allocation. Distinguish an existing cache from
+an actual first GitHub download. Record host/edition, OS/CPU, ZIP/native hashes,
+Harmony version and exact gaps. Preserve other connections and credentials.
+
+The owner reported successful private Mac ARM ZIP installation in the 3p app;
+this is not anonymous public-release or other-platform evidence. The updated
+workflow's existing installer checker tests extracted ZIP cold/cache/stdio on
+each native runner; account login and actual client UI still require live checks.
+The web-app's future Connect your Agent tab is separate work.
+
+## Claude direct MCP acceptance
+
+For clients without MCPB installation, follow the
+[direct native setup guide](../docs/mcp.md#claude-code-direct-mcp-installation).
+Use the existing installer or an already verified native runtime. Record the
+native archive checksum/build identity and the actual host/version/edition.
+For a private rehearsal, use the supplied verified native cache rather than
+changing production pins or fetching an unavailable release.
+
+Register its absolute executable with `claude mcp add --transport stdio` and
+arguments `--profile production mcp serve`. Preserve existing entries; use user
+scope or project scope (`.mcp.json`) as selected. Confirm saved command/args,
+explicit MCP `sign_in`, tool discovery, one owned read/CLI equality and restart/session
+reuse with the bounded read-only checks above. A fresh Code session may be needed.
+Record registration scope and any trust/execution approval prompt. No MCPB/plugin
+installation is required, and a successful run does not prove either worked.
+Desktop's local Code tab is Claude Code acceptance, not Chat-extension acceptance.
 
 ## Claude bundle acceptance
 

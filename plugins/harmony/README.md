@@ -3,7 +3,7 @@
 Create and manage Harmony voice agents, lead-qualification skills and FAQ
 knowledge bases. Inspect calls/leads and manage call routing through the same
 account permissions as the Harmony CLI. The local MCP server offers up to 32
-tools, filtered by your current permissions.
+business tools, filtered by your current permissions, plus a `sign_in` tool.
 
 **Release status:** marketplace installation is not available yet. The runtime
 release has not been pinned, so the launcher currently stops with
@@ -43,9 +43,12 @@ tokens in chat, plugin settings or MCP configuration. Setup verifies Harmony API
 access and saves the session in the OS credential store. There are no API keys
 or token variables to configure for this plugin.
 
-Refresh the host's tools or reconnect after setup. A signed-out MCP server can
-initialize, but discovery returns `-32001`; the host may show no callable tools.
-The available tool list then reflects your current Harmony permissions.
+CLI setup is optional once MCP is connected: ask the agent to use `sign_in`
+with action `start`, complete browser sign-in, then check action `status` after
+its returned delay. A status result includes a browser link if needed. Signed-out
+MCP discovery offers only this tool; initialization never starts login. Refresh
+tools or reconnect after success. A read/write account can see the 32 business
+tools plus `sign_in`. Only one bounded login attempt runs per server process.
 
 ## How the server starts
 
@@ -75,8 +78,8 @@ Always use that profile for setup and account commands used with this plugin.
 | --- | --- |
 | `No approved runtime release is pinned yet` | The plugin release is not configured; contact the maintainer rather than changing login settings. |
 | Download fails | Check network access and release availability, then retry. Do not bypass checksum verification. |
-| No tools or discovery returns `-32001` | Run setup on this machine, then refresh tools or reconnect. |
-| Account calls return `authentication_required` (401) | Run setup again. Expiry does not open a browser automatically. |
+| Only `sign_in` is listed | Start login through that tool or run CLI setup, then refresh tools or reconnect. |
+| Account calls return `authentication_required` (401) | Use `sign_in` or run setup again. Expiry does not open a browser automatically. |
 | Credential store unavailable | Check that the user's D-Bus session and Secret Service are available and unlocked. |
 | Permission denied | Check your Harmony account permissions. Repeated sign-in does not add missing permissions. |
 
@@ -123,11 +126,27 @@ Once available, use Claude Code's custom marketplace:
 /plugin install harmony@harmony-plugins
 ```
 
-Claude Desktop installs the same MCPB through its custom desktop-extension UI.
+Claude Desktop offers two options: standard Desktop with Extensions installs
+MCPB; third-party (3p) Desktop can upload the platform-specific ZIP through
+**Customize → Plugins → Upload plugin**, then use a fresh local Code session.
+GitHub Releases supply `harmony-VERSION-claude-TARGET.zip` plus its matching
+`-setup.md` prompt and checksum sidecars. The ZIP contains a standard `.mcp.json`
+adapter to the existing native installer/cache; it does not import an MCPB.
+The existing Git-based Claude marketplace remains the MCPB-compatible option.
+Claude Code also supports [direct MCP installation](../../docs/mcp.md#claude-code-direct-mcp-installation)
+without this plugin or an MCPB. Reuse `bin/install-runtime` on macOS/Linux or
+`bin/install-runtime.ps1` on Windows, then register the returned native executable
+through `claude mcp add`. Use the connected `sign_in` tool for browser login
+without an agent-controlled terminal; CLI setup remains available. Project scope writes
+`.mcp.json`, with the leading dot; user scope works across local projects. Do not
+copy Cursor's `mcp.json` or its root placeholder, or use the Linux-only launcher
+on macOS. Restricted Desktop editions can test this through their local Code tab
+when direct stdio MCP is permitted; this does not enable Chat or extensions.
+
 Follow the [Claude installation and setup guide](../../docs/mcp.md#claude-desktop-and-claude-code)
 and the installed bundle's `SETUP.md` for the exact macOS/Linux or Windows sign-in
 commands. The Grok launcher commands earlier in this README apply to Grok/Cursor;
-Claude runs the executable from its own installed bundle. Keep the full native
+Claude runs either its ZIP-installed native cache or its MCPB-bundled executable. Keep the full native
 runtime together and use the same `production` profile for setup and MCP.
 
 ## Codex
