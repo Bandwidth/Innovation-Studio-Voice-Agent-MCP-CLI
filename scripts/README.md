@@ -113,7 +113,7 @@ dependency-independent build/archive tests. The public subset does not claim
 full type, runtime-test, or package validation. Its public transitive dependencies
 are resolved by pip/uv; the full project lock remains authoritative for releases.
 
-`release.yml` is a manual **Build native runtime** workflow. Dispatch it from the
+`release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from the
 repository's default branch with a `version` matching `pyproject.toml` and a
 target (default `linux-x86_64`, optional `linux-arm64`, `macos-arm64`,
 `macos-x86_64`, `windows-x86_64`, or `all`).
@@ -141,12 +141,32 @@ and wheel/source checks before native builds. The selected hosted target uses:
 | Linux arm64 | `ubuntu-22.04-arm` | `arm64` | `.tar.gz` |
 
 Each target builds the current source and verifies its extracted runtime before
-uploading only the archive/checksum as a seven-day Actions review artifact.
-Names include the project version, target, and source SHA. Wheel/source artifacts
-are uploaded separately. The workflow does not create tags, publish GitHub
-Releases, sign with distribution credentials, or claim marketplace/clean-machine
-acceptance. Current macOS outputs use PyInstaller's ad-hoc signing. Native
-interactive acceptance remains required on each target before claiming support.
+uploading its archive/checksum as a seven-day Actions transfer artifact. After all
+selected native builds pass, a final job uses `softprops/action-gh-release` to
+create the `vVERSION` tag at the built source commit and publish a GitHub Release
+containing those native archives and SHA-256 sidecars. These release assets are
+not subject to Actions artifact retention. Wheel/source review artifacts remain
+separate and expire after seven days; they are not attached to the release.
+
+For Grok Bot, select `linux-x86_64`. Select another target or `all` to publish the
+corresponding distributions under the same versioned release. Same-version runs
+are serialized, an existing tag must identify the same source commit, and existing
+release assets are preserved. Use a new project version to replace a runtime.
+Only the publishing job receives `contents: write`, using GitHub's normal workflow
+token; build jobs retain read-only repository access. No additional token secret
+is required. Repository policy must permit the workflow to create tags/releases.
+
+Downloads use the normal versioned GitHub Release URLs, for example:
+
+```text
+https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz
+https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz.sha256
+```
+
+Release visibility follows repository visibility. Publishing does not sign with
+distribution credentials or establish marketplace/clean-machine acceptance.
+Current macOS outputs use PyInstaller's ad-hoc signing. Native interactive
+acceptance remains required on each target before claiming support.
 
 The images are selected from [GitHub's hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
 Shipping the native tar/zip inside the Actions artifact preserves its internal

@@ -1,4 +1,4 @@
-name: Build native runtime
+name: Build and release native runtime
 
 on:
   workflow_dispatch:
@@ -24,7 +24,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: native-runtime-${{ github.ref }}-${{ inputs.version }}-${{ inputs.target }}
+  group: native-runtime-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: false
 
 jobs:
@@ -192,3 +192,48 @@ jobs:
             dist/native/*.sha256
           if-no-files-found: error
           retention-days: 7
+
+
+  publish:
+    name: Publish tagged GitHub release
+    needs: [prepare, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check existing release tag
+        env:
+          RELEASE_TAG: v${{ needs.prepare.outputs.version }}
+        shell: bash
+        run: |
+          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
+            tag_commit=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
+            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::The release tag already points to a different source commit. Use a new version."
+              exit 1
+            fi
+          fi
+
+      - name: Download native release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: harmony-${{ needs.prepare.outputs.version }}-*-${{ github.sha }}
+          path: dist/native
+          merge-multiple: true
+
+      - name: Publish native archives and checksums
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v${{ needs.prepare.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: Harmony ${{ needs.prepare.outputs.version }}
+          files: dist/native/*
+          fail_on_unmatched_files: true
+          overwrite_files: false
