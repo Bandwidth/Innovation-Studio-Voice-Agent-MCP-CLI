@@ -253,7 +253,7 @@ def test_mcpb_reuses_reviewed_assets_and_preserves_all_native_files(tmp_path, mo
 
 
 @pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
-def test_mcpb_refuses_unreviewed_bytes_and_link_flattening_before_running_tool(tmp_path, monkeypatch):
+def test_mcpb_refuses_unreviewed_bytes_and_invalid_links_before_running_tool(tmp_path, monkeypatch):
     monkeypatch.setattr(
         release.subprocess, "run", lambda *args, **kwargs: pytest.fail("Invalid inputs must not run npm")
     )
@@ -267,12 +267,12 @@ def test_mcpb_refuses_unreviewed_bytes_and_link_flattening_before_running_tool(t
     for path in release.runtime_assets(tmp_path, "0.1.0", "macos-arm64"):
         path.unlink()
     runtime_dir = tmp_path / "harmony-0.1.0-macos-arm64"
-    (runtime_dir / "_internal/link").symlink_to("../harmony")
+    (runtime_dir / "_internal/link").symlink_to("missing-target")
     build.archive_runtime(runtime_dir, "0.1.0", "macos-arm64")
     for path in release.runtime_assets(tmp_path, "0.1.0", "macos-arm64"):
         shutil.copy2(path, assets / path.name)
     checksums["macos-arm64"] = hashlib.sha256(archive.read_bytes()).hexdigest()
-    with pytest.raises(ValueError, match="cannot preserve native symlinks"):
+    with pytest.raises(ValueError, match="symlinks must resolve inside"):
         release.pack_mcpb(assets, tmp_path / "output", "0.1.0", "a" * 40, checksums)
     assert not list((tmp_path / "output").iterdir())
 

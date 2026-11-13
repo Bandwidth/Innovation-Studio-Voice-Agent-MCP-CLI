@@ -225,7 +225,7 @@ def check_plugin(archive: Path, digest: str, output: Path) -> dict[str, Any]:
 
 
 FIXTURE_POWERSHELL = r"""$ErrorActionPreference = 'Stop'
-$global:LASTEXITCODE = 0
+Set-StrictMode -Version 2.0
 function global:curl.exe {
     $arguments = @($args)
     [IO.File]::AppendAllText($env:HARMONY_PLUGIN_FIXTURE_LOG, "REQUEST`n")

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import posixpath
 import re
 import shutil
 import stat
@@ -420,8 +421,10 @@ def check_mcpb_files(
             raise ValueError("The MCPB has missing, duplicate or unexpected payload files.")
         for name, (expected_digest, expected_mode) in files.items():
             entry = bundle.getinfo(name)
-            if stat.S_IFMT(entry.external_attr >> 16) not in {0, stat.S_IFREG}:
-                raise ValueError("MCPB payload entries must be regular files.")
+            expected_type = stat.S_IFMT(expected_mode or 0)
+            allowed = {stat.S_IFLNK} if expected_type == stat.S_IFLNK else {0, stat.S_IFREG}
+            if stat.S_IFMT(entry.external_attr >> 16) not in allowed:
+                raise ValueError(f"The MCPB changed a payload entry type: {name}")
             with bundle.open(entry) as stream:
                 if content_digest(stream) != expected_digest:
                     raise ValueError(f"The MCPB changed a payload file: {name}")
@@ -463,8 +466,19 @@ def validate_mcpb_assets(directory: Path, version: str, source: str, checksums: 
                 for member in packed.getmembers():
                     if member.isdir():
                         continue
+                    name = f"server/{target}/" + member.name.removeprefix(stem)
+                    if member.issym():
+                        link = PurePosixPath(member.linkname)
+                        resolved = PurePosixPath(posixpath.normpath(str(PurePosixPath(member.name).parent / link)))
+                        if link.is_absolute() or "\\" in member.linkname or resolved.parts[:1] != (stem.rstrip("/"),):
+                            raise ValueError("Native symlinks must remain inside their runtime directory.")
+                        files[name] = (
+                            hashlib.sha256(os.fsencode(member.linkname)).digest(),
+                            stat.S_IFLNK | member.mode,
+                        )
+                        continue
                     if not (member.isfile() or member.islnk()):
-                        raise ValueError("MCPB native inputs cannot contain symlinks or special files.")
+                        raise ValueError("MCPB native inputs cannot contain special files.")
                     stream = packed.extractfile(member)
                     if stream is None:
                         raise ValueError("A native payload file is unavailable.")
@@ -508,9 +522,14 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
                 with tarfile.open(native, "r:gz") as packed:
                     packed.extractall(extracted, filter="data")
             runtime = extracted / f"harmony-{version}-{target}"
-            # The pinned packer dereferences links, so reject them instead of changing native layout.
-            if any(path.is_symlink() for path in runtime.rglob("*")):
-                raise ValueError("The MCPB CLI cannot preserve native symlinks; keep this runtime as a native archive.")
+            for path in runtime.rglob("*"):
+                if path.is_symlink():
+                    try:
+                        resolved = path.resolve(strict=True)
+                    except (OSError, RuntimeError) as error:
+                        raise ValueError("Native symlinks must resolve inside their runtime directory.") from error
+                    if not resolved.is_relative_to(runtime):
+                        raise ValueError("Native symlinks must remain inside their runtime directory.")
             check_runtime_layout(runtime)
             executable = runtime / ("harmony.exe" if target.startswith("windows-") else "harmony")
             if not executable.is_file() or (
@@ -523,14 +542,20 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         npm = shutil.which("npm")
         if npm is None:
             raise ValueError("Install Node.js/npm on the build machine to run the pinned MCPB CLI.")
-        files = {}
+        files: dict[str, tuple[bytes, int | None]] = {}
+        links: dict[str, tuple[bytes, int]] = {}
         for path in payload.rglob("*"):
-            if path.is_file():
+            if path.is_symlink():
+                links[path.relative_to(payload).as_posix()] = (os.fsencode(os.readlink(path)), path.lstat().st_mode)
+            elif path.is_file():
                 with path.open("rb") as stream:
                     files[path.relative_to(payload).as_posix()] = (
                         hashlib.file_digest(stream, "sha256").digest(),
                         path.stat().st_mode & 0o777,
                     )
+        # The packer dereferences links; append their Unix ZIP entries after packing regular files.
+        for name in links:
+            (payload / name).unlink()
         subprocess.run(
             [
                 npm,
@@ -547,6 +572,15 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
             timeout=300,
         )
         check_mcpb_files(packed, files)
+        if links:
+            with ZipFile(packed, "a", compression=ZIP_STORED) as bundle:
+                for name, (data, mode) in links.items():
+                    entry = ZipInfo(name)
+                    entry.create_system = 3
+                    entry.external_attr = mode << 16
+                    bundle.writestr(entry, data)
+                    files[name] = (hashlib.sha256(data).digest(), mode)
+            check_mcpb_files(packed, files)
         with packed.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         staged_checksum = staging / checksum.name

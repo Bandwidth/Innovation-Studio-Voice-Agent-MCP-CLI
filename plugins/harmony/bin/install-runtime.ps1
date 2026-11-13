@@ -115,3 +115,4 @@ try {
     if ($staging -and (Test-Path -LiteralPath $staging)) { Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue }
     if ($null -ne $lockStream) { $lockStream.Dispose() }
 }
+exit 0

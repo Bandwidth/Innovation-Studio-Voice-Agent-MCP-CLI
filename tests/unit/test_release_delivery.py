@@ -4,6 +4,7 @@ import hashlib
 import importlib
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -22,7 +23,7 @@ release = importlib.import_module("release_artifacts")
 SOURCE = "a" * 40
 
 
-def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_files=None):
+def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_files=None, symlinks=None):
     directory.mkdir()
     stem = f"harmony-0.1.0-{target}"
     identity = {"version": "0.1.0", "target": target, "source_commit": SOURCE, "source_dirty": False}
@@ -44,6 +45,12 @@ def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_fil
                 member.size = len(data)
                 member.mode = 0o755 if name == "harmony" else 0o644
                 packed.addfile(member, io.BytesIO(data))
+            for name, destination in (symlinks or {}).items():
+                member = tarfile.TarInfo(stem + "/" + name)
+                member.type = tarfile.SYMTYPE
+                member.linkname = destination
+                member.mode = 0o777
+                packed.addfile(member)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (directory / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
     (directory / (stem + ".build.json")).write_text(
@@ -897,3 +904,73 @@ def test_claude_upload_assets_promote_with_native_and_optional_mcpb(delivery):
     assert len(state["uploads"]) == 1 and len(mutations(state)) == 3
     assert str(prompt.resolve()) in state["uploads"][0]
     assert mutations(state)[-1][1]["draft"] is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="MCPB packing preserves POSIX symlinks")
+def test_mcpb_preserves_file_and_directory_symlinks(delivery):
+    args, state = delivery
+    links = {
+        "_internal/libalias": "payload.bin",
+        "_internal/Python.framework/Versions/Current": "A",
+        "_internal/Python.framework/Python": "Versions/Current/Python",
+    }
+    args.update(
+        candidate(
+            args["directory"].with_name("linked-runtime"),
+            symlinks=links,
+            extra_files={
+                "_internal/payload.bin": b"library",
+                "_internal/Python.framework/Versions/A/Python": b"framework",
+            },
+        )
+    )
+    add_mcpb(args)
+    archive, sidecar, metadata = release.mcpb_assets(args["directory"], "0.1.0")
+    with ZipFile(archive) as packed:
+        for name, target in links.items():
+            entry = packed.getinfo("server/linux-x86_64/" + name)
+            assert stat.S_ISLNK(entry.external_attr >> 16)
+            assert packed.read(entry) == os.fsencode(target)
+    assert len(release.deliver(**args)) == 6 and not mutations(state)
+    original = archive.read_bytes()
+    for variant in ("target", "type"):
+        archive.write_bytes(original)
+        with ZipFile(archive) as packed:
+            entries = [(entry, packed.read(entry)) for entry in packed.infolist()]
+        with ZipFile(archive, "w") as packed:
+            for entry, data in entries:
+                if entry.filename.endswith("/libalias"):
+                    if variant == "target":
+                        data = b"../../outside"
+                    else:
+                        entry.external_attr = (stat.S_IFREG | 0o644) << 16
+                packed.writestr(entry, data)
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        sidecar.write_text(f"{digest}  {archive.name}\n")
+        metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"sha256": digest}))
+        with pytest.raises(ValueError):
+            release.validate_mcpb_assets(args["directory"], "0.1.0", SOURCE, {release.TARGET: args["digest"]}, digest)
+
+
+def test_release_registry_credentials_stay_in_runner_temp(tmp_path, monkeypatch):
+    environment = tmp_path / "github-env"
+    for name, value in {
+        "RUNNER_TEMP": str(tmp_path),
+        "GITHUB_ENV": str(environment),
+        "ARTIFACTORY_ACCESS_TOKEN_USERNAME": "fixture-reader",
+        "ARTIFACTORY_ACCESS_TOKEN": "fixture-reader-token",
+    }.items():
+        monkeypatch.setenv(name, value)
+    exec(workflow_python("Configure build registries"), {})
+    exported = environment.read_text()
+    assert "fixture-reader-token" not in exported and "fixture-reader" not in exported
+    assert "UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple" in exported
+    assert "password fixture-reader-token" in (tmp_path / "harmony-build.netrc").read_text()
+    npmrc = tmp_path / "harmony-build.npmrc"
+    assert "@anthropic-ai:registry=https://bandwidth.jfrog.io/artifactory/api/npm/npm/" in npmrc.read_text()
+    assert "fixture-reader-token" not in npmrc.read_text()
+    if sys.platform != "win32":
+        assert stat.S_IMODE(npmrc.stat().st_mode) == 0o600
+        assert stat.S_IMODE((tmp_path / "harmony-build.netrc").stat().st_mode) == 0o600
+    exec(workflow_python("Remove build registry credentials"), {})
+    assert not npmrc.exists() and not (tmp_path / "harmony-build.netrc").exists()

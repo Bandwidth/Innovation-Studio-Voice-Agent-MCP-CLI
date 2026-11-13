@@ -465,3 +465,40 @@ def test_native_setup_concurrent_starts_download_once(fixture_factory):
     finally:
         for process in processes:
             stop(process)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses native Windows PowerShell and executable")
+def test_windows_warm_cache_succeeds_in_a_fresh_process(tmp_path):
+    plugin = tmp_path / "plugin with spaces"
+    server = plugin / "server"
+    server.mkdir(parents=True)
+    shutil.copy2(ROOT / "packaging/claude/launch.ps1", server / "launch.ps1")
+    shutil.copy2(ROOT / "plugins/harmony/bin/install-runtime.ps1", server / "install-runtime.ps1")
+    digest = "a" * 64
+    url = "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-windows-x86_64.zip"
+    (plugin / "runtime.tsv").write_text(f"0.1.0\twindows-x86_64\t{digest}\t{url}\n")
+    local = tmp_path / "local-app-data"
+    entry = local / "Harmony/runtimes" / f"0.1.0-windows-x86_64-{digest}"
+    (entry / "_internal").mkdir(parents=True)
+    shutil.copy2(Path(os.environ["SystemRoot"]) / "System32/cmd.exe", entry / "harmony.exe")
+    (entry / ".complete").write_text(digest)
+    environment = os.environ | {"LOCALAPPDATA": str(local), "PROCESSOR_ARCHITECTURE": "AMD64"}
+    shell = shutil.which("powershell.exe") or "powershell.exe"
+    command = [shell, "-NoProfile", "-NonInteractive"]
+    installed = subprocess.run(
+        command + ["-File", str(server / "install-runtime.ps1")],
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    assert installed.returncode == 0, installed.stderr
+    assert installed.stdout.strip() == str(entry / "harmony.exe")
+    for stale in (False, True):
+        launcher = str(server / "launch.ps1").replace("'", "''")
+        script = ("$global:LASTEXITCODE = 91; " if stale else "") + f"& '{launcher}' /c exit 37; exit $LASTEXITCODE"
+        result = subprocess.run(
+            command + ["-Command", script], env=environment, text=True, capture_output=True, timeout=15
+        )
+        assert result.returncode == 37, result.stderr
+        assert "downloading" not in result.stderr.lower()

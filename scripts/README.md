@@ -9,8 +9,9 @@ exposes the transport-only `sign_in` tool, outside the API bindings/CLI inventor
 ## Native runtime build
 
 Builds require Python 3.13 and uv. Runtime and development dependencies resolve
-from public PyPI using the checked-in lock; no package-registry credentials are
-required. Native-bundle users do not need Python or separate dependency installs.
+from public PyPI using the checked-in lock for local source development. Release
+jobs install the same hash-pinned graph through Artifactory using short-lived CI
+reader credentials. Native-bundle users need neither registry credentials nor Python.
 
 Install the locked development tools:
 
@@ -214,15 +215,17 @@ runs `harmony.exe` directly. Both Mac CPUs and Linux CPUs use the selector.
 
 The builder invokes `npm exec --yes --package=@anthropic-ai/mcpb@2.1.2 -- mcpb pack`
 against that staging directory. The pinned official CLI validates the manifest
-and creates the bundle. Its first invocation may download the build tool from
-npm; customer machines need neither Node.js nor npm. No npm application or
+and creates the bundle. CI obtains this pinned build tool through Artifactory;
+local builds use their configured npm registry; customer machines need neither Node.js nor npm. No npm application or
 customer runtime dependency is introduced. Packing requires a Unix host because
 the CLI does not preserve Unix executable modes when run on Windows.
 
 The builder then checks the complete file inventory, SHA-256 of each file and
-Unix permissions against the staged payload. The CLI dereferences symlinks, so
-symlink-bearing native archives are rejected instead of silently changing their
-layout. Keep those as native archives until that packing limitation is resolved.
+Unix permissions against the staged payload. Because the CLI dereferences links,
+the builder packs regular files first and appends native symlinks as Unix ZIP
+entries with their original relative targets. Verification checks link types,
+targets and containment without following directory aliases or duplicating their
+payload. Native file and directory links retain their original semantics.
 Existing nonempty runtime notices are required. A failed validation publishes
 nothing; existing versioned outputs are never replaced.
 
@@ -333,9 +336,17 @@ packaging job after the native matrix. The default is native-only.
 It rejects other source refs/version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
 
-The workflow installs the frozen runtime/development graph from public PyPI.
-Dependency sync and wheel/source builds require no repository/organization
-registry secrets. Its default-branch restriction and artifact handling remain
+Release jobs reuse the voice-agent workflow's `Bandwidth/vault-provider-action`
+with repository identity and Artifactory reader credentials. PyPI dependencies
+are exported from the frozen public lock with hashes and installed only through
+Artifactory; this avoids following the lockfile's direct public download URLs.
+The MCPB job resolves its pinned npm packer through the Artifactory npm registry.
+Credentials stay in masked job environment and private runner-temporary config,
+are removed after the job, and are never committed or included in release assets.
+Only dependency-consuming release jobs receive OIDC permission; public PR checks
+remain credential-free. GitHub-hosted runners still need access to the existing
+Vault/Artifactory services; this does not configure networking or access policies.
+The default-branch restriction and artifact handling remain
 in place. Build mode never publishes a release. A separate explicit promotion
 mode reuses the reviewed selected runtime set without running the builders again.
 
