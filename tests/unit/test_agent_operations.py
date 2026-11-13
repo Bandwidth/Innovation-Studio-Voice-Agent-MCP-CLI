@@ -14,31 +14,12 @@ from harmony_client.registry import PUBLIC_TOOLS
 from harmony_client.results import ErrorCode, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
+from .helpers import SAMPLE_SKILL_CREATE as ADD_SKILL
 
 OTHER_SKILL_ID = "00000000-0000-4000-8000-000000000003"
 SKILL_EVENT_ID = "00000000-0000-4000-8000-000000000004"
 AGENT_EVENT_ID = "00000000-0000-4000-8000-000000000005"
 CREATE = {"name": "Jenny", "voice": "bw/jane.wav", "greeting": "Hello."}
-ADD_SKILL = {
-    "agent_id": AGENT_ID,
-    "skill_name": "Qualification",
-    "description": "Collect qualification answers.",
-    "skill_type": "LEAD_QUALIFICATION",
-    "integration_config": {
-        "schema_version": 1,
-        "information_gathering": {
-            "items": [
-                {
-                    "key": OTHER_SKILL_ID,
-                    "type": "free_text",
-                    "label": "Project",
-                    "question": "What do you need help with?",
-                    "required": True,
-                },
-            ]
-        },
-    },
-}
 
 
 @pytest.mark.parametrize(

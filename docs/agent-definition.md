@@ -41,6 +41,33 @@ creation file contains DOCUMENT directly, without the `definition` wrapper.
 | `skills` | Optional ordered array; each entry is exactly `{"create": {...}}` or `{"existing_id": "UUID"}` |
 | `knowledge_base` | Optional; exactly a new collection or an existing reference |
 
+Agent personality and business details use the existing variables object:
+
+```json
+{
+  "agent": {
+    "variables": {
+      "agent_role": "Friendly, patient, and concise.",
+      "business_name": "Example Services",
+      "business_description": "Provides residential repair and maintenance."
+    }
+  }
+}
+```
+
+This fragment illustrates placement; it is not a complete definition. Personality
+maps to `agent_role` and should remain a short personality description. These
+values use `variables` in primitive create/update calls,
+`definition.agent.variables` in MCP complete creation, and `agent.variables` in
+a CLI definition file. Call `describe_agent_types` for the selected type's live
+supported and required variable keys.
+
+The convention is advertised in MCP initialization instructions, create/update
+and type-discovery tool descriptions, create/update schema descriptions/examples,
+and the offline CLI tool list, schemas, and command help. No separate top-level
+personality/business aliases or new required fields are introduced. Update
+variables retain the backend's merge-by-key behavior.
+
 New skills use the existing create-and-attach fields without `agent_id`.
 Complete definitions support the `FAQ` and `SCHEDULING` agent types. The raw
 REST snapshot also advertises `FRAUD_DETECTION`; onboarding deliberately filters
@@ -64,6 +91,27 @@ sample FAQs for a fictional company. `examples/reuse-existing-resources.json`
 uses illustrative UUIDs: replace them with accessible, ready resources before
 running online preflight.
 
+## FAQ metadata compatibility
+
+Some backend versions return empty FAQ variable metadata while readiness still
+requires `agent_role` (Personality), `business_name`, and `business_description`.
+The client supplements only that empty FAQ entry, including optional
+`business_type`, and marks it `variable_metadata_source: client_readiness_fallback`.
+The original empty lists remain under `server_variable_metadata`. Nonempty live
+metadata and other agent types are preserved. Both discovery and complete-agent
+online preflight use the same effective metadata, so missing profile fields are
+reported before creation writes. Primitive API validation is unchanged, and the
+client continues reporting the server's `fully_configured` value as received.
+
+## Recording disclosure
+
+The backend currently supplies a fixed `greeting_disclosure` and includes it in
+`resolved_greeting` independently of `recording_enabled`. Harmony reports those
+fields unchanged. Setting recording to false does not remove that fixed text.
+The text and recording flag are separate fields; neither observation alone
+establishes what audio the provider actually persisted. This client change does
+not alter disclosure wording, recording behavior, or backend policy.
+
 ## Online checks
 
 Preflight uses the existing ProvisioningClient, Invocation, permission policy,
@@ -86,6 +134,30 @@ Results contain a count summary and check statuses, not the submitted skill
 configuration or the validation endpoint's echoed configuration/error messages.
 Field/rule diagnostics identify invalid input without reflecting its values.
 API permission/not-found errors retain their normal safe error handling.
+
+Skill validation errors retain the backend's field paths and rule codes under
+`error.details`, with paths prefixed by the definition location. For example:
+
+```json
+{
+  "path": ["skills", 0, "create", "integration_config", "information_gathering", "items"],
+  "rule": "required"
+}
+```
+
+The failing check is marked failed even when the validation endpoint returned
+HTTP 200 with `valid: false`; the preflight result reports status 422. Sanitized
+HTTP 422 validation errors use the same paths. Malformed/missing field details
+fall back to `server_configuration` at the skill's configuration root. Results
+exclude raw backend messages, parameters, and echoed configurations.
+
+For lead qualification, call `describe_skill_configuration` (CLI:
+`harmony skills schema LEAD_QUALIFICATION --json`) before constructing the skill.
+The response adds `integration_config_schema` and, when compatible with the live
+metadata, `integration_config_example`. These describe the configuration object
+itself; place it inside the skill's `integration_config` field.
+
+
 
 Capability limits and compatibility remain backend-owned, including the
 deployment's configurable Lead Qualification limit. Preflight does not copy
@@ -131,8 +203,14 @@ The result includes:
 - `resources`: known agent/knowledge IDs and ordered skill/FAQ IDs with their
   zero-based input indexes. Each skill also records whether creation was requested
   or an existing skill was reused; step outcomes remain authoritative.
+- FAQ IDs are opaque strings preserved exactly as returned by the API. Use the
+  returned ID directly for removal or replacement; do not convert it to a UUID.
 - `steps`, `event_ids`, and request correlation; accepted, pending, failed, and
   unattempted step names, plus unattempted FAQ/skill input indexes.
+- Each attempted step retains its available outbound `request_event_id` and
+  `request_id`, including a write interrupted by the workflow deadline. The
+  aggregate request event ID remains the first invocation ID; backend event IDs
+  remain separate. Use the uncertain step's correlation when investigating it.
 - A bounded final agent projection summary and ordinary follow-up tool names.
   Submitted configurations, validation echoes, and credentials are not returned.
 

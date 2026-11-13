@@ -5,16 +5,21 @@ import importlib
 import json
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
+from ctypes import c_long, c_void_p
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Protocol
+from threading import Lock
+from typing import Any, Protocol
 
 from filelock import AsyncFileLock, Timeout
 
 from harmony_client.config import Profile, config_directory
 from harmony_client.results import ClientError, ErrorCode
+
+from .linux import BusDiscoveryError
+from .linux import native_backend as linux_backend
 
 _SERVICE = "com.bandwidth.harmony.session.v1"
 
@@ -25,6 +30,57 @@ class PasswordBackend(Protocol):
     def get_password(self, service: str, username: str) -> str | None: ...
     def set_password(self, service: str, username: str, password: str) -> None: ...
     def delete_password(self, service: str, username: str) -> None: ...
+
+
+class _MacOSKeyring:
+    """Keep the native keyring reader/deleter, replacing destructive writes."""
+
+    def __init__(self, backend: PasswordBackend, api: Any) -> None:
+        self._backend = backend
+        self._api = api
+        self._update = api._sec.SecItemUpdate
+        self._update.argtypes = (c_void_p, c_void_p)
+        self._update.restype = api.OS_status
+        self._release = api._found.CFRelease
+        self._release.argtypes = (c_void_p,)
+        self._release.restype = None
+        self._data_create = api._found.CFDataCreate
+        self._data_create.argtypes = (c_void_p, c_void_p, c_long)
+        self._data_create.restype = c_void_p
+
+    def get_password(self, service: str, username: str) -> str | None:
+        return self._backend.get_password(service, username)
+
+    def delete_password(self, service: str, username: str) -> None:
+        self._backend.delete_password(service, username)
+
+    def set_password(self, service: str, username: str, password: str) -> None:
+        api = self._api
+        attributes = {
+            "kSecClass": api.k_("kSecClassGenericPassword"),
+            "kSecAttrService": service,
+            "kSecAttrAccount": username,
+        }
+        encoded = password.encode("utf-8")
+        payload = c_void_p(self._data_create(None, encoded, len(encoded)))
+        if not payload:
+            raise RuntimeError("Could not prepare the keychain value.")
+        queries = []
+        try:
+            query = api.create_query(**attributes)
+            queries.append(query)
+            changes = api.create_query(kSecValueData=payload)
+            queries.append(changes)
+            status = self._update(query, changes)
+            if status == api.error.item_not_found:
+                insertion = api.create_query(**attributes, kSecValueData=payload)
+                queries.append(insertion)
+                status = api.SecItemAdd(insertion, None)
+            api.Error.raise_for_status(status)
+        finally:
+            for query in reversed(queries):
+                self._release(query)
+            self._release(payload)
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,9 +111,14 @@ class CredentialStore:
 
     def __init__(self, *, backend: PasswordBackend | None = None, lock_directory: Path | None = None) -> None:
         self._backend = backend
+        self._backend_lock = Lock()
         self._lock_directory = lock_directory
 
     def _native_backend(self) -> PasswordBackend:
+        with self._backend_lock:
+            return self._initialize_backend()
+
+    def _initialize_backend(self) -> PasswordBackend:
         if self._backend is None:
             module, name = (
                 ("keyring.backends.macOS", "Keyring")
@@ -66,15 +127,20 @@ class CredentialStore:
                 if sys.platform == "win32"
                 else ("keyring.backends.SecretService", "Keyring")
             )
-            backend = getattr(importlib.import_module(module), name)()
+            native = importlib.import_module(module)
+            backend = linux_backend(native) if sys.platform == "linux" else getattr(native, name)()
             if backend.priority <= 0:
                 raise RuntimeError("Native credential storage is unavailable.")
+            if sys.platform == "darwin":
+                backend = _MacOSKeyring(backend, importlib.import_module("keyring.backends.macOS.api"))
             self._backend = backend
         return self._backend
 
     def read(self, profile: Profile) -> StoredCredentials | None:
         try:
             value = self._native_backend().get_password(_SERVICE, profile_key(profile))
+        except BusDiscoveryError as exc:
+            raise _unavailable(str(exc)) from None
         except Exception:
             raise _unavailable() from None
         if value is None:
@@ -120,6 +186,8 @@ class CredentialStore:
         }
         try:
             self._native_backend().set_password(_SERVICE, profile_key(profile), json.dumps(document))
+        except BusDiscoveryError as exc:
+            raise _unavailable(str(exc)) from None
         except Exception:
             raise _unavailable() from None
 
@@ -129,6 +197,8 @@ class CredentialStore:
             key = profile_key(profile)
             if backend.get_password(_SERVICE, key) is not None:
                 backend.delete_password(_SERVICE, key)
+        except BusDiscoveryError as exc:
+            raise _unavailable(str(exc)) from None
         except Exception:
             raise _unavailable() from None
 
@@ -138,10 +208,13 @@ class CredentialStore:
         try:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             # Use a fresh lock per task; retain its inode for waiting processes.
-            lock = AsyncFileLock(
-                str(directory / f"{profile_key(profile)}.lock"), timeout=40, mode=0o600, fallback_to_soft=False
-            )
-            async with lock:
+            async with AsyncExitStack() as locks:
+                # WinVault migrates a shared service slot even for different usernames.
+                names = ([_SERVICE + ".lock"] if sys.platform == "win32" else []) + [f"{profile_key(profile)}.lock"]
+                for name in names:
+                    await locks.enter_async_context(
+                        AsyncFileLock(str(directory / name), timeout=40, mode=0o600, fallback_to_soft=False)
+                    )
                 yield
         except Timeout:
             raise ClientError(
@@ -159,8 +232,9 @@ def _token(value: object) -> str:
     return value
 
 
-def _unavailable() -> ClientError:
+def _unavailable(detail: str | None = None) -> ClientError:
     return ClientError(
         ErrorCode.AUTHENTICATION_UNAVAILABLE,
-        "The OS credential store is unavailable or access was denied. Unlock it and try again; credentials were not saved to a file.",
+        detail
+        or "The OS credential store is unavailable or access was denied. Unlock it and try again; credentials were not saved to a file.",
     )

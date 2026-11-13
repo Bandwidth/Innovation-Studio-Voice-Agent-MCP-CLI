@@ -2,7 +2,6 @@
 
 import json
 from dataclasses import replace
-from pathlib import Path
 
 import httpx
 import pytest
@@ -11,39 +10,8 @@ from harmony_client.operations import agents
 from harmony_client.results import ClientError, ErrorCode, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
-
-EXAMPLES = Path(__file__).parents[2] / "examples"
-
-
-def definition(reuse=False):
-    return json.loads((EXAMPLES / ("reuse-existing-resources.json" if reuse else "jenny.json")).read_text())
-
-
-def reply(request):
-    if request.url.path.endswith("/agents/types"):
-        return httpx.Response(
-            200,
-            json={
-                "agent_types": [
-                    {"agent_type": "FAQ", "required_variables": ["agent_role", "business_name", "business_description"]}
-                ]
-            },
-        )
-    if request.url.path.endswith("/integration-config/validate"):
-        return httpx.Response(
-            200, json={"valid": True, "errors": [], "integration_config": {"token": "private-configuration"}}
-        )
-    if "/skills/" in request.url.path:
-        return httpx.Response(
-            200,
-            json={
-                "id": request.url.path.rsplit("/", 1)[1],
-                "skill_type": "LEAD_QUALIFICATION",
-                "status": "ready",
-                "integration_config": {"token": "private-configuration"},
-            },
-        )
-    return httpx.Response(200, json={"id": request.url.path.rsplit("/", 1)[1], "status": "ready"})
+from .helpers import onboarding_definition as definition
+from .helpers import preflight_reply as reply
 
 
 @pytest.mark.parametrize("reuse", [False, True])

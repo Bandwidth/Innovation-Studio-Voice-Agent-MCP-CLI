@@ -1,4 +1,4 @@
-"""Run Air Experts creation through shared Python operations using a saved login."""
+"""Run fictional agent creation through shared operations using a saved login."""
 
 import asyncio
 import json

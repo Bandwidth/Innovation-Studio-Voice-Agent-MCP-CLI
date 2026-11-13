@@ -46,9 +46,9 @@
     "update_skill",
     "validate_skill_integration_config"
   ],
-  "format_version": 1,
+  "format_version": 2,
   "notes": [
-    "Source revision is caller-supplied; file hashes identify the captured working-tree sources.",
+    "The source fingerprint summarizes captured file paths and hashes; detailed reference inputs are maintained separately.",
     "OpenAPI bytes are supplied separately; their checksum identifies the exact document, not its deployment revision.",
     "Custom Pydantic/backend validators are not reproduced by JSON Schema; server validation remains authoritative."
   ],
@@ -88,26 +88,6 @@
     "update_agent",
     "update_skill"
   ],
-  "source_files": {
-    "src/mcp_server/__init__.py": "2e9360f64173d7a2d07b3dfee805855e2363a18377f8cc608ff72e440087ce42",
-    "src/mcp_server/catalog.py": "8da184d9091ddb047df584bbfc458af862bb5375b5de423d66e2d17257b3cbf4",
-    "src/mcp_server/facade.py": "2dfc96cc730415c2de36a562e073ba967f62772b7f7504ab0793c4c9fa005d43",
-    "src/mcp_server/schema.py": "a587b629ef86199520d4f4c876deadbac71b4c517efbb707dd2a21a637f71f56",
-    "src/mcp_server/server.py": "7cfe7ab76a5f17e859d0f0ceb2f5e3b39624610a44b651d84e76e4938b4890ec",
-    "src/mcp_server/workflows.py": "c7824cfa17cb84d76f4a65a1c5d45d8a36e32f563ccc3726f36d165d0878d9a7",
-    "src/models/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "src/models/cdr.py": "3be47ac7c83032215757533acee5a36e147d80e48142aa59ab3349e4fe841dd6",
-    "src/models/events.py": "1d6e02c881f1bfe8a6add9b30184583e7bf7562750201084f20ce41a80aabd78",
-    "src/models/phone_numbers.py": "af00e0daf59b139677f47b23a45d22a9e51a12fb868deffc254e840428c7f6ca",
-    "src/models/voices.py": "1042e3798819ed2fa4fe4cda1f834c39c915bc96f228de2d01b84ad291834629",
-    "src/schemas/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "src/schemas/agents.py": "38071cbc0c775bc0e0239ba6057c8fc6046843cf5fbd03f05dfd6c58ccb100d5",
-    "src/schemas/chunks.py": "8bd8f4ba81c42532eb6837928dfdb26762844fcabf701208fc960555dc2c6c26",
-    "src/schemas/endpoints.py": "6b91118aad154557d468da91413415d4ad0ce84d359ad769a2d42e963eb6dc67",
-    "src/schemas/greetings.py": "5a5917a2f48f815fb5dd608f2d8f9ca8b225d37272fb35050ca4c03b813be46a",
-    "src/utils/__init__.py": "277b0e124ec0dc6895617ef9a008b5a321cd41ccaafe3c64697aa724d3ab0030",
-    "src/utils/email_validation.py": "554ef3c5bbf3f84fd413bbe73cd0d7f09824b6b04bf76ce3acb03433d36d7255"
-  },
-  "source_revision": "119739d1f106179fee1f7203bd2b00ed115d8d12",
+  "source_files_sha256": "f657b331d5480c1ccc4d5ed486e2eeeb5c155b33a015fe170de1ae63350e2094",
   "workflow_schemas_sha256": "a16c77ee6732e18d4e2849110c014aa3429f31da1ec8d4f852ad626982cf3cc4"
 }

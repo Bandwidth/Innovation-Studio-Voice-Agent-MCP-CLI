@@ -14,7 +14,7 @@ from harmony_client.api.errors import client_error_result
 from harmony_client.auth.policy import permitted_tools
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
-from harmony_client.contracts.agent_definition import public_input_schema
+from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
 from harmony_client.mcp.instructions import login_required_message
 from harmony_client.operations import OPERATION_HANDLERS
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
@@ -75,9 +75,9 @@ class MCPTools:
         self._tools = {
             spec.name: types.Tool(
                 name=spec.name,
-                description=spec.description,
+                description=public_tool_description(spec.name),
                 input_schema=public_input_schema(spec.name)
-                if spec.name == "create_agent"
+                if spec.name in {"create_agent", "update_agent", "add_agent_skill"}
                 else deepcopy(schemas[spec.name]["input_schema"]),
                 output_schema=deepcopy(_OUTPUT_SCHEMA),
                 annotations=types.ToolAnnotations.model_validate(spec.annotations.as_dict()),

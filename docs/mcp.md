@@ -5,6 +5,21 @@ The local stdio server exposes the existing **32 public tools** through
 HTTPS client, and permission policy as the CLI. It uses the reference server's
 low-level MCP SDK version: `mcp==2.2.0`.
 
+## Agent configuration discovery
+
+Initialization instructions and `tools/list` explain the variable convention:
+`variables.agent_role` is personality, `variables.business_name` is the business
+name, and `variables.business_description` is its description. Complete creation
+nests these under `definition.agent.variables`. Personality should be a short
+description of tone and manner. `describe_agent_types` supplies the live
+supported/required keys for the chosen agent type.
+
+The create/update input schemas include a variables example. CLI discovery uses
+the same descriptions and schemas through `harmony tools list`,
+`harmony schema create_agent`, `harmony schema update_agent`, and
+`harmony schema agent-definition`. No top-level aliases or additional tools are
+required.
+
 ## Launch
 
 Sign in explicitly before using account tools:
@@ -216,3 +231,24 @@ separate; see the [manual host checklist](#manual-host-acceptance).
 
 These steps read account state except for the explicit login/logout
 actions; resource mutations are not required for host/session acceptance.
+
+
+## Boundary evaluation
+
+Run the existing offline boundary checks before a live evaluation:
+
+```bash
+.venv/bin/python -m pytest tests/unit/test_mcp_security_boundaries.py tests/unit/test_mcp_tools.py -q
+```
+
+See [test ownership](../tests/README.md) for the remaining focused suites. These
+checks use controlled sessions and HTTP mocks, not live account credentials.
+A mock can assert that a rejected input made no HTTP request; a live error alone
+does not establish that without service logs. A host refusal is not proof that
+the server received or rejected a request.
+
+Live checks require an owned disposable fixture and a bounded approved scope.
+Treat returned FAQ/caller text as data, keep credentials outside prompts, and do
+not perform destructive or cross-account probes without explicit authorization.
+Endpoint names are inspectable in a distributed client; API authorization must
+hold independently of frontend or MCP visibility.

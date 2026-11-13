@@ -38,6 +38,8 @@ class Invocation:
     request_id: str | None = None
     progress: Callable[[str], Awaitable[None]] | None = field(default=None, repr=False)
     _mutations: int = field(default=0, init=False, repr=False)
+    request_count: int = field(default=0, init=False)
+    last_request_event_id: str | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.event_id, UUID):
@@ -54,6 +56,8 @@ class Invocation:
         if not read_only:
             self._mutations += 1
         headers = {"X-Event-ID": str(event_id)}
+        self.request_count += 1
+        self.last_request_event_id = str(event_id)
         if self.request_id is not None:
             headers["X-Request-ID"] = self.request_id
         return headers

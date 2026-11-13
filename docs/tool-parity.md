@@ -4,8 +4,9 @@ The functions below are available to Python callers and the 32 named business
 CLI commands and local stdio MCP tools. Both interfaces use the same fixed
 function table in operations/__init__.py. All 18 directly dispatched tools and
 all 14 composed workflows are implemented under the existing 32 public names.
-The shared-operation source/offline parity review and MCP adapter offline tests
-are complete. Broader native/live and workstation-host acceptance remain separate.
+The CLI and MCP adapters share these operations. Offline suites cover request,
+permission and result behavior; each host/native release needs its own live
+acceptance checks.
 
 ## Implemented agent and skill operations
 
@@ -19,7 +20,7 @@ profile's prefix and API origin.
 | `agents.create_agent` | `create_agent` | `harmony:write` | `POST /v1/agents` | Submit primitive agent fields once; preserve resource/event IDs and pending status |
 | `agents.route_calls_to_agent` | `activate_agent` | `harmony:write` | `POST /v1/agents/{agent_id}/activate` | Send the selected existing endpoint; processing configuration remains backend-owned |
 | `skills.get_skill` | `get_skill` | `harmony:read` | `GET /v1/skills/{skill_id}` | Preserve integration settings, type, tags, projection status, and last event |
-| `skills.describe_skill_configuration` | `get_skill_integration_config_schema` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Return the backend's current skill configuration metadata |
+| `skills.describe_skill_configuration` | `get_skill_integration_config_schema` | `harmony:read` | `GET /v1/skills/types/{skill_type}/integration-config-schema` | Preserve server metadata; augment Lead Qualification v1 with a payload schema and compatible example |
 | `skills.add_agent_skill` | `create_and_attach_skill` | `harmony:write` | `POST /v1/agents/{agent_id}/skills` | One backend create-and-attach request; preserve skill and agent IDs and both event IDs |
 | `skills.update_skill` | `update_skill` | `harmony:write` | `PATCH /v1/skills/{skill_id}` | Forward supplied fields only; preserve backend integration-config merge and nonempty tag-list replacement semantics |
 
@@ -124,9 +125,8 @@ and the workflow's strict integer limit is 1–100. Pages and backend ordering a
 retained; each invocation fetches one page.
 
 Agent updates require at least one supplied configuration field and preserve
-omission, explicit null, false, and replacement arrays. The **current reference
-runner sends a single PATCH**; older reference tests and earlier planning text
-still describe a read/copy-greeting sequence. Provisioning itself checks tenant
+omission, explicit null, false, and replacement arrays. The update uses a single
+PATCH. Provisioning itself checks tenant
 ownership from persisted state and validates combined greeting segments. The
 local helper follows the current runner's request sequence and leaves field
 normalization/domain validation in the existing REST handler. Variables merge
@@ -347,36 +347,12 @@ POST behavior, and correlation.
 Real resource writes, provider refresh, recording signing, and projection remain
 development acceptance work.
 
-## Review evidence and checks
+## Verification
 
-The source/offline review is complete for all 32 public names: 18 direct
-operations and 14 composed workflows. The tables above record each dispatch
-target, exact permission set, request path or step order, and retained behavior.
-The local adapter differences are explicit rather than inferred as byte-for-byte
-hosted-server response equivalence.
-
-The read-only review on 2026-10-27 used the voice-agent checkout at revision
-`119739d1f106179fee1f7203bd2b00ed115d8d12`. It followed that repository's
-`tests/mcp/test_schema.py` pattern to build a FastAPI route collection and its
-OpenAPI document **without starting application lifespan**. The existing
-`scripts/check_contract.py` source-comparison mode passed against those inputs,
-including selected schemas, facade metadata, parameter bindings, workflow
-annotations, and captured source fingerprints. All 32 public schemas and all
-45 reachable private bindings match current reference definitions.
-
-The execution review covered facade → adapter → REST handler → owning
-service/projection behavior. Forty-four fresh controlled scenarios ran against
-both the current reference runners and the local implementations. Request
-arguments/order, pending and partial-failure states, expected lead absence,
-consent URLs, and analytics sections matched. Error-body sanitization, request
-correlation, browser instruction wording, and deferred agent-field normalization
-retain the documented local-adapter differences. Older reference tests that
-expect greeting-copy reads are stale relative to the current single-PATCH runner.
-
-The full offline suite has **460 passing cases**. The final regression pass adds
-11 cases for cancellation, per-step permission changes, parallel dependency
-guards, and failure signals inside successful HTTP responses. It required no
-runtime changes. The reference and auth-server repositories remain unchanged.
+Offline tests cover the 32 public operations, their permissions, request bindings,
+workflow order and partial/unknown results. The table below identifies the owning
+suites. Exact counts and historical source-review checkpoints belong to internal
+release records, rather than claims about live authorization or every host.
 
 | Coverage | Owning offline tests |
 | --- | --- |
@@ -424,5 +400,19 @@ native-platform acceptance. Real account permissions/tenant isolation,
 projection, native credential storage/refresh, provider consent, and recording
 signing still require development acceptance. The operations are Python
 callables exposed through the named CLI commands and local stdio MCP tools.
-Complete-definition onboarding and release/plugin distribution follow separately. The catalog remains at 32:
+Complete-definition onboarding is implemented; see the [definition guide](agent-definition.md).
+Marketplace installation packaging is separate. The catalog remains at 32:
 no skill deletion, private credential management, or raw-HTTP public operation.
+
+
+Existing-skill reuse is an additional mode of `add_agent_skill`, preserving the
+32 public names and 45 existing REST bindings. `agent_id` plus `skill_id` uses
+only `get_skill`, `get_agent`, and `update_agent`, requires read/write permission
+before every dispatch, preserves observed attachments, and polls the requested
+attachment. New-skill mode retains the original create-and-attach binding.
+No API routes or arbitrary-operation inputs are added.
+
+Read result `resource_id` prefers an explicit backend `resource_id`, then the
+object's own `id`, before related ID fields. Related identifiers remain in the
+original data and resource metadata. FAQ type discovery supplements the known
+empty-metadata case transparently; the same fallback is used in online preflight.

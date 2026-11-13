@@ -65,7 +65,7 @@ by the shared operations and provisioning API.
 `schema TOOL` prints that public tool's bundled input JSON Schema. Its default
 stdout is an exportable JSON Schema document; `--json` wraps it in the ordinary
 result envelope at `data.input_schema`. Discovery and help need no profile,
-credentials, browser, or API request. Private REST bindings are not exposed.
+credentials, browser, or API request. Private REST operation names are not standalone CLI or MCP commands.
 
 The bundled schema describes operation arguments. `harmony skills schema
 LEAD_QUALIFICATION --json` instead makes an authenticated read of the server's
@@ -183,6 +183,20 @@ and `configuration_submitted`. Creation has a five-minute total deadline and
 30-second prerequisite polling limits. Inspect accepted resources after partial,
 incomplete, or unknown results; use normal update/add commands to finish them.
 
+Inspect the current lead-qualification configuration before constructing a skill:
+
+```bash
+harmony skills schema LEAD_QUALIFICATION --json
+```
+
+Alongside the backend editor metadata, `data.integration_config_schema` describes
+the `integration_config` payload and `data.integration_config_example` provides a
+valid example when it fits the live metadata. The payload uses
+`schema_version: 1` and `information_gathering.items`, an array of questions.
+Generate a unique canonical UUID for each question key. The generated schema
+covers the current editor fields; the backend remains authoritative for validation.
+Other skill types and unrecognized metadata versions retain their existing metadata.
+
 A minimal `skill.json` for the existing create-and-attach operation:
 
 ```json
@@ -211,6 +225,25 @@ harmony skills get '<skill-id>' --json
 harmony agents get '<agent-id>' --json
 ```
 
+To attach an existing ready skill, supply only the two IDs:
+
+```bash
+harmony agents skills add --agent-id '<agent-id>' --skill-id '<existing-skill-id>' --json
+```
+
+MCP uses the same `add_agent_skill` tool with
+`{"agent_id": "UUID", "skill_id": "UUID"}`. This mode requires both
+`harmony:read` and `harmony:write`. Creation mode retains its existing write-only
+permission requirement. Creation fields cannot be combined with `skill_id`.
+
+The client reads the skill and agent, preserves the observed attachment IDs,
+appends the existing skill once, and observes the requested attachment projecting.
+Already attached is a no-op. It does not create or change the reused skill.
+A bounded observation timeout returns pending with retained IDs/event metadata;
+inspect the agent before another write. An uncertain write is not retried.
+Avoid concurrent edits to the same agent: the existing backend updates the full
+`skill_ids` list and provides no atomic append/compare-and-swap guarantee.
+
 For multiple skills, wait for each skill and its agent attachment to project
 before the next addition. Additions to the same agent must be sequential.
 
@@ -234,7 +267,7 @@ agent read for `ready_for_calls`, readiness blockers, and assigned endpoints.
 The operation does not poll automatically or retry allocation.
 
 The [manual live runners](../tests/live-tests/README.md) exercise creation with
-two qualification skills and 24 website-based FAQs through shared Python and
+two qualification skills and 30 fictional FAQs through shared Python and
 CLI interfaces. They retain IDs and stop on failure.
 
 ## Reads, consent, and reviews

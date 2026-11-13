@@ -1,0 +1,99 @@
+"""Native build version/platform boundaries and isolation from local credentials."""
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parents[2] / "scripts/build_artifacts.py"
+spec = importlib.util.spec_from_file_location("harmony_build_artifacts", SCRIPT)
+assert spec is not None and spec.loader is not None
+build = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(build)
+
+
+@pytest.mark.parametrize(
+    "system,machine,expected",
+    [
+        ("Darwin", "arm64", "macos-arm64"),
+        ("Darwin", "x86_64", "macos-x86_64"),
+        ("Windows", "AMD64", "windows-x86_64"),
+        ("Linux", "x86_64", "linux-x86_64"),
+        ("Linux", "aarch64", "linux-arm64"),
+        ("Linux", "arm64", "linux-arm64"),
+    ],
+)
+def test_matching_native_target_names(system, machine, expected):
+    assert build.target_name(system, machine) == expected
+
+
+@pytest.mark.parametrize(
+    "system,machine", [("Linux", "ppc64le"), ("Windows", "ARM64"), ("Darwin", "ppc"), ("FreeBSD", "amd64")]
+)
+def test_unplanned_targets_are_rejected(system, machine):
+    with pytest.raises(ValueError, match="matching Python"):
+        build.target_name(system, machine)
+
+
+def project(tmp_path, version="0.1.0"):
+    (tmp_path / "pyproject.toml").write_text(f'[project]\nname = "harmony-fixture"\nversion = "{version}"\n')
+    return tmp_path
+
+
+def test_release_version_uses_both_source_and_installed_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr(build, "installed_version", lambda name: "0.1.0")
+    root = project(tmp_path)
+    assert build.project_version(root) == "0.1.0"
+    assert build.project_version(root, "0.1.0") == "0.1.0"
+    with pytest.raises(ValueError, match="--version must match"):
+        build.project_version(root, "0.2.0")
+    monkeypatch.setattr(build, "installed_version", lambda name: "0.0.9")
+    with pytest.raises(ValueError, match="Installed package metadata"):
+        build.project_version(root)
+
+
+@pytest.mark.parametrize("version", ["../old", "1/2", "..", "", "0.1.0 evil"])
+def test_version_cannot_escape_artifact_directory(tmp_path, version):
+    with pytest.raises(ValueError, match="artifact name"):
+        build.project_version(project(tmp_path, version))
+
+
+def test_runtime_checks_do_not_inherit_profile_python_or_registry_settings(tmp_path, monkeypatch):
+    monkeypatch.setenv("UV_INDEX_PYPI_PASSWORD", "private-registry-value")
+    monkeypatch.setenv("PYTHONPATH", "/source/checkout")
+    monkeypatch.setenv("PYTHONHOME", "/existing/python")
+    monkeypatch.setenv("HARMONY_PROFILE", "production")
+    environment = build.clean_environment(tmp_path)
+    assert environment["HOME"] == environment["USERPROFILE"] == str(tmp_path)
+    assert all(not name.startswith(("UV_", "PYTHON", "HARMONY_")) for name in environment)
+    assert "private-registry-value" not in environment.values()
+
+
+def test_existing_versioned_runtime_is_preserved_without_running_freezer(tmp_path, monkeypatch):
+    root = project(tmp_path)
+    destination = root / "output/harmony-0.1.0-macos-arm64"
+    destination.mkdir(parents=True)
+    existing = destination / "keep.txt"
+    existing.write_text("existing runtime")
+    monkeypatch.setattr(build, "PROJECT_ROOT", root)
+    monkeypatch.setattr(build, "installed_version", lambda name: "0.1.0")
+    monkeypatch.setattr(build.platform, "system", lambda: "Darwin")
+    monkeypatch.setattr(build.platform, "machine", lambda: "arm64")
+    monkeypatch.setattr(
+        build.subprocess, "run", lambda *a, **kw: pytest.fail("Existing artifacts must not be replaced.")
+    )
+    with pytest.raises(ValueError, match="already exists"):
+        build.build_artifacts(root / "output")
+    assert existing.read_text() == "existing runtime" and not (root / "build").exists()
+
+
+@pytest.mark.parametrize(
+    "filename", [".env", "markdown/notes.md", "sample.dist-info/direct_url.json", ".aws/credentials"]
+)
+def test_bundle_verification_rejects_local_files_before_execution(tmp_path, filename, monkeypatch):
+    target = tmp_path / filename
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("private fixture")
+    monkeypatch.setattr(build.subprocess, "run", lambda *a, **kw: pytest.fail("An unsafe artifact must not execute."))
+    with pytest.raises(ValueError, match="local configuration"):
+        build.check_runtime(tmp_path, "0.1.0")

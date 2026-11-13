@@ -44,6 +44,7 @@ MANIFEST
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!/packaging/harmony.spec
 
 # Installer logs
 pip-log.txt
@@ -242,3 +243,4 @@ AGENTS.md
 
 # Local live acceptance journals
 tests/live-tests/runs/
+docs/grok-security-testing.md

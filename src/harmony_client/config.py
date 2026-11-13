@@ -12,6 +12,8 @@ from harmony_client.results import ConfigurationError, ValidationIssue
 
 DEFAULT_PROFILE = "production"
 DEFAULT_ISSUER = "https://auth.labs.bandwidth.com/services/9cbe4266-2685-4367-82bd-902e04ee41f6"
+DEFAULT_CLIENT_ID = "16241ecd-041b-4dd2-8526-9896c555e7fb"
+DEFAULT_SCOPES = ("openid", "profile")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -62,8 +64,8 @@ class Profile:
     web_url: str = "https://harmony.labs.bandwidth.com"
     issuer: str = DEFAULT_ISSUER
     resource: str = DEFAULT_ISSUER
-    client_id: str | None = None
-    scopes: tuple[str, ...] = ()
+    client_id: str | None = DEFAULT_CLIENT_ID
+    scopes: tuple[str, ...] = DEFAULT_SCOPES
     callback_url: str = "http://127.0.0.1:8765/callback"
 
     def __post_init__(self) -> None:

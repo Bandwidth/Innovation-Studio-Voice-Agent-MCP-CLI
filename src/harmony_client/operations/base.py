@@ -76,6 +76,25 @@ class OperationContext:
             return await self.execute_direct("create_agent", supplied.payload, invocation=context)
         return await create_definition(self._client, supplied.payload, invocation=context)
 
+    async def add_agent_skill(
+        self, arguments: Mapping[str, JsonValue], *, invocation: Invocation | None = None
+    ) -> OperationResult:
+        from harmony_client.contracts.skill_configuration import parse_add_agent_skill_input
+        from harmony_client.operations.workflows import _attach_existing_skill
+
+        context = invocation if invocation is not None else Invocation()
+        try:
+            supplied = parse_add_agent_skill_input(arguments)
+        except ClientError as error:
+            return _from_api(
+                "add_agent_skill",
+                client_error_result(error, event_id=str(context.event_id), request_id=context.request_id),
+                error=error,
+            )
+        if "skill_id" not in supplied:
+            return await self.execute_direct("add_agent_skill", supplied, invocation=context)
+        return await _attach_existing_skill(self._client, supplied, context)
+
     async def execute_direct(
         self,
         name: str,
@@ -320,6 +339,8 @@ class _Workflow:
                     outcome_unknown=step.result.has_unknown_outcome,
                     error=step.result.error,
                     expected_absence=step.expected_absence,
+                    request_event_id=step.result.request_event_id,
+                    request_id=step.result.request_id,
                 )
                 for step in self.steps
             ),
@@ -335,13 +356,13 @@ def _from_api(name: str, response: ApiResult, *, error: ClientError | None = Non
     resource_id: str | None = None
     for key in (
         "resource_id",
+        "id",
         "skill_id",
         "agent_id",
         "knowledge_base_id",
         "chunk_id",
         "endpoint_id",
         "phone_number",
-        "id",
     ):
         value = body.get(key)
         if isinstance(value, str):

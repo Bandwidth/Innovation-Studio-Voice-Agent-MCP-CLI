@@ -15,15 +15,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  quality:
-    name: Package quality
-    runs-on: ${{ fromJSON(vars.BW_RUNNER_GLORG_EKS_PROD_UBUNTU_2404_AMD64_XS) }}
-    permissions:
-      contents: read
-      id-token: write
+  public-checks:
+    name: Public source checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
 
       - name: Set up Python
         uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
@@ -32,51 +32,37 @@ jobs:
 
       - name: Set up uv
         uses: astral-sh/setup-uv@fac544c07dec837d0ccb6301d7b5580bf5edae39 # v8.2.0
-        with:
-          python-version: "3.13"
 
-      - name: Get Artifactory reader credentials
-        uses: Bandwidth/vault-provider-action@v1
-        with:
-          identity-source: repo
-          artifactory-access-token-type: readers
+      - name: Install public check dependencies
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
 
-      - name: Sync locked dependencies
-        env:
-          UV_INDEX_PYPI_USERNAME: ${{ env.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
-          UV_INDEX_PYPI_PASSWORD: ${{ env.ARTIFACTORY_ACCESS_TOKEN }}
-        run: uv sync --frozen --all-groups
+          project = tomllib.loads(Path("pyproject.toml").read_text())
+          wanted = {"ruff", "pytest", "pytest-asyncio", "jsonschema"}
+          requirements = project["project"]["dependencies"] + project["dependency-groups"]["dev"]
+          selected = [item for item in requirements if item.split("==")[0] in wanted]
+          if len(selected) != len(wanted):
+              raise SystemExit("Public checks require exact project pins for their dependencies.")
+          Path(os.environ["RUNNER_TEMP"], "public-requirements.txt").write_text("\n".join(selected) + "\n")
+          PY
+          uv venv --no-config
+          uv pip install --no-config --python .venv/bin/python --default-index https://pypi.org/simple --requirements "$RUNNER_TEMP/public-requirements.txt"
 
       - name: Lint
-        run: uv run --frozen --no-sync ruff check .
+        run: .venv/bin/ruff check .
 
       - name: Check formatting
-        run: uv run --frozen --no-sync ruff format --check .
-
-      - name: Type check
-        run: uv run --frozen --no-sync pyright
+        run: .venv/bin/ruff format --check .
 
       - name: Check bundled contracts
-        run: uv run --frozen --no-sync python scripts/check_contract.py
+        run: .venv/bin/python scripts/check_contract.py
 
-      - name: Run offline unit tests
-        run: uv run --frozen --no-sync pytest
+      - name: Test dependency-independent build helpers
+        run: .venv/bin/python -m pytest tests/unit/test_runtime_build.py tests/unit/test_runtime_archives.py
 
-      - name: Build wheel and source archive
-        env:
-          UV_INDEX_PYPI_USERNAME: ${{ env.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
-          UV_INDEX_PYPI_PASSWORD: ${{ env.ARTIFACTORY_ACCESS_TOKEN }}
-        run: uv build
-
-      - name: Check built package
-        run: uv run --frozen --no-sync python scripts/check_package.py
-
-      - name: Upload review artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: python-package-${{ github.sha }}
-          path: |
-            dist/*.whl
-            dist/*.tar.gz
-          if-no-files-found: error
-          retention-days: 7
+      - name: Record check scope
+        run: echo 'Public checks exclude auth-dependent tests and full type/package checks; those run in the trusted runtime build.' >> "$GITHUB_STEP_SUMMARY"

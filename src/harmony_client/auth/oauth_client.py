@@ -5,6 +5,7 @@ import math
 import secrets
 import webbrowser
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlsplit
@@ -153,6 +154,13 @@ class OAuthClient:
             raise ClientError(
                 ErrorCode.AUTHENTICATION_REQUIRED, "The sign-in response could not be verified. Start login again."
             ) from None
+
+    async def revoke_unsaved(self, refresh_token: str | None) -> None:
+        """Bound cleanup of a known new credential without replacing the primary error."""
+        if refresh_token is not None:
+            with suppress(Exception):
+                async with asyncio.timeout(30):
+                    await self.revoke(refresh_token)
 
     async def discover(self, http: httpx.AsyncClient) -> _Metadata:
         profile = self._profile

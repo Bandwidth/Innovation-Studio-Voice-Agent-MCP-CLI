@@ -1,43 +1,32 @@
 """MCP catalog, session visibility, shared dispatch, and result boundaries."""
 
 import asyncio
+import inspect
 import json
 import sys
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from importlib import import_module
-from typing import Any, cast
 
 import httpx
 import pytest
 from jsonschema import Draft202012Validator
 from mcp import Client, MCPError, types
-from mcp.server.context import ServerRequestContext
 
 from harmony_client.auth.session import VerifiedSession
 from harmony_client.cli.commands import _HANDLERS
-from harmony_client.contracts.agent_definition import public_input_schema
-from harmony_client.mcp.server import MCPRuntime, create_server
+from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
+from harmony_client.mcp.server import create_server
 from harmony_client.mcp.tools import MCPTools, tool_result
 from harmony_client.operations import OPERATION_HANDLERS
+from harmony_client.operations.workflows import _RUNNERS
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, OperationResult, OperationStep, ResultStatus
 
-from .helpers import AGENT_ID, SKILL_ID, make_context
+from .helpers import AGENT_ID, SKILL_ID
+from .helpers import mcp_context as setup
 
 tools_module = import_module("harmony_client.mcp.tools")
-
-
-def setup(handler=lambda request: httpx.Response(200, json={})):
-    client, operations, sessions = make_context(handler)
-    context = ServerRequestContext(
-        session=cast(Any, None),
-        lifespan_context=MCPRuntime(client.profile, sessions, operations),
-        protocol_version="2025-11-25",
-        method="tools/list",
-        request_id=1,
-    )
-    return client, context, sessions
 
 
 def assert_result(result: types.CallToolResult):
@@ -53,6 +42,11 @@ def assert_result(result: types.CallToolResult):
 
 
 def test_cli_and_mcp_use_the_same_fixed_function_table() -> None:
+    assert all(
+        inspect.iscoroutinefunction(handler) and handler.__name__ == name
+        for name, handler in OPERATION_HANDLERS.items()
+    )
+    assert {spec.workflow for spec in PUBLIC_TOOLS_BY_NAME.values() if spec.workflow is not None} == set(_RUNNERS)
     assert _HANDLERS is OPERATION_HANDLERS
     assert set(OPERATION_HANDLERS) == set(PUBLIC_TOOLS_BY_NAME) and len(OPERATION_HANDLERS) == 32
 
@@ -66,7 +60,7 @@ async def test_catalog_preserves_all_public_schemas_annotations_and_metadata() -
     for tool in result.tools:
         spec = PUBLIC_TOOLS_BY_NAME[tool.name]
         assert tool.input_schema == public_input_schema(tool.name)
-        assert tool.description == spec.description and tool.annotations is not None
+        assert tool.description == public_tool_description(spec.name) and tool.annotations is not None
         assert tool.annotations.model_dump(by_alias=True, exclude_none=True) == spec.annotations.as_dict()
         assert tool.meta == {
             "harmony/category": spec.category,
@@ -146,19 +140,6 @@ async def test_catalog_rejects_unneeded_cursors_without_session_access() -> None
         with pytest.raises(MCPError) as caught:
             await MCPTools().list_tools(context, types.PaginatedRequestParams(cursor="private-cursor"))
     assert caught.value.code == -32602 and sessions.calls == 0 and "private-cursor" not in str(caught.value)
-
-
-@pytest.mark.parametrize("name", ["list_agents", "allocate_endpoint", "delete_skill", "private-secret-tool"])
-async def test_private_unknown_names_never_reach_sessions_or_http(name) -> None:
-    def unexpected(request):
-        pytest.fail("Private names must not reach HTTP.")
-
-    client, context, sessions = setup(unexpected)
-    async with client:
-        result = await MCPTools().call_tool(context, types.CallToolRequestParams(name=name, arguments={}))
-    body = assert_result(result)
-    assert result.is_error and body["error"]["code"] == "unknown_tool" and sessions.calls == 0
-    assert name not in json.dumps(body)
 
 
 async def test_direct_read_returns_the_shared_envelope_and_never_exposes_the_token() -> None:

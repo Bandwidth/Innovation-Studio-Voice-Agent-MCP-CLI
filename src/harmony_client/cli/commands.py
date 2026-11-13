@@ -1,8 +1,6 @@
 """CLI dispatch through shared authentication and domain operations."""
 
-import asyncio
 from collections.abc import Callable, Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import cast
@@ -19,6 +17,7 @@ from harmony_client.config import Profile
 from harmony_client.contracts.agent_definition import (
     load_agent_definition_schema,
     public_input_schema,
+    public_tool_description,
     validate_agent_definition,
 )
 from harmony_client.operations import OPERATION_HANDLERS as _HANDLERS
@@ -79,7 +78,7 @@ class DiscoveryCommands:
                 [
                     {
                         "name": spec.name,
-                        "description": spec.description,
+                        "description": public_tool_description(spec.name),
                         "category": spec.category,
                         "required_permissions": list(spec.required_permissions),
                         "annotations": spec.annotations.as_dict(),
@@ -202,6 +201,8 @@ class AuthCommands:
 
     async def run(self, command: str, *, verify: bool = False, timeout: float = 180) -> OperationResult:
         data: dict[str, JsonValue] = {"profile": self._profile.name, "authenticated": None, "api_verified": None}
+        login = None
+        handed_off = False
         try:
             if command == "logout":
                 result = await self._sessions.logout()
@@ -241,21 +242,17 @@ class AuthCommands:
                     )
                 data["api_verified"] = True
             if login is not None:
-                try:
-                    await self._sessions.save_login(login)
-                except Exception:
-                    # Revoke the unsaved login without touching an older stored session.
-                    if login.refresh_token is not None:
-                        with suppress(Exception):
-                            async with asyncio.timeout(30):
-                                await self._oauth.revoke(login.refresh_token)
-                    raise
+                handed_off = True
+                await self._sessions.save_login(login)
                 data["session_saved"] = True
             return OperationResult(_operation(command), ResultStatus.COMPLETE, data=data)
         except ClientError as error:
             if error.code == ErrorCode.AUTHENTICATION_REQUIRED and data["authenticated"] is None:
                 data["authenticated"] = False
             return OperationResult(_operation(command), ResultStatus.FAILED, data=data, error=error)
+        finally:
+            if login is not None and not handed_off:
+                await self._oauth.revoke_unsaved(login.refresh_token)
 
     async def _verify_api(self, session: UserSession) -> ApiResult:
         if not has_tool_permission(session.principal, "harmony:read"):

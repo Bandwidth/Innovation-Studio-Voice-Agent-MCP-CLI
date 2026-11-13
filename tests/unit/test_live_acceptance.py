@@ -28,10 +28,13 @@ def options(tmp_path: Path):
     return argparse.Namespace(name="Acceptance Sample", profile="unit", output_dir=tmp_path, timeout=1)
 
 
-def test_fixture_preserves_the_original_scenario_and_valid_public_arguments(helpers) -> None:
+def test_manual_modes_share_fictional_faqs_and_valid_public_arguments(helpers) -> None:
     fixture = helpers.definition("Acceptance Sample")
-    assert len(fixture["faqs"]) == 24 and len(fixture["skills"]) == 2
-    assert all(faq["source"].startswith("https://yourairexperts.com/") for faq in fixture["faqs"])
+    assert len(fixture["faqs"]) == 30 and len(fixture["skills"]) == 2
+    document = json.loads((LIVE / "fixtures/complete-agent.json").read_text())
+    assert fixture["faqs"] == document["knowledge_base"]["create"]["faqs"]
+    assert fixture["website"] == "https://example.invalid"
+    assert fixture["agent"]["variables"]["business_name"] == "Example Services"
     schemas = load_contracts()["tools"]
     for operation, arguments in [
         ("create_agent", fixture["agent"]),
@@ -47,7 +50,7 @@ def test_fixture_preserves_the_original_scenario_and_valid_public_arguments(help
         for skill in fixture["skills"]
         for item in skill["integration_config"]["information_gathering"]["items"]
     ]
-    assert len(keys) == len(set(keys)) == 12
+    assert len(keys) == len(set(keys)) == 6
 
 
 def test_complete_fixture_has_two_narrow_lead_paths_and_30_distinct_faqs():
@@ -191,7 +194,7 @@ async def test_creation_observes_dependencies_and_retains_partial_progress(helpe
             chunk_ids.append(uuid4().hex)
             result["resource_id"] = chunk_ids[-1]
         elif operation == "go_live_agent":
-            assert len(chunk_ids) == 24 and len(skill_ids) == 2 and ("observe", "list_faqs") in events
+            assert len(chunk_ids) == 30 and len(skill_ids) == 2 and ("observe", "list_faqs") in events
             allocated = True
         return result
 
@@ -219,7 +222,7 @@ async def test_creation_observes_dependencies_and_retains_partial_progress(helpe
         assert events[-1] == ("call", "add_faq")
     else:
         result = await journal.create(invoke, poll)
-        assert result["faq_count"] == 24 and result["ready_for_calls"] is True
+        assert result["faq_count"] == 30 and result["ready_for_calls"] is True
         assert result["phone_numbers"] == ["+15555550100"]
         assert events.count(("call", "go_live_agent")) == 1 and "completed_at" in json.loads(journal.path.read_text())
 

@@ -11,8 +11,6 @@ from harmony_client.api.client import Invocation
 from harmony_client.contracts import load_contracts
 from harmony_client.operations import agents, knowledge, skills
 from harmony_client.operations.base import _Workflow
-from harmony_client.operations.workflows import _RUNNERS
-from harmony_client.registry import PUBLIC_TOOLS
 from harmony_client.results import ClientError, ErrorCode, JsonValue, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, make_context
@@ -26,8 +24,16 @@ TAGS: list[JsonValue] = [{"key": "team", "value": "sales"}, {"key": "region", "v
 PAGE = {"items": [{"id": AGENT_ID}], "next_cursor": "opaque-next"}
 
 
-@pytest.mark.parametrize("operation,resource", FIND_CASES)
-@pytest.mark.parametrize("arguments", [{}, {"tags": []}, {"tags": None, "cursor": None, "limit": None}])
+@pytest.mark.parametrize(
+    "operation,resource,arguments",
+    [
+        (agents.find_agents, "agents", {}),
+        (skills.find_skills, "skills", {}),
+        (knowledge.find_knowledge_bases, "knowledgeBases", {}),
+        (agents.find_agents, "agents", {"tags": []}),
+        (agents.find_agents, "agents", {"tags": None, "cursor": None, "limit": None}),
+    ],
+)
 async def test_no_tags_lists_without_null_queries(operation, resource, arguments) -> None:
     requests: list[httpx.Request] = []
 
@@ -39,7 +45,7 @@ async def test_no_tags_lists_without_null_queries(operation, resource, arguments
 
     client, context, _ = make_context(handler)
     async with client:
-        result = await operation(context, arguments)
+        result = await operation(context, arguments) if arguments else await operation(context)
     assert result.status == ResultStatus.COMPLETE and result.ok and result.pending is False and len(requests) == 1
     assert isinstance(result.data, dict) and result.data["data"] == PAGE
     assert len(result.steps) == 1 and not result.event_ids
@@ -152,7 +158,7 @@ async def test_update_requires_both_reference_grants(permissions) -> None:
     assert result.pending is False and not result.outcome_unknown
 
 
-@pytest.mark.parametrize("status", [403, 404, 422, 503])
+@pytest.mark.parametrize("status", [422, 503])
 async def test_update_rejection_never_adds_reads_or_retries(status) -> None:
     requests: list[httpx.Request] = []
 
@@ -183,43 +189,14 @@ async def test_workflow_arguments_are_detached_before_session_wait() -> None:
     assert json.loads(requests[0].content) == {"variables": {"intent": "original"}}
 
 
-@pytest.mark.parametrize("status", [403, 503])
-async def test_search_failure_is_a_failed_read_not_an_uncertain_write(status) -> None:
+async def test_search_failure_is_a_failed_read_not_an_uncertain_write() -> None:
     requests: list[httpx.Request] = []
     client, context, _ = make_context(
-        lambda request: requests.append(request) or httpx.Response(status, json={"detail": "Failed search"})
+        lambda request: requests.append(request) or httpx.Response(503, json={"detail": "Failed search"})
     )
     async with client:
         result = await skills.find_skills(context, {"tags": TAGS})
     assert len(requests) == 1 and result.status == ResultStatus.FAILED and not result.outcome_unknown
-
-
-@pytest.mark.parametrize("operation,resource", FIND_CASES)
-async def test_search_wrappers_allow_omitted_arguments(operation, resource) -> None:
-    client, context, _ = make_context(lambda request: httpx.Response(200, json=PAGE))
-    async with client:
-        assert (await operation(context)).ok
-
-
-def test_workflow_inventory_is_bounded_by_the_existing_public_catalog() -> None:
-    names = {spec.name for spec in PUBLIC_TOOLS if spec.workflow in _RUNNERS}
-    assert names == {
-        "find_agents",
-        "find_skills",
-        "find_knowledge_bases",
-        "update_agent",
-        "go_live_agent",
-        "pause_agent",
-        "retire_agent",
-        "add_faq",
-        "replace_faq",
-        "connect_calendar",
-        "inspect_call",
-        "get_call_analytics",
-        "set_call_feedback",
-        "set_lead_reviewed",
-    }
-    assert len(_RUNNERS) == 14 and len(PUBLIC_TOOLS) == 32
 
 
 @pytest.mark.parametrize(

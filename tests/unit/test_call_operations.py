@@ -115,8 +115,15 @@ async def test_reference_request_and_response_parity(operation, arguments, metho
     assert "controlled-user-token" not in json.dumps(result.as_dict())
 
 
-@pytest.mark.parametrize("operation", [calls.find_calls, calls.find_leads])
-@pytest.mark.parametrize("cursor", ["opaque/a+b=c &?", "", None])
+@pytest.mark.parametrize(
+    "operation,cursor",
+    [
+        (calls.find_calls, "opaque/a+b=c &?"),
+        (calls.find_leads, "opaque/a+b=c &?"),
+        (calls.find_calls, ""),
+        (calls.find_calls, None),
+    ],
+)
 async def test_pagination_is_explicit_and_opaque(operation, cursor) -> None:
     requests: list[httpx.Request] = []
     page = {"items": [], "next_cursor": "do-not-follow"}

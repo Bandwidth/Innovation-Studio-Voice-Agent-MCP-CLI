@@ -20,7 +20,7 @@ from harmony_client.auth.session import AccessTokenVerifier
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode
 
-from .auth_helpers import AuthEnvironment
+from .auth_helpers import AuthEnvironment, callback_request
 
 
 @pytest.fixture(scope="module")
@@ -38,19 +38,6 @@ def auth_env(key: RSAKey, unused_tcp_port: int) -> AuthEnvironment:
         callback_url=f"http://127.0.0.1:{unused_tcp_port}/callback",
     )
     return AuthEnvironment(key, profile)
-
-
-async def callback_request(url: str, *, host: str | None = None) -> bytes:
-    parsed = urlsplit(url)
-    reader, writer = await asyncio.open_connection("127.0.0.1", parsed.port)
-    target = parsed.path + ("?" + parsed.query if parsed.query else "")
-    writer.write(f"GET {target} HTTP/1.1\r\nHost: {host or parsed.netloc}\r\nConnection: close\r\n\r\n".encode())
-    await writer.drain()
-    try:
-        return await asyncio.wait_for(reader.read(), 2)
-    finally:
-        writer.close()
-        await writer.wait_closed()
 
 
 @pytest.mark.parametrize(

@@ -9,27 +9,16 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harmony_client.cli.commands import _HANDLERS, OperationCommands
+from harmony_client.cli.commands import OperationCommands
 from harmony_client.cli.input import load_arguments
 from harmony_client.cli.output import exit_status, render
 from harmony_client.config import Profile
-from harmony_client.operations import agents, calls, connections, knowledge, skills
-from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
 from harmony_client.results import ClientError, ErrorCode, OperationResult, OperationStep, ResultStatus
 
 from .helpers import AGENT_ID, SKILL_ID, UserSessions
 
 cli_main = import_module("harmony_client.cli.main")
 cli_commands = import_module("harmony_client.cli.commands")
-
-
-def test_dispatch_inventory_is_exactly_the_public_named_implementations() -> None:
-    assert set(_HANDLERS) == set(PUBLIC_TOOLS_BY_NAME) and len(_HANDLERS) == 32
-    for name, handler in _HANDLERS.items():
-        matches = [
-            getattr(module, name) for module in (agents, skills, knowledge, connections, calls) if hasattr(module, name)
-        ]
-        assert matches == [handler]
 
 
 @pytest.mark.parametrize("operation", ["list_agents", "allocate_phone_number", "delete_skill", "private\x1bcommand"])

@@ -150,7 +150,14 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Custom variables for agent behavior",
+          "description": "Custom variables for agent behavior. Configure personality with variables.agent_role, business name with variables.business_name, and business description with variables.business_description. These settings belong inside variables, not in top-level fields. Keep agent_role to a short personality description. Call describe_agent_types for the selected agent type's supported and required variable keys.",
+          "examples": [
+            {
+              "agent_role": "Friendly, patient, and concise.",
+              "business_description": "Provides residential repair and maintenance.",
+              "business_name": "Example Services"
+            }
+          ],
           "title": "Variables",
           "type": "object"
         },

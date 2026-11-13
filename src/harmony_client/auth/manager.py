@@ -69,15 +69,24 @@ class SessionManager:
         """Persist a login result privately after checking its access token."""
         if result.session.profile != self._profile:
             raise ConfigurationError("The login belongs to another Harmony profile.")
+        persisted = False
 
         async def save() -> UserSession:
+            nonlocal persisted
             session = await self._verifier.verify(result.session.access_token)
             if session.principal.client_id != self._profile.client_id or session.expires_at <= datetime.now(UTC):
                 raise _login_required()
             await asyncio.to_thread(self._store.write, self._profile, _credentials(result, session))
+            persisted = True
             return session
 
-        return await self._serialized(save)
+        try:
+            return await self._serialized(save)
+        except BaseException:
+            # Cancellation can arrive after the shielded transaction has saved successfully.
+            if not persisted:
+                await self._oauth.revoke_unsaved(result.refresh_token)
+            raise
 
     async def get_session(self, profile: Profile) -> UserSession:
         if profile != self._profile:
@@ -157,6 +166,7 @@ class SessionManager:
         if record.refresh_token is None:
             raise _login_required()
         started = False
+        result: LoginResult | None = None
         deadline = asyncio.get_running_loop().time() + 30
         try:
             async with self._oauth.http_client() as http:
@@ -189,6 +199,8 @@ class SessionManager:
                 await asyncio.to_thread(self._store.write, self._profile, _credentials(result, session))
                 return session
         except Exception as exc:
+            if result is not None:
+                await self._oauth.revoke_unsaved(result.refresh_token)
             if started:
                 await asyncio.to_thread(self._store.delete, self._profile)
                 raise _login_required() from None

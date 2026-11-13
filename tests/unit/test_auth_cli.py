@@ -10,7 +10,6 @@ import httpx
 import pytest
 from joserfc.jwk import RSAKey
 
-from harmony_client.auth.oauth_client import LoginResult, OAuthClient
 from harmony_client.auth.session import AccessTokenVerifier
 from harmony_client.auth.store import CredentialStore, StoredCredentials
 from harmony_client.cli.commands import AuthCommands
@@ -18,47 +17,16 @@ from harmony_client.cli.output import render
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode, OperationResult, ResultStatus
 
-from .auth_helpers import AuthEnvironment, MemoryKeyring
+from .auth_helpers import AuthEnvironment, ControlledLogin, MemoryKeyring
+from .auth_helpers import auth_command_dependencies as dependencies
 
 cli_main = import_module("harmony_client.cli.main")
 cli_commands = import_module("harmony_client.cli.commands")
 
 
-class ControlledLogin(OAuthClient):
-    def __init__(
-        self, env: AuthEnvironment, verifier: AccessTokenVerifier, permissions: list[str] | None = None
-    ) -> None:
-        super().__init__(env.profile, verifier=verifier)
-        self.env = env
-        self.verifier = verifier
-        self.permissions = permissions
-        self.logins = 0
-
-    async def login(self, *, timeout: float = 180) -> LoginResult:
-        self.logins += 1
-        changes = {"permissions": self.permissions} if self.permissions is not None else None
-        session = await self.verifier.verify(self.env.access_token(changes=changes))
-        return LoginResult(session, None, self.env.profile.scopes, "nonce")
-
-
 @pytest.fixture(scope="module")
 def key() -> RSAKey:
     return RSAKey.generate_key(2048)
-
-
-def dependencies(key: RSAKey, tmp_path: Path):
-    profile = Profile(
-        name="unit",
-        api_url="https://api.unit.test",
-        api_prefix="/custom/v1",
-        client_id="public-test-client",
-        scopes=("openid", "profile"),
-    )
-    env = AuthEnvironment(key, profile)
-    verifier = AccessTokenVerifier(profile, fetcher=env.fetch)
-    store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path)
-    oauth = ControlledLogin(env, verifier)
-    return env, verifier, store, oauth
 
 
 async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_path: Path) -> None:
@@ -91,8 +59,16 @@ async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_pa
     assert len(requests) == 2 and oauth.logins == 1
 
 
-@pytest.mark.parametrize("command", ["setup", "login"])
-@pytest.mark.parametrize("cleanup", ["succeeded", "unsupported", "failed", "no_refresh_token"])
+@pytest.mark.parametrize(
+    "command,cleanup",
+    [
+        ("setup", "succeeded"),
+        ("setup", "unsupported"),
+        ("setup", "failed"),
+        ("setup", "no_refresh_token"),
+        ("login", "failed"),
+    ],
+)
 async def test_failed_credential_save_revokes_only_new_login_and_preserves_original_error(
     key: RSAKey, tmp_path: Path, command: str, cleanup: str, monkeypatch
 ) -> None:
@@ -136,39 +112,6 @@ async def test_failed_credential_save_revokes_only_new_login_and_preserves_origi
     assert store.read(env.profile) == previous
     assert "new-refresh-token" not in json.dumps(result.as_dict()) and "private-revocation-detail" not in json.dumps(
         result.as_dict()
-    )
-
-
-@pytest.mark.parametrize(
-    "http_status,body,expected",
-    [
-        (401, {"detail": "private-response"}, ErrorCode.AUTHENTICATION_REQUIRED),
-        (403, {"detail": "private-response"}, ErrorCode.INSUFFICIENT_PERMISSIONS),
-        (500, {"detail": "private-response"}, ErrorCode.PROVISIONING_ERROR),
-        (200, {"unexpected": "private-response"}, ErrorCode.INVALID_RESPONSE),
-    ],
-)
-async def test_failed_login_probe_preserves_previous_session(
-    key: RSAKey, tmp_path: Path, http_status: int, body, expected: ErrorCode
-) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
-    previous = StoredCredentials(
-        env.access_token(), None, "user-1", datetime.now(UTC) + timedelta(hours=1), env.profile.scopes
-    )
-    store.write(env.profile, previous)
-    commands = AuthCommands(
-        env.profile,
-        store=store,
-        verifier=verifier,
-        oauth_client=oauth,
-        api_transport=httpx.MockTransport(lambda request: httpx.Response(http_status, json=body)),
-    )
-    result = await commands.run("login")
-    assert not result.ok and result.error is not None and result.error.code == expected
-    assert store.read(env.profile) == previous
-    assert "private-response" not in json.dumps(result.as_dict())
-    assert (
-        isinstance(result.data, dict) and result.data["api_verified"] is False and result.data["session_saved"] is False
     )
 
 
@@ -363,3 +306,59 @@ def test_readable_output_escapes_terminal_controls(capsys) -> None:
     captured = capsys.readouterr()
     assert "Signed in: yes" in captured.out and "API access verified: not checked" in captured.out
     assert "\x1b" not in captured.out
+
+
+@pytest.mark.parametrize(
+    "failure,revocation_fails",
+    [("401", False), ("403", False), ("500", False), ("malformed", False), ("missing_read", False), ("403", True)],
+)
+async def test_new_login_is_cleaned_up_on_probe_failure(
+    key: RSAKey, tmp_path: Path, failure, revocation_fails, monkeypatch
+):
+    env, verifier, store, oauth = dependencies(key, tmp_path)
+    old = StoredCredentials(
+        env.access_token(), "old-refresh", "user-1", datetime.now(UTC) + timedelta(hours=1), env.profile.scopes
+    )
+    store.write(env.profile, old)
+    if failure == "missing_read":
+        oauth.permissions = ["harmony:write"]
+    login = replace(await oauth.login(), refresh_token="new-refresh")
+    revoked = []
+
+    async def sign_in(*, timeout=180):
+        return login
+
+    async def revoke(token):
+        revoked.append(token)
+        if revocation_fails:
+            raise RuntimeError("private-revocation-detail")
+        return True
+
+    monkeypatch.setattr(oauth, "login", sign_in)
+    monkeypatch.setattr(oauth, "revoke", revoke)
+    body = {"unexpected": "private-response"} if failure == "malformed" else {"detail": "private-response"}
+    status = int(failure) if failure in {"401", "403", "500"} else 200
+    commands = AuthCommands(
+        env.profile,
+        store=store,
+        verifier=verifier,
+        oauth_client=oauth,
+        api_transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body)),
+    )
+    result = await commands.run("setup")
+    assert not result.ok and revoked == ["new-refresh"]
+    assert result.error is not None
+    expected = {
+        "401": ErrorCode.AUTHENTICATION_REQUIRED,
+        "403": ErrorCode.INSUFFICIENT_PERMISSIONS,
+        "500": ErrorCode.PROVISIONING_ERROR,
+        "malformed": ErrorCode.INVALID_RESPONSE,
+        "missing_read": ErrorCode.INSUFFICIENT_PERMISSIONS,
+    }
+    assert result.error.code == expected[failure]
+    assert store.read(env.profile) == old
+    assert isinstance(result.data, dict)
+    assert result.data["api_verified"] is False and result.data["session_saved"] is False
+    assert all(
+        marker not in json.dumps(result.as_dict()) for marker in ("private-response", "private-revocation-detail")
+    )

@@ -21,7 +21,7 @@ from harmony_client.api.polling import (
 )
 from harmony_client.auth.policy import require_tool_permissions
 from harmony_client.contracts import load_contracts
-from harmony_client.contracts.agent_definition import validate_agent_definition
+from harmony_client.contracts.agent_definition import effective_agent_type_metadata, validate_agent_definition
 from harmony_client.operations.base import _from_api, _Workflow
 from harmony_client.operations.workflows import _faq_body
 from harmony_client.results import (
@@ -61,6 +61,42 @@ def definition_summary(definition: Mapping[str, JsonValue]) -> dict[str, JsonVal
     }
 
 
+def _configuration_error(data: JsonValue, index: int) -> ClientError:
+    prefix = ("skills", index, "create", "integration_config")
+    body = data if isinstance(data, dict) else {}
+    detail = body.get("detail", body)
+    errors = detail.get("errors", []) if isinstance(detail, dict) else detail
+    issues: list[ValidationIssue] = []
+    for item in errors if isinstance(errors, list) else []:
+        if not isinstance(item, dict):
+            continue
+        path = item.get("path", item.get("loc"))
+        code = item.get("code", item.get("type"))
+        if not isinstance(code, str) or not code:
+            continue
+        parts: list[str | int]
+        if isinstance(path, str):
+            parts = [
+                int(part) if part.isascii() and part.isdecimal() and len(part) <= 9 else part
+                for part in path.split(".")
+                if part
+            ]
+        elif isinstance(path, list) and all(type(part) in (str, int) for part in path):
+            parts = cast(list[str | int], path)
+        else:
+            continue
+        if parts and parts[0] == "body":
+            parts = parts[1:]
+        if parts and parts[0] == "integration_config":
+            parts = parts[1:]
+        issues.append(ValidationIssue((*prefix, *parts), code))
+    return ClientError(
+        ErrorCode.INVALID_ARGUMENTS,
+        "Agent definition failed online preflight. Correct the reported skill configuration fields.",
+        issues=tuple(issues) or (ValidationIssue(prefix, "server_configuration"),),
+    )
+
+
 async def preflight_definition(
     client: ProvisioningClient[Principal], document: object, *, invocation: Invocation | None = None
 ) -> OperationResult:
@@ -96,6 +132,8 @@ async def preflight_definition(
             raise ClientError(ErrorCode.UNKNOWN_TOOL, "Operation is outside onboarding preflight.")
         response = await client.execute(name, arguments, invocation, authorize=authorize)
         operation = _from_api(name, response)
+        if name == "validate_skill_integration_config" and response.status_code == 422 and index is not None:
+            operation = replace(operation, error=_configuration_error(response.data, index))
         identifier = arguments.get("skill_id", arguments.get("knowledge_base_id"))
         steps.append(
             OperationStep(
@@ -125,7 +163,7 @@ async def preflight_definition(
         summary = definition_summary(definition)
         await client.check_session(authorize)
         agent = cast(dict[str, JsonValue], definition["agent"])
-        types = await read("list_agent_types", {})
+        types = effective_agent_type_metadata(await read("list_agent_types", {}))
         available = types.get("agent_types")
         if not isinstance(available, list):
             raise ClientError(ErrorCode.INVALID_RESPONSE, "Agent type metadata is unavailable.")
@@ -194,13 +232,19 @@ async def preflight_definition(
                 index=index,
             )
             if validation.get("valid") is False:
-                raise invalid(("skills", index, "create", "integration_config"), "server_configuration")
+                error = _configuration_error(validation, index)
+                steps[-1] = replace(steps[-1], status=ResultStatus.FAILED, error=error)
+                raise error
             if validation.get("valid") is not True:
                 raise ClientError(ErrorCode.INVALID_RESPONSE, "Skill validation returned an unusable response.")
         return result(ResultStatus.COMPLETE)
     except ClientError as error:
         response = client_error_result(error, event_id=str(invocation.event_id), request_id=invocation.request_id)
-        status_code = steps[-1].status_code if steps and steps[-1].error is not None else response.status_code
+        status_code = (
+            steps[-1].status_code
+            if steps and steps[-1].error is not None and (steps[-1].status_code or 0) >= 400
+            else response.status_code
+        )
         return result(ResultStatus.FAILED, error=error, status_code=status_code or response.status_code)
 
 
@@ -238,6 +282,7 @@ class _Creation:
         self.writes: set[str] = set()
         self.resources: dict[str, JsonValue] = {"skills": [], "faqs": []}
         self.current: str | None = None
+        self.request_start = invocation.request_count
         self.in_flight_write = False
         self.agent_id: str | None = None
         self.knowledge_id: str | None = None
@@ -269,6 +314,7 @@ class _Creation:
 
     async def start(self, name: str) -> None:
         self.current = name
+        self.request_start = self.invocation.request_count
         if self.invocation.progress is not None:
             # A disconnected progress listener must not alter accepted writes.
             with suppress(Exception):
@@ -289,6 +335,8 @@ class _Creation:
             self.steps[name].input_index,
             result.has_unknown_outcome,
             result.error,
+            request_event_id=result.request_event_id,
+            request_id=result.request_id,
         )
         if not result.ok:
             # Even a failed/uncertain response can identify resources already created.
@@ -301,7 +349,8 @@ class _Creation:
                     self.resources["knowledge_base_id"] = self.knowledge_id
                 elif operation in {"create_knowledge_chunk", "create_and_attach_skill"}:
                     field = "chunk_id" if operation == "create_knowledge_chunk" else "skill_id"
-                    identifier = self.identifier(result, field, "resource_id", "id")
+                    extract = self.chunk_identifier if field == "chunk_id" else self.identifier
+                    identifier = extract(result, field, "resource_id", "id")
                     resource: dict[str, JsonValue] = {"input_index": self.steps[name].input_index, field: identifier}
                     if field == "skill_id":
                         resource["created"] = True
@@ -343,6 +392,8 @@ class _Creation:
             resource_id=identifier,
             status_code=observation.last_result.status_code if observation.last_result is not None else None,
             error=error,
+            request_event_id=observation.last_result.request_event_id if observation.last_result is not None else None,
+            request_id=observation.last_result.request_id if observation.last_result is not None else None,
         )
         if observation.ready and operation == "get_agent" and observation.last_result is not None:
             resource = cast(dict[str, JsonValue], observation.last_result.data)
@@ -352,6 +403,18 @@ class _Creation:
                 if key in resource
             }
         return observation.ready
+
+    @staticmethod
+    def chunk_identifier(result: OperationResult, *fields: str) -> str:
+        body = result.data if isinstance(result.data, dict) else {}
+        for field in fields:
+            value = body.get(field)
+            if isinstance(value, str) and value.strip():
+                return value
+        raise ClientError(
+            ErrorCode.OUTCOME_UNKNOWN,
+            "Creation did not return a usable FAQ ID. Inspect current state before another write.",
+        )
 
     @staticmethod
     def identifier(result: OperationResult, *fields: str) -> str:
@@ -425,7 +488,7 @@ class _Creation:
                 )
                 if not created.ok:
                     return self.finish()
-                chunk_id = self.identifier(created, "chunk_id", "resource_id", "id")
+                chunk_id = self.chunk_identifier(created, "chunk_id", "resource_id", "id")
                 cast(list[JsonValue], self.resources["faqs"]).append({"input_index": index, "chunk_id": chunk_id})
 
         for index, item in enumerate(self.skills):
@@ -592,6 +655,10 @@ async def create_definition(
                 flow.steps[flow.current],
                 status=ResultStatus.OUTCOME_UNKNOWN if flow.in_flight_write else ResultStatus.PENDING,
                 outcome_unknown=flow.in_flight_write,
+                request_event_id=invocation.last_request_event_id
+                if invocation.request_count > flow.request_start
+                else None,
+                request_id=invocation.request_id,
                 error=ClientError(
                     ErrorCode.OUTCOME_UNKNOWN,
                     "The deadline expired during a write. Inspect current state before another write.",
@@ -616,6 +683,10 @@ async def create_definition(
                 flow.steps[flow.current],
                 status=ResultStatus.OUTCOME_UNKNOWN if flow.in_flight_write else ResultStatus.FAILED,
                 outcome_unknown=flow.in_flight_write,
+                request_event_id=invocation.last_request_event_id
+                if invocation.request_count > flow.request_start
+                else None,
+                request_id=invocation.request_id,
             )
         return flow.finish(
             ClientError(

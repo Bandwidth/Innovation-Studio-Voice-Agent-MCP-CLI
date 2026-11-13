@@ -1,4 +1,4 @@
-"""Run Air Experts creation exclusively through Harmony CLI subprocesses."""
+"""Run fictional agent creation exclusively through Harmony CLI subprocesses."""
 
 import asyncio
 import json

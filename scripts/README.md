@@ -1,8 +1,177 @@
-# Contract regeneration
+# Developer build and contract scripts
 
-These scripts maintain the versioned client inputs. They do not publish tools,
-start services, or mutate platform resources. The public inventory remains the
-32 declarations in `harmony_client.registry`.
+These scripts maintain the versioned client inputs and build/check distributable
+packages. They do not publish releases or mutate platform resources. The public
+inventory remains the 32 declarations in `harmony_client.registry`.
+
+## Native runtime build
+
+These are maintainer builds. They require authorized access to the configured
+private dependency registry, including `labs-auth`; a public checkout alone
+cannot install the full locked environment. Keep registry credentials in your
+approved local configuration or CI secrets. Native-bundle users do not need
+Python, registry credentials, or a separate `labs-auth` installation.
+
+Install the locked development tools with the existing approved registry setup:
+
+```bash
+uv sync --frozen --all-groups
+uv run --frozen --no-sync python scripts/build_artifacts.py
+```
+
+`packaging/harmony.spec` freezes the existing `harmony_client.__main__` entry point
+using PyInstaller. The directory bundle contains the interpreter, compiled
+dependencies, selected native credential backend, runtime metadata, labs-auth,
+and JSON contracts. The CLI and `mcp serve` remain the same executable and shared
+implementation. Session/profile paths continue using the existing OS locations
+outside the installed bundle; no profile, tokens, or keychain contents are copied.
+
+Build on the target OS/architecture with Python 3.13. The builder permits macOS
+and Linux arm64/x86_64 and Windows x86_64 targets; a successful build on one target does not
+verify another. It does not cross-compile. PyInstaller uses its default ad-hoc
+signing on macOS; no distribution certificate, notarization, or publishing is
+configured by this command. These outputs are development review artifacts.
+
+The package version comes from `pyproject.toml` and must match installed metadata.
+Optional `--version 0.1.0` checks the expected version; it does not override it.
+`--output-dir PATH` selects a different output root. By default, the result is
+`dist/native/harmony-VERSION-PLATFORM-ARCH/`. Existing versioned outputs are
+preserved; select another output root for another local build of the same version.
+PyInstaller work files use the existing ignored `build/` directory.
+
+The builder checks a relocated copy with spaces in its path, a temporary profile
+directory, and an environment without Python or registry configuration. It
+verifies the version, 32-operation discovery, complete-create schema, offline
+definition validation, setup/auth help, and stdio initialization/call/ping/EOF.
+The MCP validation call uses invalid arguments and stops before credential reads
+or network dispatch. Startup constructs the HTTPS client, exercising bundled CA
+data. No login, keychain read, live API request, or account mutation is performed.
+Native browser login, credential access, authenticated requests, and installation
+on a clean machine remain explicit acceptance work for each built target.
+
+Keep the executable with its `_internal` directory. For a local inspection:
+
+```bash
+dist/native/harmony-0.1.0-macos-arm64/harmony --version
+dist/native/harmony-0.1.0-macos-arm64/harmony tools list --json
+```
+
+Add `--archive` to produce a versioned macOS/Linux `.tar.gz` or Windows `.zip` and a
+matching `.sha256` sidecar. `--target macos-arm64`, `macos-x86_64`, or
+`windows-x86_64`, `linux-x86_64`, or `linux-arm64` checks the expected native machine/Python architecture before
+freezing; it does not enable cross-compilation. For example:
+
+```bash
+uv run --frozen --no-sync python scripts/build_artifacts.py --version 0.1.0 --target macos-arm64 --archive --output-dir dist/review
+```
+
+The archive contains one versioned runtime directory. macOS/Linux tar archives retain
+executable permissions and relative symlinks. The builder extracts the result
+and reruns the isolated CLI/MCP checks before writing the archive and SHA-256
+sidecar. Existing archives/checksums are preserved. This verifies packaging and
+offline startup, not native login or live API access.
+
+`uv build` and `scripts/check_package.py` continue to build/check the wheel and
+source archive independently. Harness bundles remain separate.
+
+### Linux runtime
+
+Run the existing builder inside a matching Linux environment, not directly with
+macOS Python. For a Linux x86-64 build:
+
+```bash
+uv sync --frozen --all-groups
+uv run --frozen --no-sync python scripts/build_artifacts.py --version 0.1.0 --target linux-x86_64 --archive
+```
+
+Use `linux-arm64` for an ARM64 Linux environment. `--target` verifies rather than
+changes the executing architecture. Native Linux containers, including an
+emulated x86-64 container on an ARM Mac, can run this same build command.
+Containers are build environments, not part of the downloaded product.
+
+Build prerequisites include `ldd`, `objdump`, and `objcopy` (usually supplied by
+`libc-bin` and `binutils`). The hosted Linux build targets Ubuntu 22.04, using
+glibc 2.35 as its build baseline; PyInstaller does not bundle glibc. Validate the
+actual VM's architecture and libraries before claiming compatibility. Alpine/musl
+and older glibc systems are not verified targets.
+
+The spec includes `keyring.backends.SecretService`; its SecretStorage/Jeepney
+dependencies are already conditional Linux entries in `uv.lock`. The archive
+includes those Python dependencies, not a desktop session, browser, D-Bus daemon,
+or unlocked Secret Service. Interactive login and session persistence still need
+testing on the actual Grok Bot computer. No plaintext token-store fallback or
+new login grant is introduced. Offline smoke tests require no account and do
+not access a real credential store.
+
+## GitHub-hosted checks and runtime builds
+
+`quality.yml` runs public PR/push/manual checks on GitHub-hosted Ubuntu without
+Vault, internal runners, registry credentials, or an installed `labs-auth`.
+It installs only the project's exact Ruff/pytest/pytest-asyncio/JSON Schema pins
+from public PyPI, then checks lint, formatting, contract integrity, and the
+dependency-independent build/archive tests. The public subset does not claim
+full type, runtime-test, or package validation. Its public transitive dependencies
+are resolved by pip/uv; the full project lock remains authoritative for releases.
+
+`release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from the
+repository's default branch with a `version` matching `pyproject.toml` and a
+target (default `linux-x86_64`, optional `linux-arm64`, `macos-arm64`,
+`macos-x86_64`, `windows-x86_64`, or `all`).
+It rejects other source refs/version mismatches before credentialed jobs run.
+All jobs use GitHub-hosted machines.
+
+The release workflow needs approved Artifactory reader credentials provided as
+repository/organization Actions secrets `ARTIFACTORY_ACCESS_TOKEN_USERNAME` and
+`ARTIFACTORY_ACCESS_TOKEN`. They are mapped to the existing named UV index
+credential variables only for dependency sync and wheel/source build. The
+workflow does not create credentials or change registry/network policies. Missing
+credentials fail explicitly. Access from GitHub-hosted machines must be allowed
+by the package owner; no such access is assumed from a successful local build.
+Public PR workflows never reference these secrets or request an OIDC token.
+
+A hosted Ubuntu job runs the full frozen-lock lint/format/types/contracts/tests
+and wheel/source checks before native builds. The selected hosted target uses:
+
+| Target | GitHub-hosted image | Python architecture | Archive |
+| --- | --- | --- | --- |
+| macOS arm64 | `macos-15` | `arm64` | `.tar.gz` |
+| macOS x86_64 | `macos-15-intel` | `x64` | `.tar.gz` |
+| Windows x86_64 | `windows-2025` | `x64` | `.zip` |
+| Linux x86_64 | `ubuntu-22.04` | `x64` | `.tar.gz` |
+| Linux arm64 | `ubuntu-22.04-arm` | `arm64` | `.tar.gz` |
+
+Each target builds the current source and verifies its extracted runtime before
+uploading its archive/checksum as a seven-day Actions transfer artifact. After all
+selected native builds pass, a final job uses `softprops/action-gh-release` to
+create the `vVERSION` tag at the built source commit and publish a GitHub Release
+containing those native archives and SHA-256 sidecars. These release assets are
+not subject to Actions artifact retention. Wheel/source review artifacts remain
+separate and expire after seven days; they are not attached to the release.
+
+For Grok Bot, select `linux-x86_64`. Select another target or `all` to publish the
+corresponding distributions under the same versioned release. Same-version runs
+are serialized, an existing tag must identify the same source commit, and existing
+release assets are preserved. Use a new project version to replace a runtime.
+Only the publishing job receives `contents: write`, using GitHub's normal workflow
+token; build jobs retain read-only repository access. No additional token secret
+is required. Repository policy must permit the workflow to create tags/releases.
+
+Downloads use the normal versioned GitHub Release URLs, for example:
+
+```text
+https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz
+https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz.sha256
+```
+
+Release visibility follows repository visibility. Publishing does not sign with
+distribution credentials or establish marketplace/clean-machine acceptance.
+Current macOS outputs use PyInstaller's ad-hoc signing. Native interactive
+acceptance remains required on each target before claiming support.
+
+The images are selected from [GitHub's hosted runner reference](https://docs.github.com/en/actions/reference/runners/github-hosted-runners).
+Shipping the native tar/zip inside the Actions artifact preserves its internal
+permissions/links; uploading a bare directory would lose permissions, as described
+in [upload-artifact's documentation](https://github.com/actions/upload-artifact#permission-loss).
 
 ## Prerequisites
 
@@ -43,10 +212,25 @@ and adds the versioned new/reference document structure. Contract checks compare
 this local schema with the same derivation without changing the REST bundle or
 its source provenance. Package checks validate its inclusion and both examples.
 
-`provenance.json` records the supplied source revision, captured source-file
-hashes, exact OpenAPI checksum, workflow schema checksum, output checksum, and
-exported inventories. The OpenAPI service's deployed revision is not inferred
-from the caller's checkout. Review both inputs when regenerating.
+`provenance.json` version 2 contains the exact OpenAPI, workflow-schema and
+output checksums, an aggregate source-file fingerprint, and the exported tool
+and operation inventories. It contains no reference revision or source-path map.
+The fingerprint hashes the sorted path/checksum map; it detects changes to
+captured source files without publishing individual paths or hashes. These
+checks detect drift and inconsistency; they are not signatures or authorization
+controls. The reachable REST bindings remain inspectable in the client.
+
+The exporter saves detailed inputs separately to the gitignored
+`markdown/contract-reference.json` by default. It contains the caller-supplied
+reference revision, per-file paths/hashes, and the matching public provenance.
+Keep this record internal. `--reference-record /private/path/reference.json`
+selects a different internal destination, which must be outside `--output`.
+Do not add it to source control or distribute it with the application. A record
+is not needed to run the client or perform the default integrity check.
+
+The OpenAPI service's deployed revision is not inferred from the caller's
+checkout. Review both inputs when regenerating; a supplied revision is not
+proof of a clean checkout or deployed backend version.
 
 ## Check
 
@@ -68,7 +252,9 @@ uv run python scripts/check_contract.py \
 ```
 
 Source comparison regenerates in memory and checks selected schemas, metadata,
-and source fingerprints without overwriting files. A source change requires
+and aggregate source/workflow fingerprints without overwriting either public
+files or private records. No private record is required when the reference inputs
+are available. A source change requires
 review of workflow dependencies/semantics, even if its JSON Schema is unchanged.
 An unrelated OpenAPI change need not change the selected contracts.
 
