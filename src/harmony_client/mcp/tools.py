@@ -11,7 +11,6 @@ from mcp.server.context import ServerRequestContext
 
 from harmony_client.api.client import Invocation
 from harmony_client.api.errors import client_error_result
-from harmony_client.auth.policy import permitted_tools
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
@@ -115,9 +114,7 @@ class MCPTools:
                 "Harmony session verification is unavailable. Try again later.",
                 data={"code": ErrorCode.AUTHENTICATION_UNAVAILABLE.value},
             ) from None
-        return types.ListToolsResult(
-            tools=[self._tools[spec.name].model_copy(deep=True) for spec in permitted_tools(session.principal)]
-        )
+        return types.ListToolsResult(tools=[self._tools[spec.name].model_copy(deep=True) for spec in PUBLIC_TOOLS])
 
     async def call_tool(
         self, context: ServerRequestContext[MCPRuntime], params: types.CallToolRequestParams

@@ -9,7 +9,6 @@ from uuid import UUID
 
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.api.polling import PollPolicy, PollStatus, has_skill_ids, resource_ready, wait_for_projection
-from harmony_client.auth.policy import require_tool_permissions
 from harmony_client.auth.session import Principal
 from harmony_client.contracts import load_contracts
 from harmony_client.operations.base import _from_api, _Workflow, _WorkflowStep
@@ -230,7 +229,7 @@ async def _connect_calendar(flow: _Workflow, arguments: dict[str, JsonValue]) ->
             status_code=409,
             extra={"error": {"code": "web_app_url_not_configured", "message": message}},
         )
-    await flow.authorize()
+    await flow.check_session()
     result = flow.finish(
         extra={
             "status": "requires_browser_authorization",
@@ -363,17 +362,12 @@ async def _attach_existing_skill(
     skill_id = str(UUID(cast(str, arguments["skill_id"])))
     bindings = load_contracts()["operations"]
 
-    def authorize(principal: Principal) -> None:
-        require_tool_permissions(principal, "get_agent")
-        require_tool_permissions(principal, "add_agent_skill")
-
     flow = _Workflow(
         client,
         "add_agent_skill",
         invocation,
         {name: binding["operation"]["read_only"] for name, binding in bindings.items()},
         allowed_operations={"get_agent", "get_skill", "update_agent"},
-        authorize=authorize,
     )
     extra: dict[str, JsonValue] = {
         "agent_id": agent_id,
@@ -406,7 +400,7 @@ async def _attach_existing_skill(
         return body
 
     try:
-        await flow.authorize()
+        await flow.check_session()
         skill = await flow.step("get_skill", "get_skill", {"skill_id": skill_id})
         if not skill.result.ok:
             return finish()
@@ -451,7 +445,6 @@ async def _attach_existing_skill(
             attached,
             invocation=invocation,
             policy=policy,
-            authorize=authorize,
         )
         extra["attachment_observed"] = observation.ready
         extra["projection"] = observation.as_dict()

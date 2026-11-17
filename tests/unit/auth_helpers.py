@@ -2,7 +2,6 @@
 
 import asyncio
 import time
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -15,7 +14,7 @@ from joserfc.jwk import RSAKey
 
 from harmony_client.auth.manager import SessionManager
 from harmony_client.auth.oauth_client import LoginResult, OAuthClient
-from harmony_client.auth.session import AccessTokenVerifier, FetchResponse, Principal, UserSession, VerifiedSession
+from harmony_client.auth.session import Principal, Session, UserSession
 from harmony_client.auth.store import CredentialStore, StoredCredentials
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ErrorCode
@@ -64,10 +63,6 @@ class AuthEnvironment:
 
     def jwks(self) -> dict[str, Any]:
         return {"keys": [{**self.key.as_dict(private=False), "kid": "offline-key", "use": "sig", "alg": "RS256"}]}
-
-    async def fetch(self, url: str, *, headers: Mapping[str, str], timeout: float) -> FetchResponse:
-        document = self.jwks() if url.endswith("/jwks") else self.metadata()
-        return FetchResponse(200, document, {"cache-control": "max-age=3600"})
 
     def access_token(
         self, *, changes: dict[str, Any] | None = None, typ: str = "at+jwt", key: RSAKey | None = None
@@ -121,19 +116,17 @@ async def callback_request(url: str, *, host: str | None = None) -> bytes:
 
 
 class ControlledLogin(OAuthClient):
-    def __init__(
-        self, env: AuthEnvironment, verifier: AccessTokenVerifier, permissions: list[str] | None = None
-    ) -> None:
-        super().__init__(env.profile, verifier=verifier)
+    def __init__(self, env: AuthEnvironment, session_factory: "SessionFactory") -> None:
+        super().__init__(env.profile)
         self.env = env
-        self.verifier = verifier
-        self.permissions = permissions
+        self.session_factory = session_factory
         self.logins = 0
 
     async def login(self, *, timeout: float = 180) -> LoginResult:
         self.logins += 1
-        changes = {"permissions": self.permissions} if self.permissions is not None else None
-        session = await self.verifier.verify(self.env.access_token(changes=changes))
+        session = Session(
+            self.env.profile, "opaque-access-token", Principal("user-1"), datetime.now(UTC) + timedelta(hours=1)
+        )
         return LoginResult(session, None, self.env.profile.scopes, "nonce")
 
 
@@ -146,33 +139,27 @@ def auth_command_dependencies(key: RSAKey, tmp_path: Path):
         scopes=("openid", "profile"),
     )
     env = AuthEnvironment(key, profile)
-    verifier = AccessTokenVerifier(profile, fetcher=env.fetch)
+    session_factory = SessionFactory(profile)
     store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path)
-    oauth = ControlledLogin(env, verifier)
-    return env, verifier, store, oauth
+    oauth = ControlledLogin(env, session_factory)
+    return env, session_factory, store, oauth
 
 
-class ControlledVerifier(AccessTokenVerifier):
+class SessionFactory:
     def __init__(self, profile: Profile) -> None:
         self._profile = profile
         self.expirations: dict[str, datetime] = {}
         self.subject = "user-1"
         self.error: ClientError | None = None
 
-    async def verify(self, access_token: str) -> UserSession:
+    async def create(self, access_token: str) -> UserSession:
         if self.error is not None:
             raise self.error
         expiry = self.expirations[access_token]
         if expiry <= datetime.now(UTC):
             raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Expired test credential.")
-        principal = Principal(
-            subject=self.subject,
-            subject_type="user",
-            client_id=self._profile.client_id,
-            expires_at=expiry,
-            permissions=frozenset({"harmony:read"}),
-        )
-        return VerifiedSession(self._profile, access_token, principal, expiry)
+        principal = Principal(self.subject)
+        return Session(self._profile, access_token, principal, expiry)
 
 
 def session_record(*, expired: bool = False, refresh: bool = True) -> StoredCredentials:
@@ -206,11 +193,11 @@ def session_metadata(profile: Profile) -> dict[str, object]:
 def session_manager_fixture(profile: Profile, tmp_path: Path, handler):
     backend = MemoryKeyring()
     store = CredentialStore(backend=backend, lock_directory=tmp_path)
-    verifier = ControlledVerifier(profile)
-    verifier.expirations = {
+    session_factory = SessionFactory(profile)
+    session_factory.expirations = {
         "access-1": datetime.now(UTC) + timedelta(seconds=20),
         "access-2": datetime.now(UTC) + timedelta(hours=1),
     }
-    oauth = OAuthClient(profile, transport=httpx.MockTransport(handler), verifier=verifier)
-    manager = SessionManager(profile, store=store, verifier=verifier, oauth_client=oauth)
-    return manager, store, backend, verifier, oauth
+    oauth = OAuthClient(profile, transport=httpx.MockTransport(handler))
+    manager = SessionManager(profile, store=store, oauth_client=oauth)
+    return manager, store, backend, session_factory, oauth

@@ -112,15 +112,15 @@ async def test_two_managers_share_one_rotation(profile: Profile, tmp_path: Path)
         exchanges.append(parse_qs(request.content.decode()))
         await asyncio.sleep(0.02)
         return httpx.Response(
-            200, json={"token_type": "Bearer", "access_token": "access-2", "refresh_token": "refresh-2"}
+            200,
+            json={"token_type": "Bearer", "expires_in": 3600, "access_token": "access-2", "refresh_token": "refresh-2"},
         )
 
-    manager, store, backend, verifier, oauth = make_manager(profile, tmp_path, handler)
+    manager, store, backend, session_factory, oauth = make_manager(profile, tmp_path, handler)
     store.write(profile, record(expired=True))
     other = SessionManager(
         profile,
         store=CredentialStore(backend=backend, lock_directory=tmp_path),
-        verifier=verifier,
         oauth_client=oauth,
     )
     first, second = await asyncio.gather(manager.get_session(profile), other.get_session(profile))
@@ -137,7 +137,7 @@ async def test_two_managers_share_one_rotation(profile: Profile, tmp_path: Path)
     assert saved is not None and saved.refresh_token == "refresh-2"
 
 
-@pytest.mark.parametrize("failure", ["lost_response", "invalid_grant", "wrong_subject"])
+@pytest.mark.parametrize("failure", ["lost_response", "invalid_grant"])
 async def test_failed_refresh_is_never_replayed(profile: Profile, tmp_path: Path, failure: str) -> None:
     exchanges = 0
 
@@ -151,13 +151,12 @@ async def test_failed_refresh_is_never_replayed(profile: Profile, tmp_path: Path
         if failure == "invalid_grant":
             return httpx.Response(400, json={"error": "invalid_grant", "error_description": "private-detail"})
         return httpx.Response(
-            200, json={"token_type": "Bearer", "access_token": "access-2", "refresh_token": "refresh-2"}
+            200,
+            json={"token_type": "Bearer", "expires_in": 3600, "access_token": "access-2", "refresh_token": "refresh-2"},
         )
 
-    manager, store, _, verifier, _ = make_manager(profile, tmp_path, handler)
+    manager, store, _, session_factory, _ = make_manager(profile, tmp_path, handler)
     store.write(profile, record(expired=True))
-    if failure == "wrong_subject":
-        verifier.subject = "another-user"
     for _ in range(2):
         with pytest.raises(ClientError) as error:
             await manager.get_session(profile)
@@ -180,7 +179,7 @@ async def test_discovery_outage_preserves_unspent_refresh(profile: Profile, tmp_
     assert store.read(profile) == original
 
 
-@pytest.mark.parametrize("nonce", [None, "login-nonce", "incorrect-nonce"])
+@pytest.mark.parametrize("nonce", [None, "login-nonce", "incorrect-nonce", "different-user"])
 async def test_refreshed_id_token_checks_signature_and_original_nonce(
     profile: Profile, tmp_path: Path, nonce: str | None
 ) -> None:
@@ -189,6 +188,8 @@ async def test_refreshed_id_token_checks_signature_and_original_nonce(
     claims = {"iss": profile.issuer, "sub": "user-1", "aud": profile.client_id, "exp": now + 300, "iat": now}
     if nonce is not None:
         claims["nonce"] = nonce
+    if nonce == "different-user":
+        claims.update(sub="other-user", nonce="login-nonce")
     encoded = jwt.encode({"alg": "RS256", "kid": "offline-key"}, claims, key)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -200,6 +201,7 @@ async def test_refreshed_id_token_checks_signature_and_original_nonce(
             200,
             json={
                 "token_type": "Bearer",
+                "expires_in": 3600,
                 "access_token": "access-2",
                 "refresh_token": "refresh-2",
                 "id_token": encoded,
@@ -208,7 +210,7 @@ async def test_refreshed_id_token_checks_signature_and_original_nonce(
 
     manager, store, _, _, _ = make_manager(profile, tmp_path, handler)
     store.write(profile, record(expired=True))
-    if nonce == "incorrect-nonce":
+    if nonce in {"incorrect-nonce", "different-user"}:
         with pytest.raises(ClientError):
             await manager.get_session(profile)
         assert store.read(profile) is None
@@ -220,13 +222,13 @@ async def test_access_only_session_and_safe_status(profile: Profile, tmp_path: P
     def handler(request: httpx.Request) -> httpx.Response:
         pytest.fail("Access-only session must not start browser login or token exchange.")
 
-    manager, store, _, verifier, _ = make_manager(profile, tmp_path, handler)
+    manager, store, _, session_factory, _ = make_manager(profile, tmp_path, handler)
     assert not (await manager.status()).authenticated
     store.write(profile, record(refresh=False))
     status = await manager.status()
-    assert status.authenticated and status.subject == "user-1" and status.permissions == ("harmony:read",)
+    assert status.authenticated and status.subject == "user-1"
     assert "access-1" not in json.dumps(status.as_dict())
-    verifier.expirations["access-1"] = datetime.now(UTC) - timedelta(seconds=1)
+    store.write(profile, replace(record(refresh=False), expires_at=datetime.now(UTC) - timedelta(seconds=1)))
     assert not (await manager.status()).authenticated
     assert store.read(profile) is None
     with pytest.raises(ConfigurationError):
@@ -237,12 +239,10 @@ async def test_save_login_is_shared_and_outage_is_not_logged_out(profile: Profil
     def handler(request: httpx.Request) -> httpx.Response:
         pytest.fail("Saving and reusing a fresh verified session needs no exchange.")
 
-    manager, store, backend, verifier, oauth = make_manager(profile, tmp_path, handler)
-    session = await verifier.verify("access-2")
+    manager, store, backend, session_factory, oauth = make_manager(profile, tmp_path, handler)
+    session = await session_factory.create("access-2")
     await manager.save_login(LoginResult(session, "refresh-2", profile.scopes, "nonce"))
-    other = SessionManager(
-        profile, store=CredentialStore(backend=backend, lock_directory=tmp_path), verifier=verifier, oauth_client=oauth
-    )
+    other = SessionManager(profile, store=CredentialStore(backend=backend, lock_directory=tmp_path), oauth_client=oauth)
     assert (await other.get_session(profile)).access_token == "access-2"
     backend.fail = True
     with pytest.raises(ClientError) as error:
@@ -265,7 +265,8 @@ async def test_cancellation_settles_rotation_before_logout(profile: Profile, tmp
         entered.set()
         await release.wait()
         return httpx.Response(
-            200, json={"token_type": "Bearer", "access_token": "access-2", "refresh_token": "refresh-2"}
+            200,
+            json={"token_type": "Bearer", "expires_in": 3600, "access_token": "access-2", "refresh_token": "refresh-2"},
         )
 
     manager, store, _, _, _ = make_manager(profile, tmp_path, handler)
@@ -335,7 +336,8 @@ async def test_rotated_credential_is_revoked_if_replacement_cannot_be_saved(tmp_
         if request.method == "GET":
             return httpx.Response(200, json=metadata(profile))
         return httpx.Response(
-            200, json={"token_type": "Bearer", "access_token": "access-2", "refresh_token": "refresh-2"}
+            200,
+            json={"token_type": "Bearer", "expires_in": 3600, "access_token": "access-2", "refresh_token": "refresh-2"},
         )
 
     manager, store, _, _, oauth = make_manager(profile, tmp_path, handler)
@@ -362,7 +364,7 @@ async def test_rotated_credential_is_revoked_if_replacement_cannot_be_saved(tmp_
 
 
 async def test_cancelled_login_does_not_revoke_a_successfully_saved_session(tmp_path, monkeypatch):
-    env, verifier, store, oauth = dependencies(RSAKey.generate_key(2048), tmp_path)
+    env, session_factory, store, oauth = dependencies(RSAKey.generate_key(2048), tmp_path)
     login = replace(await oauth.login(), refresh_token="new-refresh")
     entered, release = threading.Event(), threading.Event()
     revoked = []
@@ -386,7 +388,6 @@ async def test_cancelled_login_does_not_revoke_a_successfully_saved_session(tmp_
     commands = AuthCommands(
         env.profile,
         store=store,
-        verifier=verifier,
         oauth_client=oauth,
         api_transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"items": []})),
     )

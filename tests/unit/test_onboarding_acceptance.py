@@ -5,7 +5,6 @@ import io
 import json
 from contextlib import asynccontextmanager
 from copy import deepcopy
-from dataclasses import replace
 from importlib import import_module
 from pathlib import Path
 from uuid import UUID
@@ -73,10 +72,13 @@ class Account(Stack):
 
 
 @asynccontextmanager
-async def surface(name, account, monkeypatch, capsys, *, write_only=False):
+async def surface(
+    name,
+    account,
+    monkeypatch,
+    capsys,
+):
     client, _, sessions = make_context(account)
-    if write_only:
-        sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     if name == "cli":
         monkeypatch.setattr(cli, "load_profile", lambda name: client.profile)
         monkeypatch.setattr(
@@ -104,8 +106,7 @@ async def surface(name, account, monkeypatch, capsys, *, write_only=False):
         server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(account))
         async with Client(server, mode=name.removeprefix("mcp-"), cache=None) as connection:
             catalog = await connection.list_tools()
-            if not write_only:
-                assert len(catalog.tools) == 32
+            assert len(catalog.tools) == 32
 
             async def invoke(operation, supplied):
                 result = await connection.call_tool(operation, supplied)
@@ -250,10 +251,10 @@ async def test_invalid_complete_input_stops_before_resource_writes(interface, in
     assert not account.writes
 
 
-async def test_primitive_creation_still_works_with_only_write_permission(monkeypatch, capsys):
+async def test_primitive_creation_forwards_without_local_grants(monkeypatch, capsys):
     account = Account()
     supplied = document()["agent"]
-    async with surface("mcp-auto", account, monkeypatch, capsys, write_only=True) as invoke:
+    async with surface("mcp-auto", account, monkeypatch, capsys) as invoke:
         result = await invoke("create_agent", supplied)
         assert result["ok"] and result["resource_id"] == AGENT_ID
     assert len(account.writes) == 1 and not account.skills and not account.faqs

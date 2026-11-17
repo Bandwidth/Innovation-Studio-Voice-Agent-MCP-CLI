@@ -9,7 +9,6 @@ import httpx
 from joserfc.jwk import RSAKey
 
 from harmony_client.auth.oauth_client import OAuthClient
-from harmony_client.auth.session import AccessTokenVerifier
 from harmony_client.auth.store import CredentialStore, profile_key
 from harmony_client.cli.commands import AuthCommands
 from harmony_client.config import DEFAULT_CLIENT_ID, DEFAULT_SCOPES, Profile, load_profile
@@ -26,7 +25,6 @@ async def test_missing_configuration_can_complete_browser_setup_with_bundled_pub
     assert defaults.callback_url == "http://127.0.0.1:8765/callback"
     profile = replace(defaults, callback_url=f"http://127.0.0.1:{unused_tcp_port}/callback")
     env = AuthEnvironment(RSAKey.generate_key(2048), profile)
-    verifier = AccessTokenVerifier(profile, fetcher=env.fetch)
     store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path / "locks")
     authorization = {}
     deliveries = []
@@ -57,15 +55,16 @@ async def test_missing_configuration_can_complete_browser_setup_with_bundled_pub
                 "access_token": env.access_token(),
                 "id_token": env.id_token(authorization["nonce"][0]),
                 "token_type": "Bearer",
+                "expires_in": 3600,
                 "scope": " ".join(DEFAULT_SCOPES),
             },
         )
 
     transport = httpx.MockTransport(handler)
-    oauth = OAuthClient(profile, verifier=verifier, browser_opener=opener, transport=transport)
-    result = await AuthCommands(
-        profile, store=store, verifier=verifier, oauth_client=oauth, api_transport=transport
-    ).run("setup", timeout=2)
+    oauth = OAuthClient(profile, browser_opener=opener, transport=transport)
+    result = await AuthCommands(profile, store=store, oauth_client=oauth, api_transport=transport).run(
+        "setup", timeout=2
+    )
     await asyncio.gather(*deliveries)
     assert result.ok and isinstance(result.data, dict)
     assert result.data["session_saved"] is True and result.data["api_verified"] is True

@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from harmony_client.auth.oauth_client import LoginResult, OAuthClient
-from harmony_client.auth.session import AccessTokenVerifier, UserSession
+from harmony_client.auth.session import Principal, Session, UserSession
 from harmony_client.auth.store import CredentialStore, StoredCredentials
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode, JsonValue
@@ -17,13 +17,12 @@ _REFRESH_WINDOW = timedelta(seconds=60)
 
 @dataclass(frozen=True, slots=True)
 class SessionStatus:
-    """Safe status output; metadata verification is not an online API check."""
+    """Local session status; backend acceptance requires an API request."""
 
     profile: str
     authenticated: bool
     subject: str | None = None
     expires_at: datetime | None = None
-    permissions: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, JsonValue]:
         return {
@@ -31,7 +30,6 @@ class SessionStatus:
             "authenticated": self.authenticated,
             "subject": self.subject,
             "expires_at": self.expires_at.isoformat() if self.expires_at is not None else None,
-            "permissions": list(self.permissions),
         }
 
 
@@ -52,13 +50,11 @@ class SessionManager:
         profile: Profile,
         *,
         store: CredentialStore | None = None,
-        verifier: AccessTokenVerifier | None = None,
         oauth_client: OAuthClient | None = None,
     ) -> None:
         self._profile = profile
         self._store = store if store is not None else CredentialStore()
-        self._verifier = verifier if verifier is not None else AccessTokenVerifier(profile)
-        self._oauth = oauth_client if oauth_client is not None else OAuthClient(profile, verifier=self._verifier)
+        self._oauth = oauth_client if oauth_client is not None else OAuthClient(profile)
 
     async def login(self, *, timeout: float = 180) -> UserSession:
         """Explicit browser action, then save. Never hold a lock during consent."""
@@ -66,15 +62,15 @@ class SessionManager:
         return await self.save_login(result)
 
     async def save_login(self, result: LoginResult) -> UserSession:
-        """Persist a login result privately after checking its access token."""
+        """Persist a login result privately after checking its profile and lifetime."""
         if result.session.profile != self._profile:
             raise ConfigurationError("The login belongs to another Harmony profile.")
         persisted = False
 
         async def save() -> UserSession:
             nonlocal persisted
-            session = await self._verifier.verify(result.session.access_token)
-            if session.principal.client_id != self._profile.client_id or session.expires_at <= datetime.now(UTC):
+            session = result.session
+            if session.expires_at <= datetime.now(UTC):
                 raise _login_required()
             await asyncio.to_thread(self._store.write, self._profile, _credentials(result, session))
             persisted = True
@@ -94,10 +90,7 @@ class SessionManager:
         return await self._serialized(self._get_session)
 
     async def status(self) -> SessionStatus:
-        """Return verified session metadata, refreshing when needed.
-
-        Missing/unusable credentials mean signed out; storage/metadata outages remain errors.
-        """
+        """Return local session metadata, refreshing when needed."""
         try:
             session = await self.get_session(self._profile)
         except ClientError as exc:
@@ -109,7 +102,6 @@ class SessionManager:
             True,
             session.principal.subject,
             session.expires_at,
-            tuple(sorted(session.principal.permissions)),
         )
 
     async def logout(self) -> LogoutResult:
@@ -141,26 +133,10 @@ class SessionManager:
         now = datetime.now(UTC)
         if record.refresh_token is not None and record.expires_at <= now + _REFRESH_WINDOW:
             return await self._refresh(record)
-        try:
-            session = await self._verifier.verify(record.access_token)
-        except ClientError as exc:
-            if exc.code != ErrorCode.AUTHENTICATION_REQUIRED:
-                raise
-            if record.refresh_token is not None:
-                return await self._refresh(record)
-            await asyncio.to_thread(self._store.delete, self._profile)
-            raise _login_required() from None
-        now = datetime.now(UTC)
-        if (
-            session.principal.subject != record.subject
-            or session.principal.client_id != self._profile.client_id
-            or session.expires_at <= now
-        ):
+        if record.expires_at <= now:
             await asyncio.to_thread(self._store.delete, self._profile)
             raise _login_required()
-        if record.refresh_token is not None and session.expires_at <= now + _REFRESH_WINDOW:
-            return await self._refresh(record)
-        return session
+        return Session(self._profile, record.access_token, Principal(record.subject), record.expires_at)
 
     async def _refresh(self, record: StoredCredentials) -> UserSession:
         if record.refresh_token is None:
@@ -191,7 +167,6 @@ class SessionManager:
                 if (
                     session.profile != self._profile
                     or session.principal.subject != record.subject
-                    or session.principal.client_id != self._profile.client_id
                     or session.expires_at <= datetime.now(UTC)
                 ):
                     raise _login_required()

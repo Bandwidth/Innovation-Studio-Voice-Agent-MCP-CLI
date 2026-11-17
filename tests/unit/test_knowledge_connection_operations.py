@@ -1,7 +1,6 @@
 """Knowledge, connection, and route parity against controlled provisioning responses."""
 
 import json
-from dataclasses import replace
 from uuid import UUID
 
 import httpx
@@ -181,9 +180,7 @@ async def test_lists_allow_omitted_arguments_and_leave_backend_defaults(operatio
 
 
 @pytest.mark.parametrize("operation,arguments,method,path,response", DIRECT_CASES)
-async def test_read_and_write_permissions_match_reference(operation, arguments, method, path, response) -> None:
-    required = "harmony:write" if method in ("POST", "DELETE") else "harmony:read"
-    opposite = "harmony:read" if required == "harmony:write" else "harmony:write"
+async def test_operations_forward_without_local_grants(operation, arguments, method, path, response) -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -193,12 +190,6 @@ async def test_read_and_write_permissions_match_reference(operation, arguments, 
     client, context, sessions = make_context(handler)
     invocation = Invocation()
     async with client:
-        sessions.principal = replace(sessions.principal, permissions=frozenset({opposite}))
-        denied = await operation(context, arguments, invocation=invocation)
-        assert denied.status_code == 403 and denied.error is not None
-        assert denied.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
-        assert not requests and invocation._mutations == 0
-        sessions.principal = replace(sessions.principal, permissions=frozenset({required}))
         assert (await operation(context, arguments, invocation=invocation)).ok
     assert len(requests) == 1
 
@@ -235,7 +226,6 @@ async def test_calendar_refresh_read_is_not_polled_or_treated_as_retryable() -> 
         return httpx.Response(200, json=CALENDARS)
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
     invocation = Invocation()
     async with client:
         poll = await wait_for_projection(client, "list_connected_calendars", {"credential_id": CREDENTIAL_ID})

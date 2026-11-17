@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from dataclasses import replace
 
 import httpx
 import pytest
@@ -372,23 +371,6 @@ async def test_review_mutation_timeout_is_unknown_and_never_retried(operation, a
     assert result.status == ResultStatus.OUTCOME_UNKNOWN and "private-transport" not in json.dumps(result.as_dict())
 
 
-@pytest.mark.parametrize(
-    "operation,arguments,grants",
-    [
-        (calls.inspect_call, {"call_sid": CALL_SID}, {"harmony:write"}),
-        (calls.get_call_analytics, {}, {"harmony:write"}),
-        (calls.set_call_feedback, {"call_sid": CALL_SID, "rating": None}, {"harmony:read"}),
-        (calls.set_lead_reviewed, {"call_sid": CALL_SID, "reviewed": True}, {"harmony:read"}),
-    ],
-)
-async def test_call_workflows_require_their_exact_public_permissions(operation, arguments, grants) -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Missing grant reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset(grants))
-    async with client:
-        result = await operation(context, arguments)
-    assert result.status_code == 403 and not result.ok and not result.outcome_unknown
-
-
 async def test_cancelling_analytics_cancels_all_started_reads_without_retry() -> None:
     all_started = asyncio.Event()
     never_complete = asyncio.Event()
@@ -416,18 +398,17 @@ async def test_cancelling_analytics_cancels_all_started_reads_without_retry() ->
     assert len(requests) == 7 and not active
 
 
-async def test_permissions_revoked_after_owned_call_read_block_all_related_requests() -> None:
+async def test_backend_denials_after_owned_call_read_retain_partial_results() -> None:
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
-        sessions.principal = replace(sessions.principal, permissions=frozenset())
-        return httpx.Response(200, json=CALL)
+        return httpx.Response(200, json=CALL) if len(requests) == 1 else httpx.Response(403, json={})
 
     client, context, sessions = make_context(handler)
     async with client:
         result = await calls.inspect_call(context, {"call_sid": CALL_SID})
-    assert len(requests) == 1 and requests[0].url.path == f"/custom/v1/cdrs/{CALL_SID}"
+    assert len(requests) == 3 and requests[0].url.path == f"/custom/v1/cdrs/{CALL_SID}"
     assert result.status == ResultStatus.PARTIAL_FAILURE and result.status_code == 403 and not result.ok
     assert result.pending is False and not result.outcome_unknown
     assert isinstance(result.data, dict) and result.data["failed_steps"] == ["get_call_events", "get_lead"]

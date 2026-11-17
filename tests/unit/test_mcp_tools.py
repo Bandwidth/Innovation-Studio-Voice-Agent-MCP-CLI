@@ -13,7 +13,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from mcp import Client, MCPError, types
 
-from harmony_client.auth.session import VerifiedSession
+from harmony_client.auth.session import Session
 from harmony_client.cli.commands import _HANDLERS
 from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
 from harmony_client.mcp.server import create_server
@@ -72,32 +72,15 @@ async def test_catalog_preserves_all_public_schemas_annotations_and_metadata() -
         assert not set(spec.hidden_parameters) & set(tool.input_schema.get("properties", {}))
 
 
-@pytest.mark.parametrize(
-    "permissions,present,absent",
-    [
-        ({"harmony:read"}, {"get_agent", "find_agents", "get_skill"}, {"create_agent", "pause_agent", "update_skill"}),
-        ({"harmony:write"}, {"create_agent", "add_faq", "update_skill"}, {"get_agent", "find_agents", "pause_agent"}),
-        ({"harmony:admin", "harmony:*"}, set(), set(PUBLIC_TOOLS_BY_NAME)),
-    ],
-)
-async def test_permission_visibility_uses_exact_current_grants(permissions, present, absent) -> None:
-    client, context, sessions = setup()
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        names = {tool.name for tool in (await MCPTools().list_tools(context, None)).tools}
-    assert present <= names and not absent & names
-
-
-async def test_list_visibility_changes_without_restarting_and_copies_schema_objects() -> None:
+async def test_list_returns_full_catalog_and_copies_schema_objects() -> None:
     client, context, sessions = setup()
     adapter = MCPTools()
     async with client:
         first = await adapter.list_tools(context, None)
         first.tools[0].input_schema["properties"] = {"private-input": {}}
-        sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
         second = await adapter.list_tools(context, None)
-    assert len(first.tools) == 32 and len(second.tools) < 32 and sessions.calls == 2
-    assert "create_agent" not in {tool.name for tool in second.tools}
+    assert len(first.tools) == 32 and len(second.tools) == 32 and sessions.calls == 2
+    assert "create_agent" in {tool.name for tool in second.tools}
     assert "private-input" not in json.dumps([tool.model_dump() for tool in second.tools])
 
 
@@ -117,7 +100,7 @@ async def test_list_errors_are_actionable_without_leaking_or_returning_an_empty_
     else:
 
         async def wrong(profile):
-            return VerifiedSession(
+            return Session(
                 replace(profile, name="other"),
                 "private-bearer-token",
                 sessions.principal,
@@ -186,14 +169,14 @@ async def test_accepted_write_is_success_with_pending_ids_and_no_automatic_polli
 @pytest.mark.parametrize("kind", ["denied_after_list", "revoked_after_list", "missing_required", "hidden_parameter"])
 async def test_calls_recheck_the_outbound_session_and_public_schema(kind) -> None:
     def unexpected(request):
-        pytest.fail("Rejected invocations must not reach HTTP.")
+        assert kind == "denied_after_list"
+        return httpx.Response(403, json={"detail": "Denied"})
 
     client, context, sessions = setup(unexpected)
     adapter = MCPTools()
     async with client:
         await adapter.list_tools(context, None)
         if kind == "denied_after_list":
-            sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
             name, args = "create_knowledge_base", {"name": "Sales"}
         elif kind == "revoked_after_list":
             sessions.error = ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Run harmony setup.")
@@ -352,7 +335,7 @@ _STDIO_BOOTSTRAP = """
 import sys
 from datetime import UTC, datetime, timedelta
 import httpx
-from harmony_client.auth.session import Principal, VerifiedSession
+from harmony_client.auth.session import Principal, Session
 from harmony_client.cli import main as cli
 from harmony_client.config import Profile
 from harmony_client.mcp import server
@@ -365,9 +348,8 @@ class Sessions:
         assert selected == profile
         if "signed-out" in sys.argv:
             raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Run harmony setup.")
-        principal = Principal(subject="offline-user", subject_type="user",
-                              permissions=frozenset({"harmony:read", "harmony:write"}))
-        return VerifiedSession(profile, "offline-test-token", principal,
+        principal = Principal(subject="offline-user")
+        return Session(profile, "offline-test-token", principal,
                                datetime.now(UTC) + timedelta(hours=1))
 server.SessionManager = lambda selected: Sessions()
 def handler(request):

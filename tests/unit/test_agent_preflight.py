@@ -1,7 +1,6 @@
 """Read-only onboarding checks and authorization before any API dispatch."""
 
 import json
-from dataclasses import replace
 
 import httpx
 import pytest
@@ -38,21 +37,7 @@ async def test_valid_preflight_uses_only_read_operations_and_keeps_input_out_of_
         assert all(json.loads(r.content)["integration_config"]["schema_version"] == 1 for r in requests[1:])
 
 
-@pytest.mark.parametrize("permissions", [set(), {"harmony:read"}, {"harmony:write"}, {"harmony:admin"}])
-async def test_complete_preflight_requires_read_and_write_before_dispatch(permissions):
-    def unexpected(request):
-        pytest.fail("Insufficient permissions must prevent API dispatch.")
-
-    client, context, sessions = make_context(unexpected)
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        result = await context.preflight_agent_definition(definition())
-    assert result.error is not None
-    assert not result.ok and result.status_code == 403 and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
-    assert sessions.calls == 1 and not result.steps
-
-
-async def test_primitive_creation_retains_write_only_permission_and_original_body():
+async def test_primitive_creation_preserves_original_body():
     requests = []
 
     def handler(request):
@@ -60,7 +45,6 @@ async def test_primitive_creation_retains_write_only_permission_and_original_bod
         return httpx.Response(202, json={"resource_id": AGENT_ID})
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     supplied = definition()["agent"]
     async with client:
         result = await agents.create_agent(context, supplied)

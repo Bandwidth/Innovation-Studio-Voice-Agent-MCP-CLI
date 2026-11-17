@@ -2,7 +2,7 @@
 
 The local stdio server exposes the existing **32 public tools** through
 `harmony mcp serve`. It uses the same operation functions, saved user session,
-HTTPS client, and permission policy as the CLI. It uses the reference server's
+HTTPS client, and session handling as the CLI. It uses the reference server's
 low-level MCP SDK version: `mcp==2.2.0`.
 
 ## Agent configuration discovery
@@ -29,7 +29,8 @@ harmony --profile production setup
 harmony --profile production mcp serve
 ```
 
-MCP discovery is permission-filtered and requires a verified saved session.
+MCP discovery requires a saved session and exposes all 32 supported tools.
+The backend validates opaque access tokens and enforces resource permissions.
 A signed-out server can initialize, but `tools/list` returns JSON-RPC `-32001`
 with setup instructions. Hosts may display this as no callable tools. Complete
 `harmony --profile production setup` first, then refresh tools or reconnect.
@@ -101,18 +102,18 @@ and partial results. It succeeds while signed out and never starts login.
 | Session state | MCP behavior | User/host action |
 | --- | --- | --- |
 | Signed out | Initialization succeeds; listing returns `-32001`; account calls return an authentication error | Run the displayed setup command outside MCP |
-| Setup completes while connected | The next `tools/list` reads the saved session and returns permitted tools | Refresh tools; reconnect if the host caches tools or stopped the failed connection |
+| Setup completes while connected | The next `tools/list` reads the saved session and returns the supported catalog | Refresh tools; reconnect if the host caches tools or stopped the failed connection |
 | Saved token needs refresh | The shared SessionManager refreshes automatically when permitted | No second login while refresh succeeds |
 | Refresh cannot recover the session | Subsequent requests require login | Run setup again, then refresh/reconnect |
-| Permissions change in the saved session | New lists reflect the grants; calls recheck the actual request session | Refresh the host's cached tools; server restart is unnecessary |
+| Backend permissions change | The catalog stays the same; API calls receive the backend access decision | Follow the returned permission error |
 | CLI logout | Later lists and account calls fail authentication | Sign in again when needed |
 
 Use the same profile for setup and the host command. Each request rereads the
 profile-bound credential store, so another CLI process can save or remove the
 session without a token handoff to the harness. A request already dispatched
 may finish after logout. This does not add server-side permission/revocation
-polling: local checks use the verified current token, and the API enforces its
-own authorization. A permission-denied error does not itself call for login.
+polling: local checks establish session availability, and the API validates the
+token and enforces authorization. A permission-denied error does not itself call for login.
 
 The server does not send tool-list-change notifications. It supports fresh
 list requests on an existing connection and ordinary reconnection; a host's
@@ -137,17 +138,16 @@ keeps the tool visible to write-only users for primitive creation. See
 deadline, and retained partial progress. Hosts that request progress receive step
 notifications. Complete creation never allocates a number or activates the agent.
 
-`tools/list` obtains the current verified session and returns the tools allowed
-by its exact grants. The complete authorized catalog has 32 names. Grants such
-as `harmony:admin` do not implicitly replace `harmony:read` or `harmony:write`.
-Every list request reevaluates visibility; returned schemas cannot mutate the
-cached catalog. The small catalog is returned in one page.
+`tools/list` obtains the current saved session and returns all 32 supported tools.
+Each list request checks session availability; returned schemas cannot mutate the
+cached catalog. The small catalog is returned in one page. Listing a tool does
+not establish permission to use it against a resource.
 
 `tools/call` resolves only registered names through `operations.OPERATION_HANDLERS`,
 the same fixed function table used by the CLI. Each call has a fresh Invocation.
 The shared OperationContext validates the public input and the HTTP client
-rechecks permissions against the session used for each outgoing request.
-Calling a previously listed or currently hidden name cannot bypass authorization.
+obtains the current session for each request; the backend enforces permissions.
+Listing a tool does not bypass backend authorization.
 
 ```mermaid
 flowchart LR
@@ -213,7 +213,7 @@ existing HTTPS and authentication behavior. This follows the SDK's
 [low-level server lifespan contract](https://py.sdk.modelcontextprotocol.io/advanced/low-level-server/).
 
 Offline tests cover lifecycle/cancellation, all 32 schemas and annotations,
-current-session visibility, call-time permission changes, validation/private-name
+current-session availability, backend permission denials, validation/private-name
 rejection, direct/composed dispatch, pending/partial/unknown results, SDK client
 protocol modes, and actual subprocess stdio listing/calls/EOF. They use test
 sessions and mock HTTP transports, without the user's keychain or production.
@@ -221,7 +221,7 @@ Package checks verify bundled MCP schemas/dispatch and isolated-wheel EOF exit.
 Shared-session tests run CLI setup, account verification, and logout against
 the real SessionManager/credential-store interfaces and Labs token verification,
 using signed test tokens and an in-memory keyring. Both an existing connection
-and a new connection pick up setup; permission changes and logout affect later
+and a new connection pick up setup; backend permission denials and logout affect later
 requests. Actual browser/native-keychain and workstation-host acceptance remain
 separate; see the [manual host checklist](#manual-host-acceptance).
 

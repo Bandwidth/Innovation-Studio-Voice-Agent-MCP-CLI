@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from dataclasses import replace
 
 import httpx
 import pytest
@@ -63,7 +62,6 @@ async def test_tags_select_one_read_only_search_with_pagination(operation, resou
         return httpx.Response(200, json=PAGE)
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
     invocation = Invocation()
     async with client:
         result = await operation(
@@ -144,20 +142,6 @@ async def test_update_rejects_missing_changes_and_structural_errors_before_http(
     assert result.status_code == 422 and sessions.calls == 0
 
 
-@pytest.mark.parametrize("permissions", [{"harmony:read"}, {"harmony:write"}, {"harmony:*"}])
-async def test_update_requires_both_reference_grants(permissions) -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Incomplete grants reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        result = await agents.update_agent(context, {"agent_id": AGENT_ID, "name": "Jenny"})
-    assert (
-        result.status_code == 403
-        and result.error is not None
-        and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
-    )
-    assert result.pending is False and not result.outcome_unknown
-
-
 @pytest.mark.parametrize("status", [422, 503])
 async def test_update_rejection_never_adds_reads_or_retries(status) -> None:
     requests: list[httpx.Request] = []
@@ -207,14 +191,6 @@ async def test_workflow_entry_point_rejects_private_direct_and_unknown_targets(n
     async with client:
         result = await context.execute_workflow(name, {})
     assert result.status_code == 404 and sessions.calls == 0
-
-
-async def test_search_still_requires_exact_read_permission() -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Missing read grant reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
-    async with client:
-        result = await agents.find_agents(context)
-    assert result.status_code == 403 and result.pending is False
 
 
 @pytest.mark.parametrize(

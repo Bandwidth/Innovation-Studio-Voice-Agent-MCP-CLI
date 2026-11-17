@@ -18,7 +18,7 @@ Run these from the repository root with `uv run --frozen harmony`, or use
 
 | Command | Behavior |
 | --- | --- |
-| `harmony setup` | Browser sign-in, token validation, account-scoped API verification, then secure persistence |
+| `harmony setup` | Browser sign-in, OIDC ID-token validation, account-scoped API verification, then secure persistence |
 | `harmony auth login` | Same sign-in and verification flow as setup |
 | `harmony auth status` | Verify the saved session, refreshing when needed; never opens a browser |
 | `harmony auth status --verify` | Also check account-scoped provisioning API access |
@@ -57,10 +57,8 @@ API verification. `harmony:read` and `harmony:write` are permission claims; they
 are not automatically added as OAuth scopes. No auth-server or provisioning
 audience-check changes are required.
 
-For regular managed user clients, this auth service includes roles and permission
-claims when `profile` is requested. `openid` alone signs the user in but omits
-those claims. If permissions remain empty after requesting `profile`, check the
-user's Harmony service roles and the client's permission restrictions/mappings.
+The client does not read access-token permission claims. Account permissions are
+checked by the backend, including during the setup API probe.
 
 ## Developer configuration
 
@@ -119,15 +117,14 @@ it, and credential fields are rejected.
 ## What setup verifies
 
 Setup binds the registered callback before opening the browser. It checks state
-and PKCE, exchanges the authorization code once, validates the ID token, and
-validates the user access token with joserfc for the existing REST audience.
-Signature, access-token type, issuer, audience, required user-session claims and
-time claims are checked before identity or permissions are used. Scopes and roles
-do not substitute for exact Harmony permissions.
+and PKCE, exchanges the authorization code once, and validates the OIDC ID token
+with Authlib and joserfc. Identity comes from that ID token. The access token is
+opaque: it is forwarded as a bearer credential without parsing or validating its
+claims. Its local expiry comes from the token endpoint's positive `expires_in`.
+The backend validates the access token and authorizes each resource request.
 
-The client uses Authlib for OAuth/OIDC and joserfc for access-token validation.
-Both are public dependencies. The existing Harmony auth service, public-client
-registration and API audience are retained.
+The existing Harmony auth service, public-client registration and API audience
+are retained. ID-token validation still fetches the issuer's public signing keys.
 
 The existing `ProvisioningClient` then sends `GET /v1/agents?limit=1`, adapting
 the configured API prefix. This route requires `harmony:read` and derives tenant
@@ -147,20 +144,11 @@ attempts to revoke the newly rotated credential and never replays the old one.
 Cleanup failures preserve the original operation error. Refresh revocation does
 not guarantee immediate invalidation of an already issued access JWT.
 
-## Authentication metadata caching
+## Authentication metadata
 
-Access-token verification caches discovery and public signing keys per verifier.
-Metadata requests use the configured auth origin, five-second timeouts and no
-redirects. Concurrent requests share metadata work; cancelling one waiter does
-not cancel the other requests. Tokens cannot select a key-fetch URL.
-
-The default cache lifetime is 15 minutes, capped at 24 hours and adjusted by
-server cache headers. ETag/Last-Modified allow conditional revalidation. A failed
-refresh may use a previously validated document for at most 24 hours beyond its
-freshness period; it does not extend token expiration. No-store/no-cache and
-must-revalidate directives restrict reuse. An unknown signing-key ID can trigger
-one forced refresh per 30 seconds; a still-unknown key is rejected. Unavailable
-metadata without a usable cache remains a service error, not a signed-out result.
+OIDC login, refresh, and revocation use discovery endpoints restricted to the
+configured auth origin. ID-token validation fetches JWKS from that origin.
+Reusing an unexpired saved session requires no discovery or JWKS request.
 
 ## Session and output behavior
 
@@ -204,11 +192,11 @@ expiry when a refresh token exists. Cross-process locks protect rotation and
 logout. An uncertain refresh exchange is never replayed; it requires another
 explicit login. An API failure never automatically launches a browser.
 
-`auth status` may fetch public discovery/JWKS metadata, but does not contact the
-provisioning API unless `--verify` is present. `authenticated: true` means the
-saved JWT passed local verification. `api_verified: true` additionally confirms
-the current API read; `null` means no API check was performed. A valid JWT can
-still receive an API rejection, so these fields are reported separately.
+`auth status` reports a locally available, unexpired session and may refresh it.
+It does not contact the provisioning API unless `--verify` is present.
+`authenticated: true` indicates local session availability, not backend acceptance.
+`api_verified: true` confirms the current API read; `null` means no API check was
+performed. Status does not report permissions extracted from the access token.
 
 Login results include `session_saved`. Logout results report local removal and
 remote revocation separately. Failed remote revocation emits a warning while
@@ -256,8 +244,8 @@ Use an explicit development account/profile for live acceptance:
 4. Run `harmony --profile local auth logout --json`, then status. Confirm the
    saved session is absent and status exits 3 without opening a browser.
 
-Offline tests cover callback validation/cleanup, signed token checks, exact
-permissions, API 401/403 handling, secure-storage failures, expiry, refresh
+Offline tests cover callback validation/cleanup, OIDC ID-token validation, opaque-token forwarding, backend
+permission denials, API 401/403 handling, secure-storage failures, expiry, refresh
 rotation/rejection, cross-process locking, cancellation, and CLI output. These
 use generated test credentials, temporary loopback ports, and an in-memory
 credential backend. They do not open the real browser or modify account data.

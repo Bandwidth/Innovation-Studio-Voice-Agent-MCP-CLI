@@ -1,7 +1,6 @@
 """Call and lead filters, recording-link results, and read permission parity."""
 
 import json
-from dataclasses import replace
 
 import httpx
 import pytest
@@ -92,7 +91,6 @@ async def test_reference_request_and_response_parity(operation, arguments, metho
         return httpx.Response(200, json=response)
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
     invocation = Invocation(request_id="call-read")
     async with client:
         result = await operation(context, arguments, invocation=invocation)
@@ -182,21 +180,6 @@ async def test_recording_options_and_call_sid_order_are_preserved(extra) -> None
     async with client:
         result = await calls.get_call_recordings(context, arguments)
     assert result.data == RECORDINGS and result.status == ResultStatus.COMPLETE
-
-
-@pytest.mark.parametrize("operation,arguments,method,path,response", READ_CASES)
-async def test_exact_read_grant_is_required(operation, arguments, method, path, response) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        pytest.fail("Missing read permission must prevent the API request.")
-
-    client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write", "harmony:*"}))
-    invocation = Invocation()
-    async with client:
-        result = await operation(context, arguments, invocation=invocation)
-    assert sessions.calls == 1 and result.status_code == 403
-    assert result.error is not None and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
-    assert invocation._mutations == 0
 
 
 @pytest.mark.parametrize(

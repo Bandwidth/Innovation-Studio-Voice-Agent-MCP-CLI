@@ -114,9 +114,9 @@ not alter disclosure wording, recording behavior, or backend policy.
 
 ## Online checks
 
-Preflight uses the existing ProvisioningClient, Invocation, permission policy,
-and private bindings. It checks the saved session before requests and rechecks
-permissions on every request:
+Preflight uses the existing ProvisioningClient, Invocation,
+and private bindings. It checks session availability before starting; the backend
+authorizes every API request:
 
 1. Read agent-type metadata and verify required business variables.
 2. Read existing skill/knowledge references through tenant-scoped APIs; verify
@@ -185,7 +185,7 @@ Existing skill attachment uses a replacement list retaining the preceding observ
 attachments. These are sequential requests, not an atomic transaction across
 resources; concurrent external edits can still race a replacement list.
 
-The workflow uses the existing REST bindings, permission checks, Invocation,
+The workflow uses the existing REST bindings, backend authorization, Invocation,
 workflow step handling, and projection poller. It requires read and write before
 preflight and rechecks both on every subsequent write and projection read. It
 uses the normal shared session; no new login path or backend route is involved.

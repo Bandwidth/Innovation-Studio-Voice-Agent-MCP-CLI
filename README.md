@@ -51,8 +51,8 @@ Configure the host to launch the installed executable with these arguments:
 The surrounding configuration depends on the host. The host launches this process
 and connects to stdin/stdout. Run setup on the same machine and profile first,
 then refresh the host's tools or reconnect. Startup does not sign in or call the
-API. Runtime tool discovery is filtered by the current account permissions;
-cached tool visibility does not grant permission.
+API. Runtime tool discovery exposes the supported catalog after sign-in.
+The backend authorizes every resource request.
 
 See the [MCP guide](docs/mcp.md) for lifecycle, discovery, results and source-checkout
 configuration. Public tool schemas are the callable interface; installed code and

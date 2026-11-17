@@ -7,6 +7,7 @@ import webbrowser
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 import httpx
@@ -18,7 +19,7 @@ from joserfc.jwk import KeySet, KeySetSerialization
 
 from harmony_client.auth._metadata import trusted_endpoint
 from harmony_client.auth.loopback import LoopbackReceiver, validate_callback_url
-from harmony_client.auth.session import AccessTokenVerifier, UserSession
+from harmony_client.auth.session import Principal, Session, UserSession
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode
 
@@ -51,12 +52,10 @@ class OAuthClient:
         profile: Profile,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
-        verifier: AccessTokenVerifier | None = None,
         browser_opener: Callable[[str], bool] = webbrowser.open,
     ) -> None:
         self._profile = profile
         self._transport = transport
-        self._verifier = verifier if verifier is not None else AccessTokenVerifier(profile)
         self._browser_opener = browser_opener
 
     async def login(self, *, timeout: float = 180) -> LoginResult:
@@ -134,13 +133,7 @@ class OAuthClient:
                 if not isinstance(granted_scope, str) or "openid" not in granted_scope.split():
                     raise ValueError("Missing OIDC scope.")
                 claims = await self._verify_id_token(http, metadata, id_token, access_token, nonce)
-                session = await self._verifier.verify(access_token)
-                if (
-                    session.profile != profile
-                    or session.principal.subject != claims["sub"]
-                    or session.principal.client_id != profile.client_id
-                ):
-                    raise ValueError("The verified tokens do not identify the same login.")
+                session = self._session(access_token, claims["sub"], token.get("expires_in"))
                 return LoginResult(session, refresh_token, tuple(granted_scope.split()), nonce)
         except ClientError:
             raise
@@ -258,9 +251,7 @@ class OAuthClient:
                 )
                 if claims["sub"] != subject:
                     raise ValueError("Refreshed ID token changed identity.")
-            session = await self._verifier.verify(access_token)
-            if session.principal.subject != subject or session.principal.client_id != self._profile.client_id:
-                raise ValueError("Refreshed access token changed identity or client.")
+            session = self._session(access_token, subject, token.get("expires_in"))
             # RFC 6749 permits retaining the token after verified success without a replacement.
             return LoginResult(session, rotated or refresh_token, tuple(granted_scope.split()), nonce)
         except Exception:
@@ -268,6 +259,14 @@ class OAuthClient:
                 ErrorCode.AUTHENTICATION_REQUIRED,
                 "The session could not be refreshed safely. Sign in again; the refresh request will not be retried.",
             ) from None
+
+    def _session(self, access_token: str, subject: str, expires_in: Any) -> UserSession:
+        if isinstance(expires_in, bool):
+            raise ValueError("Invalid token lifetime.")
+        lifetime = float(expires_in)
+        if not math.isfinite(lifetime) or lifetime <= 0:
+            raise ValueError("Missing or invalid token lifetime.")
+        return Session(self._profile, access_token, Principal(subject), datetime.now(UTC) + timedelta(seconds=lifetime))
 
     async def revoke(self, refresh_token: str) -> bool:
         """Attempt public-client refresh-token revocation; never retry."""

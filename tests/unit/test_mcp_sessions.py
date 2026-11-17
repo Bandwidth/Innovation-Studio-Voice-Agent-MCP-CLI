@@ -10,7 +10,6 @@ from mcp import Client, MCPError, types
 
 from harmony_client.auth.manager import SessionManager
 from harmony_client.auth.oauth_client import LoginResult, OAuthClient
-from harmony_client.auth.session import AccessTokenVerifier
 from harmony_client.auth.store import CredentialStore
 from harmony_client.cli.commands import AuthCommands
 from harmony_client.config import Profile
@@ -19,7 +18,7 @@ from harmony_client.mcp.server import create_server
 from harmony_client.mcp.tools import tool_result
 from harmony_client.results import ClientError, ErrorCode, OperationResult, ResultStatus
 
-from .auth_helpers import AuthEnvironment, MemoryKeyring
+from .auth_helpers import AuthEnvironment, MemoryKeyring, SessionFactory
 from .helpers import AGENT_ID, UserSessions
 
 
@@ -74,16 +73,15 @@ def test_permission_and_verification_failures_do_not_suggest_another_login(code)
 
 
 class OfflineLogin(OAuthClient):
-    def __init__(self, env, verifier):
-        super().__init__(env.profile, verifier=verifier)
+    def __init__(self, env, session_factory):
+        super().__init__(env.profile)
         self.env = env
-        self.verifier = verifier
-        self.permissions = ["harmony:read", "harmony:write"]
+        self.session_factory = session_factory
         self.logins = 0
 
     async def login(self, *, timeout=180):
         self.logins += 1
-        session = await self.verifier.verify(self.env.access_token(changes={"permissions": self.permissions}))
+        session = self._session("opaque-access-token", "user-1", 3600)
         return LoginResult(session, None, self.env.profile.scopes, "offline-nonce")
 
 
@@ -105,13 +103,15 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
     )
     env = AuthEnvironment(signing_key, profile)
     backend = MemoryKeyring()
-    verifier = AccessTokenVerifier(profile, fetcher=env.fetch)
-    oauth = OfflineLogin(env, verifier)
+    session_factory = SessionFactory(profile)
+    oauth = OfflineLogin(env, session_factory)
     requests = []
 
     def handler(request):
         requests.append(request)
-        assert request.method == "GET" and request.headers["authorization"].startswith("Bearer ")
+        assert request.headers["authorization"] == "Bearer opaque-access-token"
+        if request.method == "POST":
+            return httpx.Response(403, json={"detail": "Denied"})
         if request.url.path == "/custom/v1/agents":
             return httpx.Response(200, json={"items": [], "next_cursor": None})
         assert request.url.path == f"/custom/v1/agents/{AGENT_ID}"
@@ -120,7 +120,6 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
     commands = AuthCommands(
         profile,
         store=CredentialStore(backend=backend, lock_directory=tmp_path),
-        verifier=verifier,
         oauth_client=oauth,
         api_transport=httpx.MockTransport(handler),
     )
@@ -129,7 +128,6 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
         sessions = SessionManager(
             profile,
             store=CredentialStore(backend=backend, lock_directory=tmp_path),
-            verifier=AccessTokenVerifier(profile, fetcher=env.fetch),
         )
         return create_server(profile, sessions=sessions, api_transport=httpx.MockTransport(handler))
 
@@ -153,14 +151,13 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
         assert read.structured_content is not None
         assert not read.is_error and read.structured_content["data"]["name"] == "Shared Example"
 
-        oauth.permissions = ["harmony:read"]
         assert (await commands.run("setup")).ok and oauth.logins == 2
-        assert "create_knowledge_base" not in {tool.name for tool in (await client.list_tools()).tools}
+        assert "create_knowledge_base" in {tool.name for tool in (await client.list_tools()).tools}
         before = len(requests)
         denied = await client.call_tool("create_knowledge_base", {"name": "Must not be created"})
         assert denied.structured_content is not None
         assert denied.is_error and denied.structured_content["error"]["code"] == "insufficient_permissions"
-        assert len(requests) == before
+        assert len(requests) == before + 1
 
         assert (await commands.run("logout")).ok and not backend.values
         with pytest.raises(MCPError) as signed_out:
@@ -169,4 +166,4 @@ async def test_cli_setup_permission_changes_and_logout_reach_mcp_without_a_token
         rejected = await client.call_tool("get_agent", {"agent_id": AGENT_ID})
         assert rejected.structured_content is not None
         assert rejected.is_error and rejected.structured_content["error"]["code"] == "authentication_required"
-        assert len(requests) == before and oauth.logins == 2
+        assert len(requests) == before + 1 and oauth.logins == 2
