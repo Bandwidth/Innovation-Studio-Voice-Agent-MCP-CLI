@@ -9,9 +9,8 @@ exposes the transport-only `sign_in` tool, outside the API bindings/CLI inventor
 ## Native runtime build
 
 Builds require Python 3.13 and uv. Runtime and development dependencies resolve
-from public PyPI using the checked-in lock for local source development. Release
-jobs install the same hash-pinned graph through Artifactory using short-lived CI
-reader credentials. Native-bundle users need neither registry credentials nor Python.
+from public PyPI using the checked-in lock for local development and release
+builds. Native-bundle users need neither registry credentials nor Python.
 
 Install the locked development tools:
 
@@ -215,7 +214,7 @@ runs `harmony.exe` directly. Both Mac CPUs and Linux CPUs use the selector.
 
 The builder invokes `npm exec --yes --package=@anthropic-ai/mcpb@2.1.2 -- mcpb pack`
 against that staging directory. The pinned official CLI validates the manifest
-and creates the bundle. CI obtains this pinned build tool through Artifactory;
+and creates the bundle. CI obtains this pinned build tool from public npm;
 local builds use their configured npm registry; customer machines need neither Node.js nor npm. No npm application or
 customer runtime dependency is introduced. Packing requires a Unix host because
 the CLI does not preserve Unix executable modes when run on Windows.
@@ -326,28 +325,29 @@ dependency-independent build/archive tests. The public subset does not claim
 full type, runtime-test, or package validation. Its public transitive dependencies
 are resolved by pip/uv; the full project lock remains authoritative for releases.
 
-`release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from the
-repository's default branch with `operation=build` (the default), a `version`
+`release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from a
+repository branch with `operation=build` (the default), a `version`
 matching `pyproject.toml` and a target (default `linux-x86_64`, optional
 `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `desktop`, or
 `all`). `desktop` selects both Mac architectures, Windows x86_64 and Linux
 x86_64. `all` also includes Linux arm64. Optional `include_mcpb=true` adds one
 packaging job after the native matrix. The default is native-only.
-It rejects other source refs/version mismatches before package and native builds run.
+It rejects non-branch refs and version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
 
-Release jobs reuse the voice-agent workflow's `Bandwidth/vault-provider-action`
-with repository identity and Artifactory reader credentials. PyPI dependencies
-are exported from the frozen public lock with hashes and installed only through
-Artifactory; this avoids following the lockfile's direct public download URLs.
-The MCPB job resolves its pinned npm packer through the Artifactory npm registry.
-Credentials stay in masked job environment and private runner-temporary config,
-are removed after the job, and are never committed or included in release assets.
-Only dependency-consuming release jobs receive OIDC permission; public PR checks
-remain credential-free. GitHub-hosted runners still need access to the existing
-Vault/Artifactory services; this does not configure networking or access policies.
-The default-branch restriction and artifact handling remain
-in place. Build mode never publishes a release. A separate explicit promotion
+To test changes before merging, commit and push the branch, then select it under
+**Run workflow → Use workflow from** with `operation=build`. Branch builds produce
+review artifacts only. After merging, build again on the default branch before
+publishing: promotion requires a successful default-branch build of that exact
+commit and rejects review builds from feature branches.
+
+Release jobs use the same `uv sync --frozen --all-groups` command as local setup.
+Python dependencies come from public PyPI using the versions and distribution
+hashes in `uv.lock`. The MCPB job resolves its pinned npm packer from the public
+npm registry with dependency install scripts disabled. Build jobs need no
+registry credentials, Vault access, or OIDC token permissions.
+Publishing remains restricted to the default branch. Build mode never publishes
+a release. A separate explicit promotion
 mode reuses the reviewed selected runtime set without running the builders again.
 
 A hosted Ubuntu job runs the full frozen-lock lint/format/types/contracts/tests

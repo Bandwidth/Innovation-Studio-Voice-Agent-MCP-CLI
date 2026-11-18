@@ -789,6 +789,33 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
         ]
 
 
+@pytest.mark.parametrize("source_ref", ["refs/heads/build-fixes", "refs/tags/v0.1.0", "refs/pull/1/merge"])
+def test_workflow_review_builds_accept_branches_only(tmp_path, monkeypatch, source_ref):
+    monkeypatch.chdir(Path(__file__).parents[2])
+    output = tmp_path / "outputs"
+    for name, value in {
+        "SOURCE_REF": source_ref,
+        "DEFAULT_BRANCH": "main",
+        "RELEASE_OPERATION": "build",
+        "RELEASE_VERSION": "0.1.0",
+        "RELEASE_TARGET": "desktop",
+        "SOURCE_COMMIT": SOURCE,
+        "GITHUB_OUTPUT": str(output),
+    }.items():
+        monkeypatch.setenv(name, value)
+    prepare = workflow_python("Validate trusted source and version")
+    if source_ref.startswith("refs/heads/"):
+        exec(prepare, {})
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert len(json.loads(outputs["matrix"])["include"]) == 4
+        assert json.loads(outputs["checksums"]) == {}
+        assert outputs["artifact_pattern"].endswith(SOURCE)
+    else:
+        with pytest.raises(SystemExit, match="branch"):
+            exec(prepare, {})
+        assert not output.exists()
+
+
 def test_workflow_rejects_invalid_publication_and_prepares_builds(tmp_path, monkeypatch):
     monkeypatch.chdir(Path(__file__).parents[2])
     prepare = workflow_python("Validate trusted source and version")
@@ -950,27 +977,3 @@ def test_mcpb_preserves_file_and_directory_symlinks(delivery):
         metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"sha256": digest}))
         with pytest.raises(ValueError):
             release.validate_mcpb_assets(args["directory"], "0.1.0", SOURCE, {release.TARGET: args["digest"]}, digest)
-
-
-def test_release_registry_credentials_stay_in_runner_temp(tmp_path, monkeypatch):
-    environment = tmp_path / "github-env"
-    for name, value in {
-        "RUNNER_TEMP": str(tmp_path),
-        "GITHUB_ENV": str(environment),
-        "ARTIFACTORY_ACCESS_TOKEN_USERNAME": "fixture-reader",
-        "ARTIFACTORY_ACCESS_TOKEN": "fixture-reader-token",
-    }.items():
-        monkeypatch.setenv(name, value)
-    exec(workflow_python("Configure build registries"), {})
-    exported = environment.read_text()
-    assert "fixture-reader-token" not in exported and "fixture-reader" not in exported
-    assert "UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple" in exported
-    assert "password fixture-reader-token" in (tmp_path / "harmony-build.netrc").read_text()
-    npmrc = tmp_path / "harmony-build.npmrc"
-    assert "@anthropic-ai:registry=https://bandwidth.jfrog.io/artifactory/api/npm/npm/" in npmrc.read_text()
-    assert "fixture-reader-token" not in npmrc.read_text()
-    if sys.platform != "win32":
-        assert stat.S_IMODE(npmrc.stat().st_mode) == 0o600
-        assert stat.S_IMODE((tmp_path / "harmony-build.netrc").stat().st_mode) == 0o600
-    exec(workflow_python("Remove build registry credentials"), {})
-    assert not npmrc.exists() and not (tmp_path / "harmony-build.netrc").exists()
