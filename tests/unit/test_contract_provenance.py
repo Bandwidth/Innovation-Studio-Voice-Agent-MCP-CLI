@@ -3,6 +3,8 @@
 import ast
 import importlib
 import json
+import shutil
+import subprocess
 import sys
 from copy import deepcopy
 from dataclasses import asdict, replace
@@ -16,6 +18,39 @@ from harmony_client.contracts.validation import validate_bundle
 from harmony_client.registry import PUBLIC_TOOLS
 
 ROOT = Path(__file__).parents[2]
+
+
+def test_windows_checkout_preserves_contract_checksum(tmp_path):
+    contracts = Path("src/harmony_client/contracts")
+    paths = [contracts / name for name in ("operations.json", "provenance.json")]
+    repository = tmp_path / "repository"
+    (repository / contracts).mkdir(parents=True)
+    for path in paths:
+        shutil.copy2(ROOT / path, repository / path)
+    attributes = ROOT / ".gitattributes"
+    if attributes.exists():
+        shutil.copy2(attributes, repository / attributes.name)
+    subprocess.run(["git", "init", "--quiet", str(repository)], check=True)
+    subprocess.run(["git", "-C", str(repository), "-c", "core.autocrlf=true", "add", "--all"], check=True)
+    checkout = tmp_path / "checkout"
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(repository),
+            "-c",
+            "core.autocrlf=true",
+            "checkout-index",
+            f"--prefix={checkout.as_posix()}/",
+            "--",
+            *[path.as_posix() for path in paths],
+        ],
+        check=True,
+    )
+    payload = (checkout / paths[0]).read_bytes()
+    provenance = json.loads((checkout / paths[1]).read_bytes())
+    validate_bundle(json.loads(payload), provenance, payload)
+    assert payload == (ROOT / paths[0]).read_bytes()
 
 
 @pytest.fixture

@@ -2,6 +2,11 @@
 
 import importlib.util
 import json
+import os
+import shutil
+import subprocess
+import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -12,6 +17,39 @@ assert spec is not None and spec.loader is not None
 build = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(build)
 build_info = importlib.import_module("harmony_client.build_info")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="The dependency installation harness uses POSIX shell functions")
+@pytest.mark.parametrize("target", ["macos-x86_64", "macos-arm64", "windows-x86_64", "linux-x86_64"])
+def test_native_install_uses_static_openssl_only_for_intel_mac(tmp_path, monkeypatch, target):
+    workflow = (SCRIPT.parents[1] / ".github/workflows/release.yml").read_text()
+    native = workflow.split("\n  native:\n", 1)[1].split("\n  mcpb:\n", 1)[0]
+    step = native.split("      - name: Install locked dependencies from PyPI\n", 1)[1].split("      - name:", 1)[0]
+    command = step.split("        run: ", 1)[1]
+    command = textwrap.dedent(command[2:]) if command.startswith("|\n") else command.strip()
+    for name in ("OPENSSL_STATIC", "OPENSSL_DIR"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("RELEASE_TARGET", target)
+    monkeypatch.setenv("TEST_PYTHON", sys.executable)
+    monkeypatch.setenv("TEST_OPENSSL", str(tmp_path / "OpenSSL prefix"))
+    stub = """
+uv() {
+    "$TEST_PYTHON" -c 'import json, os, sys; print(json.dumps({"args": sys.argv[1:], "static": os.getenv("OPENSSL_STATIC"), "prefix": os.getenv("OPENSSL_DIR")}))' "$@"
+}
+brew() { printf '%s\\n' "$TEST_OPENSSL"; }
+"""
+    bash = shutil.which("bash")
+    assert bash is not None
+    result = subprocess.run([bash, "-e", "-c", stub + command], check=True, capture_output=True, text=True)
+    invocation = json.loads(result.stdout)
+    assert invocation["args"][:3] == ["sync", "--frozen", "--all-groups"]
+    if target == "macos-x86_64":
+        assert invocation["static"] == "1" and invocation["prefix"] == str(tmp_path / "OpenSSL prefix")
+        assert "--no-cache" in invocation["args"]
+        assert invocation["args"][invocation["args"].index("--no-binary-package") + 1] == "cryptography"
+    else:
+        assert invocation["static"] is None and invocation["prefix"] is None
+        assert "--no-binary-package" not in invocation["args"]
 
 
 @pytest.mark.parametrize(

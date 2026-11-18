@@ -12,11 +12,24 @@ Builds require Python 3.13 and uv. Runtime and development dependencies resolve
 from public PyPI using the checked-in lock for local development and release
 builds. Native-bundle users need neither registry credentials nor Python.
 
+Contract JSON resources retain LF line endings on every platform because their
+provenance checksums cover the exact file bytes, including on Windows checkouts.
+
 Install the locked development tools:
 
 ```bash
 uv sync --frozen --all-groups
 uv run --frozen --no-sync python scripts/build_artifacts.py
+```
+
+Intel macOS builds compile the locked `cryptography` source against Homebrew
+OpenSSL with static linkage so it does not compete with Python's bundled OpenSSL.
+The native workflow configures this automatically and bypasses cached wheels.
+For a local Intel Mac build, install Homebrew `openssl@3` and Rust, then sync with:
+
+```bash
+OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
+  uv sync --frozen --all-groups --no-cache --no-binary-package cryptography
 ```
 
 `packaging/harmony.spec` freezes the existing `harmony_client.__main__` entry point

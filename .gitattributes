@@ -1,0 +1,2 @@
+# Contract provenance hashes the exact bytes of the JSON resources.
+/src/harmony_client/contracts/*.json text eol=lf

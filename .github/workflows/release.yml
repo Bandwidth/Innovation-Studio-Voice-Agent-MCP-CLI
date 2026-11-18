@@ -262,7 +262,16 @@ jobs:
           python-version: "3.13"
 
       - name: Install locked dependencies from PyPI
-        run: uv sync --frozen --all-groups
+        shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
+        run: |
+          if [ "$RELEASE_TARGET" = macos-x86_64 ]; then
+            openssl_prefix=$(brew --prefix openssl@3)
+            OPENSSL_DIR="$openssl_prefix" OPENSSL_STATIC=1 uv sync --frozen --all-groups --no-cache --no-binary-package cryptography
+          else
+            uv sync --frozen --all-groups
+          fi
 
       - name: Build and verify native archive
         env:
