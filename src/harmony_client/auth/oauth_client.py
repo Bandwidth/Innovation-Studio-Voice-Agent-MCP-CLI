@@ -53,10 +53,12 @@ class OAuthClient:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         browser_opener: Callable[[str], bool] = webbrowser.open,
+        browser_ready: Callable[[str, bool], None] | None = None,
     ) -> None:
         self._profile = profile
         self._transport = transport
         self._browser_opener = browser_opener
+        self._browser_ready = browser_ready
 
     async def login(self, *, timeout: float = 180) -> LoginResult:
         """Sign in and validate tokens; close the callback on completion or cancellation."""
@@ -90,7 +92,13 @@ class OAuthClient:
                         nonce=nonce,
                         resource=profile.resource,
                     )
-                    if not await asyncio.to_thread(self._browser_opener, url):
+                    try:
+                        opened = await asyncio.to_thread(self._browser_opener, url)
+                    except Exception:
+                        opened = False
+                    if self._browser_ready is not None:
+                        self._browser_ready(url, opened)
+                    elif not opened:
                         raise ClientError(
                             ErrorCode.AUTHENTICATION_REQUIRED,
                             "Could not open the sign-in browser. Check the default browser and start login again.",
@@ -214,10 +222,7 @@ class OAuthClient:
         scopes: tuple[str, ...],
         nonce: str | None,
     ) -> LoginResult:
-        """Exchange once; the caller holds the session lock and persists rotation.
-
-        The old refresh credential must be marked consumed before this call.
-        """
+        """Exchange once under the session lock, after marking the old refresh token consumed."""
         if not metadata.refresh_supported or not self._profile.client_id:
             raise ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "This session requires another browser sign-in.")
         try:

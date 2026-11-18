@@ -116,11 +116,7 @@ def config_path() -> Path:
 
 
 def load_profile(name: str | None = None, *, path: Path | None = None) -> Profile:
-    """Load a named profile; a missing file uses production defaults.
-
-    File shape: {"default_profile": "production", "profiles": {"local": {...}}}.
-    Unknown profiles and credential fields are rejected.
-    """
+    """Load a named profile with production defaults, rejecting unknown fields and credentials."""
     selected_path = path if path is not None else config_path()
     try:
         text = selected_path.read_text(encoding="utf-8")

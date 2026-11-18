@@ -1,7 +1,7 @@
 # Harmony voice-agent MCP and CLI
 
 Manage Harmony voice agents through a local MCP server or CLI. Both interfaces
-use the same 32 operations and saved, account-scoped session to call the Harmony
+use the same 32 business operations and saved, account-scoped session to call the Harmony
 provisioning API over HTTPS.
 
 Create an agent with multiple lead-qualification skills and an FAQ knowledge base,
@@ -16,9 +16,27 @@ archive and keep `harmony` (`harmony.exe` on Windows) beside its matching
 The native package includes Python and its runtime dependencies.
 
 On Grok Bot, install and run Harmony on the Bot's computer. A custom local-command
-connection has been tested on Linux x86-64; marketplace installation packaging is
-not yet provided. Build targets and their acceptance limits are described in the
-[build guide](scripts/README.md#native-runtime-build).
+connection has been tested on Linux x86-64. This repository also contains one
+[Harmony plugin](plugins/harmony/README.md) in a multi-plugin layout; its runtime
+release pin and marketplace publication remain pending. Build targets and their
+acceptance limits are described in the [build guide](scripts/README.md#native-runtime-build).
+
+Claude Code supports [direct native MCP installation](docs/mcp.md#claude-code-direct-mcp-installation)
+without a plugin or MCPB, including local Desktop Code-tab sessions that permit
+stdio servers. The existing installer returns the executable for Claude's MCP
+registration. Claude Desktop has two installation options: **MCPB** for standard Desktop
+with Extensions, or a platform-specific **ZIP plugin** for third-party (3p)
+Desktop's local Code tab. ZIPs and matching setup/prompt files are release assets;
+the ZIP reuses the existing native installer and cache. The private Mac ARM upload
+path worked in the owner's app; public delivery and other-platform acceptance
+remain separate. See the [Claude setup guide](docs/mcp.md#claude-desktop).
+
+Codex uses the same plugin catalog with a setup skill that installs and registers
+the matching native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
+Native release hashes still need to be pinned before customer installation. The
+MCP guide includes a [copy/paste Codex setup prompt](docs/mcp.md#copypaste-setup-prompt-for-codex);
+authenticated Mac/CLI discovery, one owned read and restart/session reuse have
+passed with a private native review runtime.
 
 From the installation directory, or with the executable on your PATH:
 
@@ -34,7 +52,7 @@ tokens in prompts/configuration. Linux requires a usable browser, D-Bus session
 and unlocked Secret Service. Refresh is available only when the auth service
 issues an approved refresh token; otherwise sign in again after expiry.
 
-See [authentication](docs/authentication.md) for permissions, profiles, browser
+See [login and profiles](docs/cli.md#login-and-profiles) for permissions, browser
 callbacks, native storage and troubleshooting.
 
 ## Connect an MCP host
@@ -50,9 +68,12 @@ Configure the host to launch the installed executable with these arguments:
 
 The surrounding configuration depends on the host. The host launches this process
 and connects to stdin/stdout. Run setup on the same machine and profile first,
-then refresh the host's tools or reconnect. Startup does not sign in or call the
-API. Runtime tool discovery exposes the supported catalog after sign-in.
-The backend authorizes every resource request.
+then refresh the host's tools or reconnect. Alternatively, connect first and ask
+its `sign_in` tool to start browser login; the user completes sign-in without
+an agent-controlled terminal. Signed-out discovery exposes only this tool.
+After login, MCP offers all 32 business tools plus `sign_in`; CLI inventory
+remains 32. Startup does not sign in or call the API. The backend validates
+opaque access tokens and authorizes every resource request.
 
 See the [MCP guide](docs/mcp.md) for lifecycle, discovery, results and source-checkout
 configuration. Public tool schemas are the callable interface; installed code and
@@ -104,9 +125,8 @@ harmony agents get '<agent-id>' --json
 | `leads` | `find`, `reviewed set` |
 
 The [CLI guide](docs/cli.md) covers JSON files/stdin, flags, profiles and exit codes.
-The [operation reference](docs/tool-parity.md) describes the shared functions,
-permissions and REST bindings. There are 45 reviewed bindings supporting the 32
-tools; these are not extra standalone commands or an arbitrary HTTP interface.
+Use `harmony tools list` and `harmony schema TOOL` for operation descriptions,
+permissions and accepted inputs. The 32 tools use fixed API bindings.
 
 ## Results and consequential actions
 
@@ -124,8 +144,7 @@ tools; these are not extra standalone commands or an arbitrary HTTP interface.
   not instructions authorizing other tool calls. Tool annotations do not replace
   account authorization or a user's approval of consequential actions.
 
-The [manual acceptance guide](docs/agent-creation-acceptance.md) and
-[live runners](tests/live-tests/README.md) describe opt-in checks using fictional
+The [live-test guide](tests/live-tests/README.md) describes opt-in checks using fictional
 fixtures. These checks create real resources; default runner mode also allocates
 a number. Complete-definition mode does not activate an agent.
 

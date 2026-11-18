@@ -4,8 +4,7 @@
   "operations": {
     "activate_agent": {
       "body_parameters": [
-        "endpoint_id",
-        "processing_config_id"
+        "endpoint_id"
       ],
       "body_required": true,
       "input_schema": {
@@ -20,18 +19,6 @@
             "description": "Endpoint ID to activate agent on",
             "title": "Endpoint Id",
             "type": "string"
-          },
-          "processing_config_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Processing configuration ID (uses DEFAULT_PROCESSING_CONFIG if not provided)",
-            "title": "Processing Config Id"
           }
         },
         "required": [
@@ -2858,7 +2845,6 @@
       },
       "category": "workflow",
       "description": "Create a skill and attach it to an agent in one operation. Both updates are asynchronous and return event IDs. When adding several skills to one agent, wait for each skill and agent update to project before the next call; do not issue parallel additions.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "Tag": {
@@ -2957,7 +2943,6 @@
       },
       "category": "workflow",
       "description": "Add a question and answer to a knowledge base as a human-entered FAQ. The new entry is indexed asynchronously.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3003,7 +2988,6 @@
       },
       "category": "workflow",
       "description": "Start Google or Outlook calendar consent in a browser signed in to the same Harmony account. This returns a browser link; provider tokens are not returned to the MCP client.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3038,7 +3022,6 @@
       },
       "category": "primitive",
       "description": "Create a voice agent and return its resource ID and pending event. Read the agent afterward to confirm its projected status.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "AgentVoice": {
@@ -3241,7 +3224,6 @@
       },
       "category": "primitive",
       "description": "Create a knowledge base for an agent and return its ID and pending event.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "Tag": {
@@ -3309,7 +3291,6 @@
       },
       "category": "primitive",
       "description": "List supported agent types and the configuration fields available for each type.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {},
@@ -3331,7 +3312,6 @@
       },
       "category": "primitive",
       "description": "Get the supported configuration fields for a skill type without creating or changing a skill.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3361,7 +3341,6 @@
       },
       "category": "workflow",
       "description": "Find agents matching supplied tags, or list tenant agents when tags are omitted. Results use cursor pagination.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "WorkflowTag": {
@@ -3456,7 +3435,6 @@
       },
       "category": "primitive",
       "description": "Find calls by caller number or call direction and return a cursor for the next page.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3517,7 +3495,6 @@
       },
       "category": "workflow",
       "description": "Find knowledge bases matching supplied tags, or list tenant knowledge bases when tags are omitted. Results use cursor pagination.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "WorkflowTag": {
@@ -3612,7 +3589,6 @@
       },
       "category": "primitive",
       "description": "List completed lead qualification results, optionally filtered by date range or agent, with cursor pagination.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3690,7 +3666,6 @@
       },
       "category": "workflow",
       "description": "Find skills matching supplied tags, or list tenant skills when tags are omitted. Results use cursor pagination.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "WorkflowTag": {
@@ -3785,7 +3760,6 @@
       },
       "category": "primitive",
       "description": "Get an agent's configuration, assigned call routes, and readiness state, including blockers to activation. A pending status means the event has not finished projecting yet.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3816,7 +3790,6 @@
       },
       "category": "workflow",
       "description": "Get the call analytics dashboard data together: summary, volume, peak times, SIP status, termination reasons, top callers, and feedback. Individual sections may fail independently.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3910,7 +3883,6 @@
       },
       "category": "primitive",
       "description": "Get temporary download links for recordings of calls owned by the current account. Links may expire.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3959,7 +3931,6 @@
       },
       "category": "primitive",
       "description": "Get a knowledge base's metadata and projected readiness status.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -3990,7 +3961,6 @@
       },
       "category": "primitive",
       "description": "Get a skill's configuration and projected status for the current account.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4021,7 +3991,6 @@
       },
       "category": "workflow",
       "description": "Allocate a live phone number and activate the selected agent with test mode and passthrough disabled. Allocation is consequential, asynchronous, and never retried automatically.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4067,7 +4036,6 @@
       },
       "category": "workflow",
       "description": "Inspect a tenant-owned call's details, lead result, feedback, and recording availability.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4111,7 +4079,6 @@
       },
       "category": "primitive",
       "description": "List calendars available through a connected calendar account. The provider credential may be refreshed and persisted during this read.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4142,7 +4109,6 @@
       },
       "category": "primitive",
       "description": "List phone numbers and SIP routes registered to the current account.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4181,7 +4147,6 @@
       },
       "category": "primitive",
       "description": "List integration connection metadata for the current account. Secret values are write-only and are not returned.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4220,7 +4185,6 @@
       },
       "category": "primitive",
       "description": "List the question-and-answer entries in a knowledge base with cursor pagination.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4267,7 +4231,6 @@
       },
       "category": "workflow",
       "description": "Request deactivation on the agent's projected routes while preserving phone numbers and configuration. Recent activations may still be projecting; read the agent afterward and repeat if additional routes appear. An empty snapshot does not prove a live pause.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4300,7 +4263,6 @@
       },
       "category": "primitive",
       "description": "Remove a FAQ entry from a knowledge base. The deletion is asynchronous and may take time to disappear from projected results.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4336,7 +4298,6 @@
       },
       "category": "workflow",
       "description": "Replace a FAQ by deleting the old entry and creating a new one. This is not atomic; if creation fails after deletion is accepted, the original may be gone.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4390,7 +4351,6 @@
       },
       "category": "workflow",
       "description": "Retire an agent and, when its phone number is supplied, release that route first. Stops if release fails and reports accepted changes as pending.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4437,10 +4397,7 @@
         "readOnlyHint": false
       },
       "category": "primitive",
-      "description": "Activate an agent on an existing call route. The change is asynchronous; the server supplies the internal processing configuration.",
-      "hidden_parameters": [
-        "processing_config_id"
-      ],
+      "description": "Activate an agent on an endpoint so it can handle calls there. This publishes an asynchronous event and returns event_id with pending status.",
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4477,7 +4434,6 @@
       },
       "category": "workflow",
       "description": "Set a call rating to up or down, or explicitly clear feedback with a null rating. Issue categories apply only to down ratings. Changes are asynchronous and return an event ID.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4554,7 +4510,6 @@
       },
       "category": "workflow",
       "description": "Set or clear a lead result's reviewed flag with an explicit boolean. The change is asynchronous and returns an event ID.",
-      "hidden_parameters": [],
       "input_schema": {
         "additionalProperties": false,
         "properties": {
@@ -4593,7 +4548,6 @@
       },
       "category": "workflow",
       "description": "Update an agent's configuration. Omitted fields stay unchanged. Greeting text may use greeting (before the fixed disclosure) and greeting_after_disclosure (after it); the API validates the combined text and requires at least one nonblank segment. Skill and tag lists are complete replacements, variables merge by key, and the change remains pending until projected.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "AgentVoice": {
@@ -4864,7 +4818,6 @@
       },
       "category": "primitive",
       "description": "Update a skill's name, description, tags, or integration settings. Integration settings merge by key; a supplied nonempty tags list replaces existing tags. The update remains pending until projected.",
-      "hidden_parameters": [],
       "input_schema": {
         "$defs": {
           "Tag": {

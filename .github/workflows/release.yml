@@ -3,6 +3,39 @@ name: Build and release native runtime
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Build review artifacts or publish a reviewed native runtime set
+        required: true
+        type: choice
+        default: build
+        options:
+          - build
+          - publish
+      review_run_id:
+        description: Publish only - successful reviewed native build run ID
+        required: false
+        type: string
+      tag:
+        description: Publish only - unused release tag matching vVERSION
+        required: false
+        type: string
+      archive_sha256:
+        description: Publish only - owner-approved Linux archive SHA-256
+        required: false
+        type: string
+      runtime_sha256:
+        description: Publish only - JSON target-to-SHA256 map matching target selection; alternative to archive_sha256
+        required: false
+        type: string
+      include_mcpb:
+        description: Also build or promote the MCPB for the selected native runtimes
+        required: false
+        type: boolean
+        default: false
+      mcpb_sha256:
+        description: Publish only - owner-approved MCPB SHA-256; requires include_mcpb
+        required: false
+        type: string
       version:
         description: Expected pyproject.toml version (no leading v)
         required: true
@@ -18,6 +51,7 @@ on:
           - windows-x86_64
           - linux-x86_64
           - linux-arm64
+          - desktop
           - all
 
 permissions:
@@ -35,6 +69,9 @@ jobs:
     outputs:
       version: ${{ steps.request.outputs.version }}
       matrix: ${{ steps.request.outputs.matrix }}
+      checksums: ${{ steps.request.outputs.checksums }}
+      artifact_pattern: ${{ steps.request.outputs.artifact_pattern }}
+      claude_artifact_pattern: ${{ steps.request.outputs.claude_artifact_pattern }}
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -53,6 +90,14 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           RELEASE_VERSION: ${{ inputs.version }}
           RELEASE_TARGET: ${{ inputs.target }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
+          REVIEW_RUN_ID: ${{ inputs.review_run_id }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
+          RUNTIME_SHA256: ${{ inputs.runtime_sha256 }}
+          INCLUDE_MCPB: ${{ inputs.include_mcpb }}
+          MCPB_SHA256: ${{ inputs.mcpb_sha256 }}
+          SOURCE_COMMIT: ${{ github.sha }}
         run: |
           python - <<'PY'
           import json
@@ -63,7 +108,7 @@ jobs:
           if os.environ["SOURCE_REF"] != "refs/heads/" + os.environ["DEFAULT_BRANCH"]:
               raise SystemExit("Runtime builds must be dispatched from the default branch.")
           sys.path.insert(0, "scripts")
-          from build_artifacts import source_version
+          from build_artifacts import NATIVE_TARGETS, source_version
 
           version = source_version(Path.cwd(), os.environ["RELEASE_VERSION"])
           targets = [
@@ -73,20 +118,63 @@ jobs:
               {"target": "linux-x86_64", "runner": "ubuntu-22.04", "architecture": "x64"},
               {"target": "linux-arm64", "runner": "ubuntu-22.04-arm", "architecture": "arm64"},
           ]
+          if {item["target"] for item in targets} != set(NATIVE_TARGETS):
+              raise SystemExit("The hosted matrix must match the supported native targets.")
           requested = os.environ["RELEASE_TARGET"]
-          selected = targets if requested == "all" else [item for item in targets if item["target"] == requested]
+          selected = [
+              item for item in targets
+              if requested == "all"
+              or (requested == "desktop" and item["target"] != "linux-arm64")
+              or item["target"] == requested
+          ]
           if not selected:
               raise SystemExit("Select a supported native build target.")
+          names = [item["target"] for item in selected]
+          checksums = {}
+          if os.environ["RELEASE_OPERATION"] == "publish":
+              from release_artifacts import validate_request, workflow_checksums
+
+              try:
+                  checksums = workflow_checksums(
+                      os.environ["ARCHIVE_SHA256"], os.environ["RUNTIME_SHA256"], names,
+                  )
+                  for target, digest in checksums.items():
+                      validate_request(
+                          version, target, os.environ["SOURCE_COMMIT"],
+                          os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"], digest,
+                      )
+                  if os.environ.get("INCLUDE_MCPB", "false") == "true":
+                      validate_request(
+                          version, names[0], os.environ["SOURCE_COMMIT"],
+                          os.environ["REVIEW_RUN_ID"], os.environ["RELEASE_TAG"],
+                          os.environ.get("MCPB_SHA256", ""),
+                      )
+                  elif os.environ.get("MCPB_SHA256"):
+                      raise ValueError("mcpb_sha256 requires include_mcpb.")
+              except ValueError as error:
+                  raise SystemExit(str(error)) from None
+          selector = names[0] if len(names) == 1 else "@(" + "|".join(names) + ")"
+          pattern = f"harmony-{version}-{selector}-{os.environ['SOURCE_COMMIT']}"
+          desktop_names = [name for name in names if name != "linux-arm64"]
+          desktop_selector = desktop_names[0] if len(desktop_names) == 1 else "@(" + "|".join(desktop_names) + ")"
+          claude_pattern = f"harmony-{version}-claude-{desktop_selector}-{os.environ['SOURCE_COMMIT']}" if desktop_names else ""
           with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
               output.write(f"version={version}\n")
               output.write("matrix=" + json.dumps({"include": selected}) + "\n")
+              output.write("checksums=" + json.dumps(checksums, separators=(",", ":")) + "\n")
+              output.write(f"artifact_pattern={pattern}\n")
+              output.write(f"claude_artifact_pattern={claude_pattern}\n")
           PY
 
   quality:
+    if: inputs.operation == 'build'
     name: Full locked package checks
     needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -103,11 +191,56 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Sync locked dependencies
-        run: uv sync --frozen --all-groups
+      - name: Get Artifactory credentials
+        uses: Bandwidth/vault-provider-action@v1
+        with:
+          identity-source: repo
+          artifactory-access-token-type: readers
+
+      - name: Configure build registries
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          username = os.environ.get("ARTIFACTORY_ACCESS_TOKEN_USERNAME")
+          token = os.environ.get("ARTIFACTORY_ACCESS_TOKEN")
+          if not username or not token:
+              raise SystemExit("Artifactory reader credentials are required for release builds.")
+          os.umask(0o077)
+          temporary = Path(os.environ["RUNNER_TEMP"])
+          netrc = temporary / "harmony-build.netrc"
+          netrc.write_text(f"machine bandwidth.jfrog.io\nlogin {username}\npassword {token}\n", encoding="utf-8")
+          netrc.chmod(0o600)
+          npmrc = temporary / "harmony-build.npmrc"
+          registry = "https://bandwidth.jfrog.io/artifactory/api/npm/npm/"
+          npmrc.write_text(
+              f"registry={registry}\n@anthropic-ai:registry={registry}\n"
+              "//bandwidth.jfrog.io/artifactory/api/npm/npm/:_authToken=${ARTIFACTORY_ACCESS_TOKEN}\n"
+              "ignore-scripts=true\nfund=false\naudit=false\n",
+              encoding="utf-8",
+          )
+          npmrc.chmod(0o600)
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
+              output.write("UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple\n")
+              output.write(f"NETRC={netrc}\nNPM_CONFIG_USERCONFIG={npmrc}\nNPM_CONFIG_REGISTRY={registry}\n")
+          PY
+
+      - name: Install locked dependencies through Artifactory
+        shell: bash
+        run: |
+          uv export --frozen --all-groups --no-emit-project --output-file "$RUNNER_TEMP/harmony-requirements.txt" --quiet
+          uv venv
+          uv pip sync --no-config --require-hashes --default-index "$UV_DEFAULT_INDEX" "$RUNNER_TEMP/harmony-requirements.txt"
+          uv pip install --no-config --no-deps --default-index "$UV_DEFAULT_INDEX" --editable .
 
       - name: Check source and contracts
         run: |
+          sh -n plugins/harmony/bin/harmony
+          sh -n packaging/mcpb/bin/harmony
+          sh -n packaging/claude/launch.sh
+          sh -n plugins/harmony/bin/install-runtime
           uv run --frozen --no-sync ruff check .
           uv run --frozen --no-sync ruff format --check .
           uv run --frozen --no-sync pyright
@@ -132,7 +265,21 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Remove build registry credentials
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          for name in ("harmony-build.netrc", "harmony-build.npmrc"):
+              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
+          PY
+
+
   native:
+    if: inputs.operation == 'build'
     name: Build ${{ matrix.target }}
     needs: [prepare, quality]
     runs-on: ${{ matrix.runner }}
@@ -140,6 +287,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -157,15 +307,119 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Sync locked dependencies
-        run: uv sync --frozen --all-groups
+      - name: Get Artifactory credentials
+        uses: Bandwidth/vault-provider-action@v1
+        with:
+          identity-source: repo
+          artifactory-access-token-type: readers
+
+      - name: Configure build registries
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          username = os.environ.get("ARTIFACTORY_ACCESS_TOKEN_USERNAME")
+          token = os.environ.get("ARTIFACTORY_ACCESS_TOKEN")
+          if not username or not token:
+              raise SystemExit("Artifactory reader credentials are required for release builds.")
+          os.umask(0o077)
+          temporary = Path(os.environ["RUNNER_TEMP"])
+          netrc = temporary / "harmony-build.netrc"
+          netrc.write_text(f"machine bandwidth.jfrog.io\nlogin {username}\npassword {token}\n", encoding="utf-8")
+          netrc.chmod(0o600)
+          npmrc = temporary / "harmony-build.npmrc"
+          registry = "https://bandwidth.jfrog.io/artifactory/api/npm/npm/"
+          npmrc.write_text(
+              f"registry={registry}\n@anthropic-ai:registry={registry}\n"
+              "//bandwidth.jfrog.io/artifactory/api/npm/npm/:_authToken=${ARTIFACTORY_ACCESS_TOKEN}\n"
+              "ignore-scripts=true\nfund=false\naudit=false\n",
+              encoding="utf-8",
+          )
+          npmrc.chmod(0o600)
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
+              output.write("UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple\n")
+              output.write(f"NETRC={netrc}\nNPM_CONFIG_USERCONFIG={npmrc}\nNPM_CONFIG_REGISTRY={registry}\n")
+          PY
+
+      - name: Install locked dependencies through Artifactory
+        shell: bash
+        run: |
+          uv export --frozen --all-groups --no-emit-project --output-file "$RUNNER_TEMP/harmony-requirements.txt" --quiet
+          uv venv
+          uv pip sync --no-config --require-hashes --default-index "$UV_DEFAULT_INDEX" "$RUNNER_TEMP/harmony-requirements.txt"
+          uv pip install --no-config --no-deps --default-index "$UV_DEFAULT_INDEX" --editable .
 
       - name: Build and verify native archive
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.sha }}
         shell: bash
-        run: uv run --frozen --no-sync python scripts/build_artifacts.py --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" --archive
+        run: uv run --frozen --no-sync python scripts/build_artifacts.py --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" --source-commit "$SOURCE_COMMIT" --archive
+
+      - name: Check configured plugin against the native archive
+        if: matrix.target == 'linux-x86_64'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          runtime_archive="dist/native/harmony-$RELEASE_VERSION-$RELEASE_TARGET.tar.gz"
+          read -r archive_sha archive_name < "$runtime_archive.sha256"
+          uv run --frozen --no-sync python scripts/check_plugin.py \
+            --archive "$runtime_archive" --sha256 "$archive_sha" \
+            --output-dir "$RUNNER_TEMP/harmony-plugin-acceptance"
+
+      - name: Check Codex native setup against the archive
+        if: matrix.target != 'linux-arm64'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+        shell: bash
+        run: |
+          suffix=.tar.gz
+          if [ "$RELEASE_TARGET" = windows-x86_64 ]; then suffix=.zip; fi
+          runtime_archive="dist/native/harmony-$RELEASE_VERSION-$RELEASE_TARGET$suffix"
+          read -r archive_sha archive_name < "$runtime_archive.sha256"
+          uv run --frozen --no-sync python scripts/check_plugin.py --installer \
+            --archive "$runtime_archive" --sha256 "$archive_sha" \
+            --output-dir "$RUNNER_TEMP/harmony-codex-setup-acceptance"
+
+      - name: Build Claude upload ZIP and setup prompt
+        if: matrix.target != 'linux-arm64'
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TARGET: ${{ matrix.target }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        shell: bash
+        run: |
+          suffix=.tar.gz
+          if [ "$RELEASE_TARGET" = windows-x86_64 ]; then suffix=.zip; fi
+          runtime_archive="dist/native/harmony-$RELEASE_VERSION-$RELEASE_TARGET$suffix"
+          read -r archive_sha archive_name < "$runtime_archive.sha256"
+          uv run --frozen --no-sync python scripts/build_artifacts.py \
+            --claude-plugin-assets dist/native --output-dir dist/claude \
+            --version "$RELEASE_VERSION" --target "$RELEASE_TARGET" \
+            --source-commit "$SOURCE_COMMIT" --runtime-sha256 "$RELEASE_TARGET=$archive_sha"
+          uv run --frozen --no-sync python scripts/check_plugin.py --installer \
+            --archive "$runtime_archive" --sha256 "$archive_sha" \
+            --claude-plugin "dist/claude/harmony-$RELEASE_VERSION-claude-$RELEASE_TARGET.zip" \
+            --output-dir "$RUNNER_TEMP/harmony-claude-upload-acceptance"
+
+      - name: Upload Claude plugin review artifacts
+        if: matrix.target != 'linux-arm64'
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-claude-${{ matrix.target }}-${{ github.sha }}
+          path: |
+            dist/claude/*.zip
+            dist/claude/*-setup.md
+            dist/claude/*.sha256
+            dist/claude/*.build.json
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Upload native review artifacts
         uses: actions/upload-artifact@v4
@@ -175,50 +429,307 @@ jobs:
             dist/native/*.tar.gz
             dist/native/*.zip
             dist/native/*.sha256
+            dist/native/*.build.json
           if-no-files-found: error
           retention-days: 7
 
+      - name: Record native verification scope
+        shell: bash
+        run: |
+          echo 'Native archive and offline CLI/MCP checks passed. No distribution signing/notarization is configured; macOS uses ad-hoc signing. Browser login, native credential storage and installed-host acceptance require separate checks on each claimed platform.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove build registry credentials
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          for name in ("harmony-build.netrc", "harmony-build.npmrc"):
+              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
+          PY
+
+
+  mcpb:
+    name: Package selected runtimes as MCPB
+    if: inputs.operation == 'build' && inputs.include_mcpb
+    needs: [prepare, native]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+
+      - name: Set up Node for bundle packaging
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Get Artifactory credentials
+        uses: Bandwidth/vault-provider-action@v1
+        with:
+          identity-source: repo
+          artifactory-access-token-type: readers
+
+      - name: Configure build registries
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          username = os.environ.get("ARTIFACTORY_ACCESS_TOKEN_USERNAME")
+          token = os.environ.get("ARTIFACTORY_ACCESS_TOKEN")
+          if not username or not token:
+              raise SystemExit("Artifactory reader credentials are required for release builds.")
+          os.umask(0o077)
+          temporary = Path(os.environ["RUNNER_TEMP"])
+          netrc = temporary / "harmony-build.netrc"
+          netrc.write_text(f"machine bandwidth.jfrog.io\nlogin {username}\npassword {token}\n", encoding="utf-8")
+          netrc.chmod(0o600)
+          npmrc = temporary / "harmony-build.npmrc"
+          registry = "https://bandwidth.jfrog.io/artifactory/api/npm/npm/"
+          npmrc.write_text(
+              f"registry={registry}\n@anthropic-ai:registry={registry}\n"
+              "//bandwidth.jfrog.io/artifactory/api/npm/npm/:_authToken=${ARTIFACTORY_ACCESS_TOKEN}\n"
+              "ignore-scripts=true\nfund=false\naudit=false\n",
+              encoding="utf-8",
+          )
+          npmrc.chmod(0o600)
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
+              output.write("UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple\n")
+              output.write(f"NETRC={netrc}\nNPM_CONFIG_USERCONFIG={npmrc}\nNPM_CONFIG_REGISTRY={registry}\n")
+          PY
+
+      - name: Download selected native build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ needs.prepare.outputs.artifact_pattern }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mcpb-native
+
+      - name: Package reviewed native inputs as MCPB
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          RUNTIME_MATRIX: ${{ needs.prepare.outputs.matrix }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import pack_mcpb, runtime_assets
+
+          directory = Path(os.environ["RUNNER_TEMP"], "mcpb-native")
+          version = os.environ["RELEASE_VERSION"]
+          checksums = {
+              row["target"]: json.loads(runtime_assets(directory, version, row["target"])[2].read_text())["sha256"]
+              for row in json.loads(os.environ["RUNTIME_MATRIX"])["include"]
+          }
+          archive = pack_mcpb(directory, Path("dist/mcpb"), version, os.environ["SOURCE_COMMIT"], checksums)
+          print(f"Verified MCPB: {archive}")
+          PY
+
+      - name: Upload MCPB review artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
+          path: |
+            dist/mcpb/*.mcpb
+            dist/mcpb/*.sha256
+            dist/mcpb/*.build.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Record bundle verification scope
+        run: echo 'MCPB contains exactly the selected native runtimes and setup instructions. Packing does not prove OS signing, client installation, browser sign-in or public GitHub delivery.' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove build registry credentials
+        if: always()
+        shell: bash
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          for name in ("harmony-build.netrc", "harmony-build.npmrc"):
+              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
+          PY
+
 
   publish:
-    name: Publish tagged GitHub release
-    needs: [prepare, native]
+    name: Promote reviewed native runtimes
+    if: inputs.operation == 'publish'
+    needs: prepare
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_REPOSITORY: ${{ github.repository }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+      SOURCE_COMMIT: ${{ github.sha }}
+      REVIEW_RUN_ID: ${{ inputs.review_run_id }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      RUNTIME_CHECKSUMS: ${{ needs.prepare.outputs.checksums }}
+      MCPB_SHA256: ${{ inputs.mcpb_sha256 }}
     steps:
-      - name: Checkout release source
+      - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           persist-credentials: false
-          fetch-depth: 0
 
-      - name: Check existing release tag
-        env:
-          RELEASE_TAG: v${{ needs.prepare.outputs.version }}
-        shell: bash
-        run: |
-          if git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
-            tag_commit=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
-            if [[ "$tag_commit" != "$GITHUB_SHA" ]]; then
-              echo "::error::The release tag already points to a different source commit. Use a new version."
-              exit 1
-            fi
-          fi
+      - name: Set up Python
+        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
 
-      - name: Download native release assets
+      - name: Download the selected reviewed runtime artifacts
         uses: actions/download-artifact@v4
         with:
-          pattern: harmony-${{ needs.prepare.outputs.version }}-*-${{ github.sha }}
-          path: dist/native
+          pattern: ${{ needs.prepare.outputs.artifact_pattern }}
           merge-multiple: true
+          path: ${{ runner.temp }}/reviewed-runtime
+          run-id: ${{ inputs.review_run_id }}
+          github-token: ${{ github.token }}
 
-      - name: Publish native archives and checksums
+      - name: Download reviewed Claude plugin artifacts
+        if: needs.prepare.outputs.claude_artifact_pattern != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ${{ needs.prepare.outputs.claude_artifact_pattern }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/reviewed-runtime
+          run-id: ${{ inputs.review_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download the reviewed MCPB
+        if: inputs.include_mcpb
+        uses: actions/download-artifact@v4
+        with:
+          name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
+          path: ${{ runner.temp }}/reviewed-runtime
+          run-id: ${{ inputs.review_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate the exact reviewed files
+        id: candidate
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import CLAUDE_TARGETS, claude_assets, main, mcpb_assets, runtime_assets
+
+          directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
+          version = os.environ["RELEASE_VERSION"]
+          checksums = json.loads(os.environ["RUNTIME_CHECKSUMS"])
+          sys.argv = [
+              "release_artifacts.py",
+              "--directory", str(directory),
+              "--version", version,
+              "--source-commit", os.environ["SOURCE_COMMIT"],
+              "--run-id", os.environ["REVIEW_RUN_ID"],
+              "--tag", os.environ["RELEASE_TAG"],
+              "--repository", os.environ["RELEASE_REPOSITORY"],
+              "--default-branch", os.environ["DEFAULT_BRANCH"],
+              "--include-claude-zip",
+          ]
+          for target, digest in checksums.items():
+              sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
+          if os.environ.get("MCPB_SHA256"):
+              sys.argv.extend(["--mcpb-sha256", os.environ["MCPB_SHA256"]])
+          status = main()
+          if status:
+              raise SystemExit(status)
+          assets = [str(path.resolve()) for target in checksums for path in runtime_assets(directory, version, target)]
+          assets.extend(
+              str(path.resolve())
+              for target in checksums if target in CLAUDE_TARGETS
+              for path in claude_assets(directory, version, target)
+          )
+          if os.environ.get("MCPB_SHA256"):
+              assets.extend(str(path.resolve()) for path in mcpb_assets(directory, version))
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
+              output.write("files<<HARMONY_RELEASE_FILES\n" + "\n".join(assets) + "\nHARMONY_RELEASE_FILES\n")
+          raise SystemExit(0)
+          PY
+
+      - name: Create the reviewed release tag
+        shell: bash
+        run: |
+          gh api --method POST "repos/$RELEASE_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$RELEASE_TAG" \
+            -f "sha=$SOURCE_COMMIT" > /dev/null
+
+      - name: Create draft release and upload reviewed assets
+        id: release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ needs.prepare.outputs.version }}
+          tag_name: ${{ inputs.tag }}
           target_commitish: ${{ github.sha }}
           name: Harmony ${{ needs.prepare.outputs.version }}
-          files: dist/native/*
+          draft: true
+          prerelease: false
+          files: ${{ steps.candidate.outputs.files }}
           fail_on_unmatched_files: true
           overwrite_files: false
+
+      - name: Verify uploaded assets and publish
+        env:
+          RELEASE_ID: ${{ steps.release.outputs.id }}
+        shell: bash
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          sys.path.insert(0, "scripts")
+          from release_artifacts import CLAUDE_TARGETS, claude_assets, main, mcpb_assets, runtime_assets
+
+          directory = Path(os.environ["RUNNER_TEMP"], "reviewed-runtime")
+          version = os.environ["RELEASE_VERSION"]
+          checksums = json.loads(os.environ["RUNTIME_CHECKSUMS"])
+          sys.argv = [
+              "release_artifacts.py",
+              "--directory", str(directory),
+              "--version", version,
+              "--source-commit", os.environ["SOURCE_COMMIT"],
+              "--run-id", os.environ["REVIEW_RUN_ID"],
+              "--tag", os.environ["RELEASE_TAG"],
+              "--repository", os.environ["RELEASE_REPOSITORY"],
+              "--default-branch", os.environ["DEFAULT_BRANCH"],
+              "--include-claude-zip",
+          ]
+          for target, digest in checksums.items():
+              sys.argv.extend(["--runtime-sha256", f"{target}={digest}"])
+          if os.environ.get("MCPB_SHA256"):
+              sys.argv.extend(["--mcpb-sha256", os.environ["MCPB_SHA256"]])
+          sys.argv.extend(["--release-id", os.environ["RELEASE_ID"]])
+          raise SystemExit(main())
+          PY

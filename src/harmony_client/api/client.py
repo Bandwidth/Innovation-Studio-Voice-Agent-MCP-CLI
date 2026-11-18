@@ -29,10 +29,7 @@ def _new_event_id() -> UUID:
 
 @dataclass(slots=True)
 class Invocation:
-    """Correlate REST steps while preserving the event ID for the first mutation.
-
-    Prerequisite reads reuse that ID; each additional mutation gets a new UUIDv7.
-    """
+    """Correlate requests, assigning distinct event IDs to successive mutations."""
 
     event_id: UUID = field(default_factory=_new_event_id)
     request_id: str | None = None
@@ -76,7 +73,7 @@ def _request_path(binding: OperationBinding, arguments: Mapping[str, JsonValue])
     for name in binding.path_parameters:
         value = str(arguments[name])
         catch_all = "{" + name + ":path}" in binding.operation.path
-        # Check decoded forms too: the gateway adds another URL-decoding hop.
+        # Reject traversal after repeated URL decoding.
         decoded = value
         for _ in range(len(value) + 1):
             if (

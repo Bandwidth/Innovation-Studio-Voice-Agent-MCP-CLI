@@ -34,10 +34,7 @@ def validate_callback_url(callback_url: str) -> None:
 
 
 class LoopbackReceiver:
-    """Accept one callback matching the registered URL, state, and issuer.
-
-    Invalid callbacks leave the active login attempt intact.
-    """
+    """Accept one matching callback while invalid attempts leave login active."""
 
     def __init__(self, callback_url: str, state: str, issuer: str, *, require_issuer: bool = False) -> None:
         validate_callback_url(callback_url)

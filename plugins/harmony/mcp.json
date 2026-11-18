@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "harmony": {
+      "command": "${CURSOR_PLUGIN_ROOT}/bin/harmony",
+      "args": [
+        "--profile",
+        "production",
+        "mcp",
+        "serve"
+      ]
+    }
+  }
+}

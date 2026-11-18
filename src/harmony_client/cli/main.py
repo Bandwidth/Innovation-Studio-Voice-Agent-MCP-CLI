@@ -4,9 +4,9 @@ import argparse
 import asyncio
 import math
 from collections.abc import Sequence
-from importlib.metadata import version
 from typing import Any
 
+from harmony_client.build_info import runtime_version
 from harmony_client.cli.output import exit_status, progress, render
 from harmony_client.config import Profile, load_profile
 from harmony_client.contracts import load_contracts
@@ -40,7 +40,7 @@ def _build_parser() -> _Parser:
     parser.add_argument(
         "--version",
         action="version",
-        version=f"%(prog)s {version('innovation-studio-voice-agent-mcp-cli')}",
+        version=f"%(prog)s {runtime_version()}",
     )
     commands = parser.add_subparsers(dest="command")
     setup = commands.add_parser("setup", parents=[common], help="Sign in, verify API access, and save the session")

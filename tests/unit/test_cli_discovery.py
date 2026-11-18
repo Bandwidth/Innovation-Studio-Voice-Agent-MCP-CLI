@@ -80,7 +80,7 @@ def test_default_schema_output_is_exportable_json(offline, capsys) -> None:
     output = capsys.readouterr()
     schema = json.loads(output.out)
     assert schema == public_input_schema("create_agent")
-    assert "processing_config_id" not in schema["properties"] and not output.err
+    assert not output.err
 
 
 @pytest.mark.parametrize("name", ["list_agents", "delete_skill", "private\x1btool"])

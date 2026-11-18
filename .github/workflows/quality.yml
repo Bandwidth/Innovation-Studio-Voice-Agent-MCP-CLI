@@ -52,6 +52,13 @@ jobs:
           uv venv --no-config
           uv pip install --no-config --python .venv/bin/python --default-index https://pypi.org/simple --requirements "$RUNNER_TEMP/public-requirements.txt"
 
+      - name: Check launcher syntax
+        run: |
+          sh -n plugins/harmony/bin/harmony
+          sh -n packaging/mcpb/bin/harmony
+          sh -n packaging/claude/launch.sh
+          sh -n plugins/harmony/bin/install-runtime
+
       - name: Lint
         run: .venv/bin/ruff check .
 
@@ -62,7 +69,12 @@ jobs:
         run: .venv/bin/python scripts/check_contract.py
 
       - name: Test dependency-independent build helpers
-        run: .venv/bin/python -m pytest tests/unit/test_runtime_build.py tests/unit/test_runtime_archives.py
+        run: |
+          .venv/bin/python -m pytest \
+            tests/unit/test_runtime_build.py \
+            tests/unit/test_runtime_archives.py \
+            tests/unit/test_release_delivery.py \
+            tests/unit/test_plugin_bootstrap.py
 
       - name: Record check scope
         run: echo 'Public checks exclude auth-dependent tests and full type/package checks; those run in the trusted runtime build.' >> "$GITHUB_STEP_SUMMARY"

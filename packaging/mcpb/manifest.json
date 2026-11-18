@@ -1,0 +1,34 @@
+{
+  "manifest_version": "0.3",
+  "name": "harmony",
+  "display_name": "Harmony",
+  "version": "0.0.0",
+  "description": "Manage Harmony voice agents, skills, FAQs, calls and routing.",
+  "long_description": "After connecting, ask Claude to use sign_in to start browser login; the user completes sign-in and credentials stay in the native OS store. Refresh tools after success. SETUP.md also documents optional CLI login. No tokens belong in chat or MCP configuration.",
+  "author": {
+    "name": "Bandwidth",
+    "email": "harmony@bandwidth.com"
+  },
+  "homepage": "https://harmony.labs.bandwidth.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI"
+  },
+  "privacy_policies": [
+    "https://harmony.labs.bandwidth.com/legal/terms#legal-innovation-studio-services-privacy-policy"
+  ],
+  "server": {
+    "type": "binary",
+    "entry_point": "bin/harmony",
+    "mcp_config": {
+      "command": "${__dirname}/bin/harmony",
+      "args": [
+        "--profile",
+        "production",
+        "mcp",
+        "serve"
+      ]
+    }
+  },
+  "tools_generated": true
+}

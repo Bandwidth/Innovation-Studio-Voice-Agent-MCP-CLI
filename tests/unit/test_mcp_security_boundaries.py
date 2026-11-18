@@ -49,7 +49,7 @@ async def test_routing_identity_and_hidden_fields_are_not_tool_overrides():
             ("tenant_id", "another-account"),
             ("Authorization", "private-marker"),
             ("operation", "delete_agent"),
-            ("processing_config_id", "private-marker"),
+            ("server_only_option", "private-marker"),
         ]:
             result = await MCPTools().call_tool(
                 context, types.CallToolRequestParams(name="get_agent", arguments={"agent_id": AGENT_ID, field: value})

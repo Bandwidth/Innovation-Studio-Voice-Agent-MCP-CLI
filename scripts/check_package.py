@@ -16,6 +16,8 @@ from zipfile import ZipFile
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from build_artifacts import check_public_paths
+
 from harmony_client.contracts.agent_definition import check_agent_definition_schema, validate_agent_definition
 from harmony_client.contracts.validation import validate_bundle
 
@@ -49,37 +51,62 @@ def check_package(directory: Path) -> None:
             != (PROJECT_ROOT / "src/harmony_client/contracts/__init__.py").read_bytes()
         ):
             raise ValueError("Wheel contract loader differs from the current source")
-        if any(name.startswith(("markdown/", ".venv/")) for name in archive.namelist()):
-            raise ValueError("Wheel contains local planning or environment files")
+        check_public_paths(archive.namelist())
 
     prefix = f"{normalized_name}-{version}/"
     with tarfile.open(source, "r:gz") as archive:
         members = set(archive.getnames())
         required = {
             "README.md",
-            "docs/authentication.md",
-            "docs/tool-parity.md",
             "docs/cli.md",
             "docs/mcp.md",
             "docs/agent-definition.md",
+            "src/harmony_client/build_info.py",
             "src/harmony_client/mcp/__init__.py",
             "src/harmony_client/mcp/server.py",
             "src/harmony_client/mcp/tools.py",
+            "src/harmony_client/mcp/auth.py",
+            "src/harmony_client/auth/service.py",
+            "tests/unit/test_mcp_auth.py",
             "src/harmony_client/mcp/instructions.py",
             "tests/live-tests/test_shared_interface.py",
             "tests/live-tests/test_cli_interface.py",
             "tests/live-tests/_agent_creation.py",
             "tests/live-tests/fixtures/complete-agent.json",
             "tests/live-tests/README.md",
+            "tests/live-tests/agent-creation-acceptance.md",
             "pyproject.toml",
             "uv.lock",
             "scripts/check_contract.py",
+            "scripts/check_plugin.py",
+            "scripts/plugin-acceptance.md",
+            "tests/unit/test_plugin_bootstrap.py",
             "scripts/check_package.py",
             "scripts/build_artifacts.py",
+            "scripts/release_artifacts.py",
+            "tests/unit/test_release_delivery.py",
             "tests/unit/test_runtime_archives.py",
             ".github/workflows/quality.yml",
             ".github/workflows/release.yml",
             "packaging/harmony.spec",
+            "packaging/claude/launch.sh",
+            "packaging/claude/launch.ps1",
+            "packaging/claude/SETUP.md",
+            "packaging/mcpb/manifest.json",
+            "packaging/mcpb/SETUP.md",
+            "packaging/mcpb/bin/harmony",
+            ".cursor-plugin/marketplace.json",
+            ".claude-plugin/marketplace.json",
+            "plugins/harmony/.claude-plugin/plugin.json",
+            "plugins/harmony/.cursor-plugin/plugin.json",
+            "plugins/harmony/mcp.json",
+            "plugins/harmony/README.md",
+            "plugins/harmony/bin/harmony",
+            "plugins/harmony/runtime.tsv",
+            "plugins/harmony/.codex-plugin/plugin.json",
+            "plugins/harmony/codex-skills/harmony-setup/SKILL.md",
+            "plugins/harmony/bin/install-runtime",
+            "plugins/harmony/bin/install-runtime.ps1",
             "src/harmony_client/contracts/operations.json",
             "src/harmony_client/contracts/provenance.json",
             "src/harmony_client/contracts/agent-definition.schema.json",
@@ -101,8 +128,7 @@ def check_package(directory: Path) -> None:
             if member is None:
                 raise ValueError("Source archive is missing a definition example")
             validate_agent_definition(json.loads(member.read()))
-        if any(name.startswith((prefix + "markdown/", prefix + ".venv/")) for name in members):
-            raise ValueError("Source archive contains local planning or environment files")
+        check_public_paths(members)
 
     # -I -S prevents imports from the checkout or editable-install startup hooks.
     dependencies = sorted({sysconfig.get_path("purelib"), sysconfig.get_path("platlib")})
@@ -172,8 +198,18 @@ elif mode == "mcp-tools":
     if not instructions or "harmony --profile production setup" not in instructions:
         raise SystemExit("Packaged MCP server is missing selected-profile setup instructions")
     for name, tool in tools.items():
-        if tool.input_schema != public_input_schema(name):
-            raise SystemExit("Packaged MCP schema differs from the bundled contract")
+        expected = public_input_schema(name)
+        if name in {"create_agent", "add_agent_skill"}:
+            if "oneOf" not in expected or {"oneOf", "anyOf", "allOf"} & tool.input_schema.keys():
+                raise SystemExit("Packaged MCP creation schemas must keep strict validation separate from presentation")
+            expected.pop("oneOf")
+            expected["description"] = tool.input_schema.get("description")
+            if not expected["description"]:
+                raise SystemExit("Packaged MCP creation modes need explicit guidance")
+            if name == "add_agent_skill":
+                expected["required"] = ["agent_id"]
+        if tool.input_schema != expected:
+            raise SystemExit("Packaged MCP schema differs from its reviewed contract presentation")
         if tool.output_schema is None or tool.annotations is None:
             raise SystemExit("Packaged MCP tools must declare result schemas and annotations")
     print("Wheel MCP schemas and dispatch load without credentials or API access.")

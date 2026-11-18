@@ -106,7 +106,7 @@ async def surface(
         server = create_server(client.profile, sessions=sessions, api_transport=httpx.MockTransport(account))
         async with Client(server, mode=name.removeprefix("mcp-"), cache=None) as connection:
             catalog = await connection.list_tools()
-            assert len(catalog.tools) == 32
+            assert len(catalog.tools) == 33
 
             async def invoke(operation, supplied):
                 result = await connection.call_tool(operation, supplied)

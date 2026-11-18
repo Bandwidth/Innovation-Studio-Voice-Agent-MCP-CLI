@@ -55,7 +55,7 @@ async def test_patch_preserves_null_lists_and_omission() -> None:
     assert json.loads(requests[0].content) == {"knowledge_base_id": None, "skill_ids": []}
 
 
-async def test_query_values_and_private_hidden_parameter() -> None:
+async def test_query_values_and_activation_body() -> None:
     requests = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -67,11 +67,11 @@ async def test_query_values_and_private_hidden_parameter() -> None:
         await api.execute("list_cdrs", {"limit": 2, "from_number": "+15551234567", "cursor": None})
         result = await api.execute(
             "activate_agent",
-            {"agent_id": AGENT_ID, "endpoint_id": "+15551234567", "processing_config_id": SKILL_ID},
+            {"agent_id": AGENT_ID, "endpoint_id": "+15551234567"},
         )
     assert dict(requests[0].url.params) == {"limit": "2", "from_number": "+15551234567"}
     assert result.status_code == 200
-    assert json.loads(requests[1].content)["processing_config_id"] == SKILL_ID
+    assert json.loads(requests[1].content) == {"endpoint_id": "+15551234567"}
 
 
 @pytest.mark.parametrize("arguments", [{"agent_id": AGENT_ID, "tenant_id": "other"}, {"agent_id": "../secret"}, {}])

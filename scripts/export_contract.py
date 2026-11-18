@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 from copy import deepcopy
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -69,7 +69,7 @@ def build_export(
     reference_python: Path,
     api_prefix: str = "/v1",
 ) -> tuple[bytes, bytes, bytes]:
-    if not re.fullmatch(r"[0-9a-f]{40,64}", source_revision):
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", source_revision):
         raise ValueError("Source revision must be a full Git object ID")
     if not re.fullmatch(r"/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+", api_prefix):
         raise ValueError("Invalid API prefix")
@@ -96,6 +96,9 @@ def build_export(
         raise ValueError("Reference public tool inventory differs from the reviewed 32 names")
     tools = {}
     for spec in PUBLIC_TOOLS:
+        declaration = facade[spec.name]
+        args, kwargs = declaration["args"], declaration["kwargs"]
+        hidden = tuple(kwargs.get("hidden_parameters", ()))
         if spec.operation is not None:
             operation = by_name[spec.operation]
             annotations = {
@@ -105,25 +108,30 @@ def build_export(
                 "openWorldHint": True,
             }
             schema = deepcopy(bindings[spec.operation].input_schema)
-            for hidden in spec.hidden_parameters:
-                if hidden in schema.get("required", []):
-                    raise ValueError("Cannot hide a required API parameter")
-                if hidden not in schema["properties"]:
-                    raise ValueError("A hidden API parameter is missing from the supplied OpenAPI document")
-                del schema["properties"][hidden]
+            for name in hidden:
+                if name in schema.get("required", []):
+                    raise ValueError("Cannot omit a required API parameter")
+                if name not in schema["properties"]:
+                    raise ValueError("An omitted API parameter is missing from the supplied OpenAPI document")
+                del schema["properties"][name]
+            bindings[spec.operation] = replace(
+                bindings[spec.operation],
+                input_schema=schema,
+                query_parameters=tuple(
+                    name for name in bindings[spec.operation].query_parameters if name not in hidden
+                ),
+                body_parameters=tuple(name for name in bindings[spec.operation].body_parameters if name not in hidden),
+            )
         else:
             annotations = workflows[spec.workflow]["annotations"]
             schema = deepcopy(workflows[spec.workflow]["input_schema"])
-        declaration = facade[spec.name]
-        args, kwargs = declaration["args"], declaration["kwargs"]
         reference_metadata = {
             "name": args[0],
-            "description": args[1],
+            "description": by_name[spec.operation].description if hidden and spec.operation else args[1],
             "category": args[2],
             "required_permissions": list(args[3]),
             "operation": kwargs.get("operation"),
             "workflow": kwargs.get("workflow"),
-            "hidden_parameters": list(kwargs.get("hidden_parameters", ())),
             "annotations": annotations,
         }
         if reference_metadata != tool_metadata(spec):

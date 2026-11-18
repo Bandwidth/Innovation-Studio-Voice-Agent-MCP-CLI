@@ -1,4 +1,4 @@
-"""Freeze and verify the shared CLI/MCP executable on its native OS."""
+"""Build native CLI/MCP runtimes and package reviewed Claude adapters."""
 
 import argparse
 import asyncio
@@ -10,15 +10,29 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tarfile
 import tempfile
 import tomllib
+from collections.abc import Iterable, Sequence
+from importlib.metadata import distribution
 from importlib.metadata import version as installed_version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from harmony_client.build_info import stamped_version
+
+NATIVE_TARGETS = ("macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64")
+
+
+def archive_extension(target: str) -> str:
+    if target not in NATIVE_TARGETS:
+        raise ValueError("Select a supported native runtime target.")
+    return ".zip" if target == "windows-x86_64" else ".tar.gz"
 
 
 def target_name(system: str, machine: str) -> str:
@@ -52,6 +66,40 @@ def project_version(root: Path, requested: str | None = None) -> str:
     return version
 
 
+def source_identity(root: Path, requested: str | None = None) -> tuple[str | None, bool | None]:
+    if requested is not None and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", requested) is None:
+        raise ValueError("--source-commit must be a full hexadecimal Git commit ID.")
+    try:
+        head = subprocess.check_output(
+            ["git", "rev-parse", "--verify", "HEAD"], cwd=root, text=True, stderr=subprocess.DEVNULL, timeout=5
+        ).strip()
+    except (OSError, subprocess.SubprocessError):
+        return requested, None
+    if requested is not None and requested != head:
+        raise ValueError("--source-commit does not match the checked-out commit.")
+    try:
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "status", "--porcelain", "--untracked-files=normal"],
+                cwd=root,
+                text=True,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+            ).strip()
+        )
+    except (OSError, subprocess.SubprocessError):
+        dirty = None
+    return head, dirty
+
+
+def read_build_identity(bundle: Path, version: str) -> dict[str, Any]:
+    metadata = json.loads((bundle / "_internal/harmony_client/_build.json").read_text(encoding="utf-8"))
+    if not isinstance(metadata, dict) or metadata.get("version") != version:
+        raise ValueError("Native build identity differs from the expected package version.")
+    stamped_version(metadata)
+    return metadata
+
+
 def clean_environment(directory: Path) -> dict[str, str]:
     environment = {
         "PATH": os.defpath,
@@ -69,13 +117,18 @@ def clean_environment(directory: Path) -> dict[str, str]:
     return environment
 
 
-async def check_stdio(executable: Path, directory: Path, environment: dict[str, str]) -> None:
+async def check_stdio(
+    executable: Path,
+    directory: Path,
+    environment: dict[str, str],
+    *,
+    expected_version: str | None = None,
+    arguments: Sequence[str] | None = None,
+) -> None:
+    selected = arguments if arguments is not None else ("--profile", "production", "mcp", "serve")
     process = await asyncio.create_subprocess_exec(
         str(executable),
-        "--profile",
-        "production",
-        "mcp",
-        "serve",
+        *selected,
         cwd=directory,
         env=environment,
         stdin=asyncio.subprocess.PIPE,
@@ -106,6 +159,8 @@ async def check_stdio(executable: Path, directory: Path, environment: dict[str, 
                 "clientInfo": {"name": "harmony-runtime-check", "version": "1"},
             },
         )
+        if expected_version is not None and initialized.get("serverInfo", {}).get("version") != expected_version:
+            raise ValueError("Frozen MCP build identity differs from CLI/package metadata.")
         if "tools" not in initialized.get("capabilities", {}):
             raise ValueError("Frozen MCP did not advertise its tools capability.")
         process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
@@ -125,15 +180,69 @@ async def check_stdio(executable: Path, directory: Path, environment: dict[str, 
             await process.wait()
 
 
-def check_runtime(bundle: Path, version: str) -> None:
-    forbidden = {".env", ".venv", ".git", ".aws", ".codex", "markdown", "direct_url.json"}
-    unsafe = [
-        str(path.relative_to(bundle)) for path in bundle.rglob("*") if forbidden & set(path.relative_to(bundle).parts)
+def check_public_paths(names: Iterable[str]) -> None:
+    forbidden = {
+        ".env",
+        ".venv",
+        ".mcpb-cache",
+        ".git",
+        ".aws",
+        ".codex",
+        ".agents",
+        ".bandwidth",
+        "AGENTS.md",
+        "markdown",
+        "direct_url.json",
+        "contract-reference.json",
+        "catalog-info.yaml",
+        "catalog-info.yml",
+    }
+    for name in names:
+        parts = PurePosixPath(name.replace("\\", "/")).parts
+        journal = any(parts[i : i + 3] == ("tests", "live-tests", "runs") for i in range(len(parts)))
+        if forbidden.intersection(parts) or journal:
+            raise ValueError(f"Package includes local configuration, journals, or internal metadata: {name}")
+
+
+def runtime_notices(binaries: Sequence[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    python_license = Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"
+    if not python_license.is_file():
+        python_license = Path(sys.base_prefix) / "LICENSE.txt"
+    package = distribution("pyinstaller")
+    copying = next((item for item in package.files or () if str(item).endswith("licenses/COPYING.txt")), None)
+    if copying is None:
+        raise ValueError("The installed PyInstaller distribution is missing COPYING.txt.")
+    notices = [
+        (python_license, "licenses/CPython/LICENSE.txt"),
+        (Path(str(package.locate_file(copying))), "licenses/PyInstaller/COPYING.txt"),
     ]
-    if unsafe:
-        raise ValueError(
-            f"Runtime includes local configuration, environment, or editable-install metadata: {', '.join(unsafe)}"
+    if any(Path(name).name.startswith("libgcc_s") for name, _, _ in binaries):
+        notices.extend(
+            [
+                (Path("/usr/share/doc/libgcc-s1/copyright"), "licenses/libgcc/copyright"),
+                (Path("/usr/share/common-licenses/GPL-3"), "licenses/libgcc/GPL-3"),
+            ]
         )
+    for source, _ in notices:
+        if not source.is_file():
+            raise ValueError(f"Required native runtime notice is unavailable in the build environment: {source}")
+    return [(name, str(source), "DATA") for source, name in notices]
+
+
+def check_runtime_layout(bundle: Path) -> None:
+    check_public_paths(path.relative_to(bundle).as_posix() for path in bundle.rglob("*"))
+    required_notices = ["licenses/CPython/LICENSE.txt", "licenses/PyInstaller/COPYING.txt"]
+    if any((bundle / "_internal").glob("libgcc_s*")):
+        required_notices.extend(["licenses/libgcc/copyright", "licenses/libgcc/GPL-3"])
+    for name in required_notices:
+        notice = bundle / "_internal" / name
+        if not notice.is_file() or not notice.stat().st_size:
+            raise ValueError(f"Runtime is missing its native license material: {name}")
+
+
+def check_runtime(bundle: Path, version: str) -> None:
+    check_runtime_layout(bundle)
+    expected_version = stamped_version(read_build_identity(bundle, version))
     with tempfile.TemporaryDirectory(prefix="harmony runtime check ") as temporary:
         directory = Path(temporary)
         relocated = directory / "relocated runtime"
@@ -156,8 +265,8 @@ def check_runtime(bundle: Path, version: str) -> None:
                 raise ValueError(f"Frozen command failed: {' '.join(arguments)}: {result.stderr.strip()}")
             return result.stdout
 
-        if run("--version").strip() != f"harmony {version}":
-            raise ValueError("Frozen CLI version differs from project metadata.")
+        if run("--version").strip() != f"harmony {expected_version}":
+            raise ValueError("Frozen CLI build identity differs from package metadata.")
         tools = json.loads(run("tools", "list", "--json"))["data"]
         if tools["count"] != 32 or len({tool["name"] for tool in tools["tools"]}) != 32:
             raise ValueError("Frozen CLI must expose exactly 32 operation names.")
@@ -174,20 +283,21 @@ def check_runtime(bundle: Path, version: str) -> None:
                 raise ValueError("Frozen CLI command help is incomplete.")
         if run("mcp", "serve"):
             raise ValueError("Frozen MCP EOF wrote non-protocol stdout.")
-        asyncio.run(check_stdio(executable, directory, environment))
+        asyncio.run(check_stdio(executable, directory, environment, expected_version=expected_version))
 
 
 def archive_runtime(bundle: Path, version: str, target: str) -> Path:
-    if (
-        target not in {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"}
-        or bundle.name != f"harmony-{version}-{target}"
-    ):
+    if target not in NATIVE_TARGETS or bundle.name != f"harmony-{version}-{target}":
         raise ValueError("The runtime directory must match its version and target.")
-    extension = ".zip" if target == "windows-x86_64" else ".tar.gz"
+    extension = archive_extension(target)
     archive = bundle.with_name(bundle.name + extension)
     checksum = archive.with_name(archive.name + ".sha256")
-    if archive.exists() or checksum.exists():
-        raise ValueError("The versioned archive/checksum already exists; choose another output directory.")
+    manifest = bundle.with_name(bundle.name + ".build.json")
+    if archive.exists() or checksum.exists() or manifest.exists():
+        raise ValueError("The versioned archive/checksum/manifest already exists; choose another output directory.")
+    identity = read_build_identity(bundle, version)
+    if identity["target"] != target:
+        raise ValueError("Native build identity differs from the archive target.")
     with tempfile.TemporaryDirectory(prefix="harmony-archive-", dir=bundle.parent) as temporary:
         staging = Path(temporary)
         packed = staging / archive.name
@@ -209,12 +319,29 @@ def archive_runtime(bundle: Path, version: str, target: str) -> Path:
             digest = hashlib.file_digest(source, "sha256").hexdigest()
         staged_checksum = staging / checksum.name
         staged_checksum.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+        staged_manifest = staging / manifest.name
+        staged_manifest.write_text(
+            json.dumps(
+                {
+                    **identity,
+                    "runtime_version": stamped_version(identity),
+                    "archive": archive.name,
+                    "sha256": digest,
+                },
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
         # Hard links publish complete files without replacing an existing version.
-        os.link(packed, archive)
+        published: list[Path] = []
         try:
-            os.link(staged_checksum, checksum)
+            for source, destination in ((packed, archive), (staged_checksum, checksum), (staged_manifest, manifest)):
+                os.link(source, destination)
+                published.append(destination)
         except OSError:
-            archive.unlink()
+            for destination in reversed(published):
+                destination.unlink()
             raise
     return archive
 
@@ -224,6 +351,7 @@ def build_artifacts(
     requested_version: str | None = None,
     *,
     requested_target: str | None = None,
+    source_commit: str | None = None,
     archive: bool = False,
 ) -> Path:
     version = project_version(PROJECT_ROOT, requested_version)
@@ -233,10 +361,17 @@ def build_artifacts(
     destination = output.resolve() / f"harmony-{version}-{target}"
     if destination.exists():
         raise ValueError("The versioned runtime directory already exists; choose another output directory.")
+    commit, dirty = source_identity(PROJECT_ROOT, source_commit)
+    identity = {"version": version, "target": target, "source_commit": commit, "source_dirty": dirty}
+    stamped_version(identity)
     build_directory = PROJECT_ROOT / "build"
     build_directory.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="harmony-freeze-", dir=build_directory) as temporary:
         staging = Path(temporary)
+        stamp = staging / "_build.json"
+        stamp.write_text(json.dumps(identity, indent=2) + "\n", encoding="utf-8")
+        environment = os.environ.copy()
+        environment["HARMONY_BUILD_METADATA"] = str(stamp)
         subprocess.run(
             [
                 sys.executable,
@@ -251,6 +386,7 @@ def build_artifacts(
                 str(PROJECT_ROOT / "packaging/harmony.spec"),
             ],
             cwd=PROJECT_ROOT,
+            env=environment,
             check=True,
         )
         bundle = staging / "dist/harmony"
@@ -266,18 +402,85 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", help="Expected version; must match project metadata")
     parser.add_argument("--output-dir", type=Path, default=PROJECT_ROOT / "dist/native")
+    parser.add_argument("--source-commit", help="Expected full Git commit; CI supplies its checked-out source SHA")
     parser.add_argument(
         "--target",
-        choices=("macos-arm64", "macos-x86_64", "windows-x86_64", "linux-arm64", "linux-x86_64"),
+        choices=NATIVE_TARGETS,
         help="Expected native target",
     )
     parser.add_argument(
         "--archive", action="store_true", help="Also verify a platform archive and write its SHA-256 sidecar"
     )
+    packaging = parser.add_mutually_exclusive_group()
+    packaging.add_argument(
+        "--mcpb-assets", type=Path, help="Pack reviewed native archives instead of running PyInstaller"
+    )
+    packaging.add_argument(
+        "--claude-plugin-assets",
+        type=Path,
+        help="Package a Claude upload ZIP and setup prompt from reviewed native assets",
+    )
+    parser.add_argument(
+        "--runtime-sha256",
+        action="append",
+        default=[],
+        metavar="TARGET=SHA256",
+        help="Reviewed packaging input; repeat per target",
+    )
     args = parser.parse_args()
+    if args.mcpb_assets is not None:
+        if args.target or args.archive or not args.source_commit or not args.runtime_sha256:
+            parser.error("--mcpb-assets requires --source-commit/--runtime-sha256; omit --target/--archive.")
+    elif args.claude_plugin_assets is not None:
+        if args.archive or not args.target or not args.source_commit or len(args.runtime_sha256) != 1:
+            parser.error(
+                "--claude-plugin-assets requires --target/--source-commit and one --runtime-sha256; omit --archive."
+            )
+    elif args.runtime_sha256:
+        parser.error("--runtime-sha256 requires a packaging input directory.")
     try:
-        destination = build_artifacts(args.output_dir, args.version, requested_target=args.target, archive=args.archive)
-    except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, TimeoutError) as error:
+        if args.claude_plugin_assets is not None:
+            from release_artifacts import pack_claude_plugin
+
+            target, separator, digest = args.runtime_sha256[0].partition("=")
+            if not separator or target != args.target:
+                raise ValueError("The Claude runtime checksum must match --target.")
+            destination = pack_claude_plugin(
+                args.claude_plugin_assets,
+                args.output_dir,
+                source_version(PROJECT_ROOT, args.version),
+                args.source_commit,
+                target,
+                digest,
+            )
+            print(f"Verified Claude ZIP and setup prompt: {destination}")
+            return 0
+        if args.mcpb_assets is not None:
+            from release_artifacts import pack_mcpb
+
+            checksums = {}
+            for selected in args.runtime_sha256:
+                target, separator, digest = selected.partition("=")
+                if not separator or target in checksums:
+                    raise ValueError("Supply each MCPB runtime once as TARGET=SHA256.")
+                checksums[target] = digest
+            destination = pack_mcpb(
+                args.mcpb_assets,
+                args.output_dir,
+                source_version(PROJECT_ROOT, args.version),
+                args.source_commit,
+                checksums,
+            )
+            print(f"Verified MCPB: {destination}")
+            return 0
+        destination = build_artifacts(
+            args.output_dir,
+            args.version,
+            requested_target=args.target,
+            source_commit=args.source_commit,
+            archive=args.archive,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError, tarfile.TarError, BadZipFile, TimeoutError) as error:
         parser.exit(1, f"Runtime build failed: {error}\n")
     print(f"Verified runtime: {destination}")
     return 0

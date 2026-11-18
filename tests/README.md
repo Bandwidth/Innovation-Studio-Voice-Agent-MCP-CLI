@@ -23,6 +23,7 @@ for account writes.
 | Domain requests, composed workflows and their recovery paths | Operation/workflow suites, `test_complete_creation.py` |
 | Complete user flows across CLI and MCP | `test_onboarding_acceptance.py` |
 | Installation, wheel/source packaging, frozen runtime artifacts | First-install, runtime-build and runtime-archive suites; `scripts/check_package.py` |
+| Plugin manifest resolution, download/cache failures, concurrency and process behavior | `test_plugin_bootstrap.py`; `scripts/check_plugin.py` checks the real native artifact |
 
 Shared fixtures live in `unit/helpers.py` and `unit/auth_helpers.py`. Do not
 import fixtures from another test module. Keep SDK imports local to shared
@@ -47,3 +48,11 @@ helpers when ordinary HTTP tests do not need them.
 Coverage comparisons help detect lost exercised code; unchanged line/branch
 coverage does not prove that every removed assertion was redundant. Review the
 behavior and assertions as well as the collected case count.
+
+
+Claude ZIP packaging/promotion checks live in `test_runtime_archives.py` and
+`test_release_delivery.py`. They cover per-platform root `.mcp.json`, native pins,
+setup prompt sidecars, source/payload drift and exact reviewed publication. The
+native workflow also runs the existing installer checker through the extracted
+ZIP for cold install, cached restart and stdio. Manual app acceptance uses
+`scripts/plugin-acceptance.md`; a packaging check does not prove browser login.

@@ -40,10 +40,7 @@ class LogoutResult:
 
 
 class SessionManager:
-    """Share a profile's session through serialized OS credential-store transactions.
-
-    Each request rereads credentials to observe other processes' refresh/logout.
-    """
+    """Coordinate session refresh and logout through profile-bound credential transactions."""
 
     def __init__(
         self,
