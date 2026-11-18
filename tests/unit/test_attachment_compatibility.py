@@ -2,7 +2,6 @@
 
 import json
 from collections.abc import Callable
-from dataclasses import replace
 from importlib import import_module
 from typing import Any, cast
 
@@ -144,15 +143,6 @@ async def test_already_attached_skill_is_a_no_op():
     assert [r.method for r in stack.requests] == ["GET", "GET"]
 
 
-@pytest.mark.parametrize("permissions", [set(), {"harmony:read"}, {"harmony:write"}, {"harmony:admin"}])
-async def test_existing_mode_checks_both_permissions_before_any_request(permissions):
-    client, context, sessions = make_context(lambda request: pytest.fail("No HTTP request permitted."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        result = await OPERATION_HANDLERS["add_agent_skill"](context, {"agent_id": AGENT_ID, "skill_id": SKILL_ID})
-    assert not result.ok and result.status_code == 403
-
-
 @pytest.mark.parametrize(
     "case",
     [
@@ -190,8 +180,8 @@ async def test_attachment_failures_are_bounded_and_never_retry_a_write(case):
                 raise httpx.ReadTimeout("private-detail", request=request)
         if case == "poll_forbidden" and len(stack.requests) > 3:
             return httpx.Response(403, json={"detail": "private-detail"})
-        if case == "permission_revoked" and len(stack.requests) == 2:
-            sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
+        if case == "permission_revoked" and request.method == "PATCH":
+            return httpx.Response(403, json={})
 
     stack.before = before
     async with client:
@@ -209,7 +199,7 @@ async def test_attachment_failures_are_bounded_and_never_retry_a_write(case):
         assert result.has_unknown_outcome
     if case == "poll_forbidden":
         assert result.status.value == "partial_failure" and result.event_ids == (OTHER_ID,)
-    if case in {"skill_forbidden", "skill_missing", "wrong_id", "not_ready", "malformed_ids", "permission_revoked"}:
+    if case in {"skill_forbidden", "skill_missing", "wrong_id", "not_ready", "malformed_ids"}:
         assert writes == []
     assert "private-" not in json.dumps(result.as_dict())
 
@@ -263,7 +253,7 @@ def test_cli_existing_skill_flags_reach_the_shared_attachment(monkeypatch, capsy
     assert stack.agent["skill_ids"] == [OTHER_ID, SKILL_ID]
 
 
-async def test_original_skill_creation_still_requires_only_write_permission():
+async def test_original_skill_creation_forwards_to_backend():
     from .helpers import SAMPLE_SKILL_CREATE as ADD_SKILL
 
     requests = []
@@ -273,7 +263,6 @@ async def test_original_skill_creation_still_requires_only_write_permission():
         return httpx.Response(202, json={"skill_id": SKILL_ID, "agent_id": AGENT_ID})
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     async with client:
         result = await OPERATION_HANDLERS["add_agent_skill"](context, ADD_SKILL)
     assert result.ok and [request.method for request in requests] == ["POST"]

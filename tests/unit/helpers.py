@@ -8,11 +8,10 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import httpx
-from labs_auth import Principal
 
 from harmony_client.api.client import ProvisioningClient
 from harmony_client.api.polling import PollPolicy
-from harmony_client.auth.session import UserSession, VerifiedSession
+from harmony_client.auth.session import Principal, Session, UserSession
 from harmony_client.config import Profile
 from harmony_client.operations import OperationContext
 from harmony_client.results import ClientError
@@ -28,11 +27,11 @@ class StubSessions:
         self.token = "offline-test-token"
         self.error: ClientError | None = None
 
-    async def get_session(self, profile: Profile) -> VerifiedSession[object]:
+    async def get_session(self, profile: Profile) -> Session[object]:
         self.calls += 1
         if self.error is not None:
             raise self.error
-        return VerifiedSession(self.profile, self.token, object(), datetime.now(UTC) + timedelta(hours=1))
+        return Session(self.profile, self.token, object(), datetime.now(UTC) + timedelta(hours=1))
 
 
 def make_client(
@@ -48,9 +47,7 @@ class UserSessions:
     def __init__(self, profile: Profile) -> None:
         self.profile = profile
         self.calls = 0
-        self.principal = Principal(
-            subject="user-1", subject_type="user", permissions=frozenset({"harmony:read", "harmony:write"})
-        )
+        self.principal = Principal(subject="user-1")
         self.token = "controlled-user-token"
         self.error: ClientError | None = None
         self.entered: asyncio.Event | None = None
@@ -65,7 +62,7 @@ class UserSessions:
             await self.release.wait()
         if self.error is not None:
             raise self.error
-        return VerifiedSession(profile, self.token, self.principal, datetime.now(UTC) + timedelta(hours=1))
+        return Session(profile, self.token, self.principal, datetime.now(UTC) + timedelta(hours=1))
 
 
 def make_context(

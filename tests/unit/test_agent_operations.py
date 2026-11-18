@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-from dataclasses import replace
 from uuid import UUID
 
 import httpx
@@ -162,44 +161,6 @@ async def test_public_validation_rejects_before_session_or_request(operation, ar
     assert "private-input" not in rendered and "private-internal-config" not in rendered
 
 
-@pytest.mark.parametrize("permissions", [frozenset(), frozenset({"harmony:read"}), frozenset({"harmony:*"})])
-async def test_create_requires_exact_write_permission(permissions) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        pytest.fail("Missing write permission must prevent the request.")
-
-    client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=permissions)
-    invocation = Invocation()
-    async with client:
-        result = await agents.create_agent(context, CREATE, invocation=invocation)
-    assert (
-        result.status_code == 403
-        and result.error is not None
-        and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
-    )
-    assert invocation._mutations == 0 and sessions.calls == 1
-
-
-async def test_permission_check_uses_current_outbound_session() -> None:
-    requests: list[httpx.Request] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        requests.append(request)
-        return httpx.Response(
-            202 if request.method == "POST" else 200, json={"resource_id": AGENT_ID, "event_id": AGENT_EVENT_ID}
-        )
-
-    client, context, sessions = make_context(handler)
-    async with client:
-        assert (await agents.create_agent(context, CREATE)).ok
-        sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
-        sessions.token = "refreshed-read-token"
-        assert (await agents.create_agent(context, CREATE)).status_code == 403
-        assert (await agents.get_agent(context, {"agent_id": AGENT_ID})).ok
-    assert len(requests) == 2 and sessions.calls == 3
-    assert requests[-1].headers["Authorization"] == "Bearer refreshed-read-token"
-
-
 @pytest.mark.parametrize(
     "patch",
     [
@@ -271,7 +232,6 @@ async def test_two_lead_skills_use_backend_create_and_attach_and_keep_both_event
         return httpx.Response(202, json=responses[len(requests) - 1])
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     async with client:
         first = await skills.add_agent_skill(context, ADD_SKILL)
         second = await skills.add_agent_skill(context, {**ADD_SKILL, "skill_name": "Follow-up"})

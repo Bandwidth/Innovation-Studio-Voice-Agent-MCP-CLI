@@ -3,7 +3,6 @@
 import asyncio
 import io
 import json
-from dataclasses import replace
 from importlib import import_module
 from typing import Any, cast
 
@@ -80,17 +79,6 @@ async def test_existing_and_new_skills_preserve_previous_attachments_and_reuse_k
     assert patches[1]["skill_ids"] == [stack.skills[0]["id"], SKILL_ID]
 
 
-@pytest.mark.parametrize("permissions", [{"harmony:read"}, {"harmony:write"}, set()])
-async def test_complete_creation_requires_both_permissions_before_any_request(permissions):
-    stack = Stack()
-    client, context, sessions = make_context(stack)
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        result = await agents.create_agent(context, {"definition": definition()})
-    assert result.status == ResultStatus.FAILED and result.status_code == 403
-    assert not stack.requests and result.configuration_submitted is False
-
-
 async def test_preflight_failure_prevents_all_writes():
     stack = Stack()
     stack.before = lambda r: httpx.Response(200, json={"valid": False}) if r.url.path.endswith("/validate") else None
@@ -139,13 +127,13 @@ async def test_projection_deadline_stops_before_dependent_writes():
     assert next(step for step in result.steps if step.name == "wait_agent").status == ResultStatus.PENDING
 
 
-async def test_revoked_write_permission_is_checked_on_projection_reads():
+async def test_backend_denial_on_projection_read_stops_dependent_writes():
     stack = Stack()
     client, _, sessions = make_context(stack)
 
     def revoke(request):
-        if request.method == "POST" and request.url.path.endswith("/agents"):
-            sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
+        if request.method == "GET" and request.url.path.endswith(AGENT_ID):
+            return httpx.Response(403, json={"detail": "Denied"})
 
     stack.before = revoke
     async with client:
@@ -153,7 +141,7 @@ async def test_revoked_write_permission_is_checked_on_projection_reads():
     assert result.status == ResultStatus.PARTIAL_FAILURE and result.error is not None
     assert result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
     assert len(stack.writes) == 1
-    assert not any(r.method == "GET" and r.url.path.endswith(AGENT_ID) for r in stack.requests)
+    assert any(r.method == "GET" and r.url.path.endswith(AGENT_ID) for r in stack.requests)
 
 
 async def test_overall_deadline_during_write_marks_unknown_and_retains_prior_ids():

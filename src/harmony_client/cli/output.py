@@ -40,7 +40,6 @@ def render(result: OperationResult, *, json_output: bool = False) -> int:
             "authenticated": "Signed in",
             "subject": "User",
             "expires_at": "Expires",
-            "permissions": "Permissions",
             "api_verified": "API access verified",
             "session_removed": "Local session removed",
             "revocation": "Server revocation",

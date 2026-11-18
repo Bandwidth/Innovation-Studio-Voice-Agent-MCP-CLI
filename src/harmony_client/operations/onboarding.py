@@ -7,8 +7,6 @@ from dataclasses import replace
 from typing import cast
 from uuid import UUID
 
-from labs_auth import Principal
-
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.api.errors import client_error_result
 from harmony_client.api.polling import (
@@ -19,7 +17,7 @@ from harmony_client.api.polling import (
     resource_ready,
     wait_for_projection,
 )
-from harmony_client.auth.policy import require_tool_permissions
+from harmony_client.auth.session import Principal
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import effective_agent_type_metadata, validate_agent_definition
 from harmony_client.operations.base import _from_api, _Workflow
@@ -42,11 +40,6 @@ _LIMITATIONS = [
     "Preflight does not reserve resources or prove calendar/provider access.",
     "Agent domain validation and provisioning readiness are checked during submission.",
 ]
-
-
-def _authorize_definition(principal: Principal) -> None:
-    require_tool_permissions(principal, "get_agent")
-    require_tool_permissions(principal, "create_agent")
 
 
 def definition_summary(definition: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
@@ -124,13 +117,10 @@ async def preflight_definition(
             error=error,
         )
 
-    def authorize(principal: Principal) -> None:
-        _authorize_definition(principal)
-
     async def read(name: str, arguments: Mapping[str, JsonValue], *, index: int | None = None):
         if name not in _READ_OPERATIONS or bindings[name]["operation"]["read_only"] is not True:
             raise ClientError(ErrorCode.UNKNOWN_TOOL, "Operation is outside onboarding preflight.")
-        response = await client.execute(name, arguments, invocation, authorize=authorize)
+        response = await client.execute(name, arguments, invocation)
         operation = _from_api(name, response)
         if name == "validate_skill_integration_config" and response.status_code == 422 and index is not None:
             operation = replace(operation, error=_configuration_error(response.data, index))
@@ -161,7 +151,7 @@ async def preflight_definition(
     try:
         definition = validate_agent_definition(document)
         summary = definition_summary(definition)
-        await client.check_session(authorize)
+        await client.check_session()
         agent = cast(dict[str, JsonValue], definition["agent"])
         types = effective_agent_type_metadata(await read("list_agent_types", {}))
         available = types.get("agent_types")
@@ -276,7 +266,6 @@ class _Creation:
             invocation,
             {name: item["operation"]["read_only"] for name, item in bindings.items()},
             allowed_operations=_WRITE_OPERATIONS,
-            authorize=_authorize_definition,
         )
         self.steps: dict[str, OperationStep] = {}
         self.writes: set[str] = set()
@@ -373,7 +362,6 @@ class _Creation:
             matches,
             invocation=self.invocation,
             policy=self.policy,
-            authorize=_authorize_definition,
         )
         status = {
             PollStatus.READY: ResultStatus.COMPLETE,

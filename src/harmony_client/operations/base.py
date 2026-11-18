@@ -1,16 +1,15 @@
-"""Public validation, permission-checked execution, and operation results."""
+"""Public validation, authenticated execution, and operation results."""
 
 import asyncio
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 
 from jsonschema import Draft202012Validator, FormatChecker
-from labs_auth import Principal
 
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.api.errors import client_error_result
-from harmony_client.auth.policy import require_tool_permissions
+from harmony_client.auth.session import Principal
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.validation import WORKFLOW_OPERATIONS
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
@@ -27,7 +26,7 @@ from harmony_client.results import (
 
 
 class OperationContext:
-    """Reuse one provisioning client across validated, permission-checked operations."""
+    """Reuse one provisioning client across validated, authenticated operations."""
 
     def __init__(self, client: ProvisioningClient[Principal]) -> None:
         self._client = client
@@ -115,10 +114,7 @@ class OperationContext:
                 error=error,
             )
 
-        def authorize(principal: Principal) -> None:
-            require_tool_permissions(principal, name)
-
-        response = await self._client.execute(spec.operation, supplied, context, authorize=authorize)
+        response = await self._client.execute(spec.operation, supplied, context)
         return _from_api(name, response)
 
     async def execute_workflow(
@@ -184,7 +180,6 @@ class _Workflow:
         read_only: Mapping[str, bool],
         *,
         allowed_operations: Collection[str] | None = None,
-        authorize: Callable[[Principal], None] | None = None,
     ) -> None:
         self._client = client
         self.name = name
@@ -193,7 +188,6 @@ class _Workflow:
         self._allowed = frozenset(WORKFLOW_OPERATIONS[spec.workflow]) if spec.workflow is not None else frozenset()
         if allowed_operations is not None:
             self._allowed = frozenset(allowed_operations)
-        self._authorize = authorize
         self._mutation = not spec.annotations.read_only_hint
         self._read_only = read_only
         self.steps: list[_WorkflowStep] = []
@@ -202,13 +196,8 @@ class _Workflow:
     def web_url(self) -> str:
         return self._client.profile.web_url
 
-    async def authorize(self) -> None:
-        def check(principal: Principal) -> None:
-            require_tool_permissions(principal, self.name)
-            if self._authorize is not None:
-                self._authorize(principal)
-
-        await self._client.check_session(check)
+    async def check_session(self) -> None:
+        await self._client.check_session()
 
     async def read_steps(self, requests: Sequence[tuple[str, str, Mapping[str, JsonValue]]]) -> list[_WorkflowStep]:
         if any(operation not in self._allowed or not self._read_only[operation] for _, operation, _ in requests):
@@ -227,12 +216,7 @@ class _Workflow:
         if operation not in self._allowed:
             raise ClientError(ErrorCode.UNKNOWN_TOOL, "Operation is outside this workflow's reviewed bindings.")
 
-        def authorize(principal: Principal) -> None:
-            require_tool_permissions(principal, self.name)
-            if self._authorize is not None:
-                self._authorize(principal)
-
-        response = await self._client.execute(operation, arguments, self.invocation, authorize=authorize)
+        response = await self._client.execute(operation, arguments, self.invocation)
         result = _from_api(operation, response)
         body = result.data if isinstance(result.data, dict) else {}
         failed = body.get("ok") is False or body.get("success") is False or body.get("error") or body.get("error_code")

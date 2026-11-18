@@ -93,7 +93,6 @@ async def wait_for_projection[PrincipalT](
     *,
     invocation: Invocation | None = None,
     policy: PollPolicy | None = None,
-    authorize: Callable[[PrincipalT], None] | None = None,
 ) -> PollResult:
     """Poll safe GET reads until the state predicate succeeds or the deadline expires.
 
@@ -121,7 +120,7 @@ async def wait_for_projection[PrincipalT](
         attempts += 1
         try:
             async with asyncio.timeout(remaining):
-                last = await client.execute(operation, supplied, context, authorize=authorize)
+                last = await client.execute(operation, supplied, context)
         except TimeoutError:
             return result(PollStatus.PENDING, "projection_deadline")
         if loop.time() >= deadline:

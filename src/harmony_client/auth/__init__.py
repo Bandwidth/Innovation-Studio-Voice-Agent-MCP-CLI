@@ -1,1 +1,1 @@
-"""Explicit login, secure shared sessions, Labs verification, and permission policy."""
+"""Explicit OIDC login and secure shared opaque-token sessions."""

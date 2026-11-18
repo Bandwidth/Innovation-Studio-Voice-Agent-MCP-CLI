@@ -1,7 +1,6 @@
 """Explicit allocation, projected-route pause, and stop-on-failure retirement."""
 
 import json
-from dataclasses import replace
 from uuid import UUID
 
 import httpx
@@ -38,7 +37,6 @@ async def test_go_live_allocates_and_activates_with_one_request(options) -> None
         return httpx.Response(202, json=RELEASE)
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     async with client:
         result = await agents.go_live_agent(context, {"agent_id": AGENT_ID, **options})
     assert len(requests) == 1 and result.status == ResultStatus.PENDING and result.pending is True
@@ -129,9 +127,9 @@ async def test_retirement_preserves_accepted_release_when_delete_fails(failure) 
     def handler(request: httpx.Request) -> httpx.Response:
         requests.append(request)
         if request.url.path.endswith("/release"):
-            if failure == "permission_changed":
-                sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
             return httpx.Response(202, json=RELEASE)
+        if failure == "permission_changed":
+            return httpx.Response(403, json={})
         if failure == "lost":
             raise httpx.ReadTimeout("Response lost", request=request)
         return httpx.Response(409, json={"detail": "Delete failed"})
@@ -143,9 +141,7 @@ async def test_retirement_preserves_accepted_release_when_delete_fails(failure) 
     assert result.event_ids == ("release-event",) and result.resources["phone_number"] == PHONE
     assert result.outcome_unknown is (failure == "lost")
     assert isinstance(result.data, dict) and result.data["accepted_steps"] == ["release_endpoint"]
-    assert result.data["failed_steps"] == ["delete_agent"] and len(requests) == (
-        1 if failure == "permission_changed" else 2
-    )
+    assert result.data["failed_steps"] == ["delete_agent"] and len(requests) == 2
 
 
 async def test_pause_uses_one_snapshot_and_deactivates_unique_routes_in_order() -> None:
@@ -246,16 +242,6 @@ async def test_pause_stops_and_retains_only_accepted_deactivations(fail_at, kind
     assert result.data["not_attempted_endpoint_ids"] == ([OTHER_PHONE] if fail_at == 2 else [SIP, OTHER_PHONE])
 
 
-@pytest.mark.parametrize("operation", [agents.go_live_agent, agents.pause_agent, agents.retire_agent])
-async def test_missing_permissions_block_the_first_request(operation) -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Missing permissions reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset())
-    invocation = Invocation()
-    async with client:
-        result = await operation(context, {"agent_id": AGENT_ID}, invocation=invocation)
-    assert result.status_code == 403 and invocation._mutations == 0
-
-
 async def test_session_outage_before_send_is_not_uncertain_allocation() -> None:
     client, context, sessions = make_context(lambda request: pytest.fail("Missing session reached HTTP."))
     sessions.error = ClientError(ErrorCode.AUTHENTICATION_UNAVAILABLE, "Session unavailable.")
@@ -280,15 +266,6 @@ async def test_invalid_lifecycle_intent_never_obtains_credentials(operation, arg
     async with client:
         result = await operation(context, arguments)
     assert result.status_code == 422 and sessions.calls == 0
-
-
-@pytest.mark.parametrize("permissions", [{"harmony:read"}, {"harmony:write"}])
-async def test_pause_requires_both_grants_before_reading_the_snapshot(permissions) -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Incomplete grants reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        result = await agents.pause_agent(context, {"agent_id": AGENT_ID})
-    assert result.status_code == 403 and result.pending is False
 
 
 @pytest.mark.parametrize(

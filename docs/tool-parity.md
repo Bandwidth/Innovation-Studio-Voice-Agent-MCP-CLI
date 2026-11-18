@@ -8,6 +8,11 @@ The CLI and MCP adapters share these operations. Offline suites cover request,
 permission and result behavior; each host/native release needs its own live
 acceptance checks.
 
+Both interfaces use the same local verified identity and exact permission
+checks. Authlib handles browser login with PKCE S256; joserfc validates access
+tokens against the configured issuer and API audience. See the
+[authentication guide](authentication.md).
+
 ## Implemented agent and skill operations
 
 Paths below use the default `/v1` prefix; the shared client applies the selected
@@ -81,8 +86,8 @@ The recording request is a read-only, idempotent POST. It requires the existing
 public tool's `harmony:read` permission, does not consume a mutation event ID,
 and is not eligible for the GET-only projection poller. Timeouts are failed reads
 without `outcome_unknown` or automatic retries. The underlying CDR list/recording
-REST routes require an authenticated principal; the local operations retain the
-reference MCP facade's additional exact read-permission check.
+REST routes determine recording access; the local operations forward their
+authorization decisions.
 
 Recording input preserves the supplied call ID order and optional fields. The
 backend applies its default 900-second expiry and `verify: false` when omitted;
@@ -160,9 +165,8 @@ transaction; there is no client rollback or automatic retry.
 
 `OperationContext.execute_workflow` selects only implemented public workflow
 names. Its private execution helper restricts steps to the existing reviewed
-dependency list and rechecks **all of the public tool's permissions on each
-outbound session**, including before pause's initial read. Refresh/revocation
-between steps therefore cannot silently bypass permissions. Validation uses a
+dependency list and obtains the current opaque-token session for every request.
+The backend enforces permissions and resource ownership. Validation uses a
 detached argument snapshot, shared bundled schemas, and workflow-only intent
 checks rather than a second backend validation model.
 
@@ -256,12 +260,10 @@ private REST binding and handles path/query/body serialization. Unknown fields,
 including `processing_config_id`, tenant overrides, arbitrary URLs, and an
 immutable `skill_type` on updates, are rejected at the public boundary.
 
-The reference server checks its request-bound principal before schema
-validation. The standalone package retains its existing validation-before-
-credential-access behavior and checks tool permissions on the actual session
-returned for the outbound request. The optional authorization callback in the
-shared client runs after session acquisition and before sending or consuming a
-mutation event ID. It does not launch login or change backend authorization.
+The reference server checks its request-bound principal before schema validation.
+The standalone package validates public inputs before acquiring credentials and
+forwards opaque access tokens. Permission checks belong to the backend; the
+client does not duplicate the reference server's local authorization layer.
 
 There is no local integration-config merge, skill deduplication by type,
 processing-config lookup, or read/patch substitute for create-and-attach.
@@ -280,7 +282,7 @@ remain a backend rejection rather than triggering a client-side read/merge/write
 | Concern | Hosted reference | Local client |
 | --- | --- | --- |
 | Execution boundary | Private in-process ASGI application with a context-bound principal | Configured HTTPS REST API with the existing verified user session; no application imports |
-| Validation order | Request authentication/permission check before schema validation | Public schema validation before credential access; permissions checked on the actual outbound session |
+| Validation order | Request authentication/permission check before schema validation | Public schema validation before credential access; permissions enforced by the backend |
 | Result envelope | API status/data | `OperationResult` adds completion, pending/unknown outcome, resources, and separate request correlation; successful API data is retained |
 | Error output | Structured API data, with FastAPI validation-list sanitization | Normalized safe auth/error messages; 5xx responses retain known IDs rather than raw details; ambiguous consequential requests are unknown outcomes |
 | Domain validation | `detail.errors` includes field/rule information and explanatory messages | Preserve string `path` and `code` only; FastAPI lists preserve `loc`/`type`; unstructured validation messages are omitted |
@@ -349,7 +351,7 @@ development acceptance work.
 
 ## Verification
 
-Offline tests cover the 32 public operations, their permissions, request bindings,
+Offline tests cover the 32 public operations, backend denials, request bindings,
 workflow order and partial/unknown results. The table below identifies the owning
 suites. Exact counts and historical source-review checkpoints belong to internal
 release records, rather than claims about live authorization or every host.
@@ -369,8 +371,7 @@ release records, rather than claims about live authorization or every host.
 Cancellation propagates to the caller and cancels outstanding read requests.
 Cancelling after an accepted write does not retry or undo it. No aggregate success
 is fabricated on cancellation. A call-ownership read that succeeds before a
-permission change is retained, while follow-up reads are denied on their current
-sessions. A body-reported failed release stops retirement even when HTTP is 200.
+permission change is retained, while follow-up reads retain backend permission denials. A body-reported failed release stops retirement even when HTTP is 200.
 Parallel batches validate every dependency before launching any request and
 cannot contain mutations or another workflow's private reads.
 

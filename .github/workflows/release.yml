@@ -61,7 +61,7 @@ jobs:
           from pathlib import Path
 
           if os.environ["SOURCE_REF"] != "refs/heads/" + os.environ["DEFAULT_BRANCH"]:
-              raise SystemExit("Credentialed builds must be dispatched from the default branch.")
+              raise SystemExit("Runtime builds must be dispatched from the default branch.")
           sys.path.insert(0, "scripts")
           from build_artifacts import source_version
 
@@ -104,16 +104,7 @@ jobs:
           python-version: "3.13"
 
       - name: Sync locked dependencies
-        env:
-          UV_INDEX_PYPI_USERNAME: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
-          UV_INDEX_PYPI_PASSWORD: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN }}
-        shell: bash
-        run: |
-          if [[ -z "$UV_INDEX_PYPI_USERNAME" || -z "$UV_INDEX_PYPI_PASSWORD" ]]; then
-            echo "::error::Configure approved Artifactory reader credentials for trusted builds."
-            exit 1
-          fi
-          uv sync --frozen --all-groups
+        run: uv sync --frozen --all-groups
 
       - name: Check source and contracts
         run: |
@@ -126,9 +117,6 @@ jobs:
         run: uv run --frozen --no-sync pytest
 
       - name: Build wheel and source archive
-        env:
-          UV_INDEX_PYPI_USERNAME: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
-          UV_INDEX_PYPI_PASSWORD: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN }}
         run: uv build
 
       - name: Check built package
@@ -170,9 +158,6 @@ jobs:
           python-version: "3.13"
 
       - name: Sync locked dependencies
-        env:
-          UV_INDEX_PYPI_USERNAME: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN_USERNAME }}
-          UV_INDEX_PYPI_PASSWORD: ${{ secrets.ARTIFACTORY_ACCESS_TOKEN }}
         run: uv sync --frozen --all-groups
 
       - name: Build and verify native archive

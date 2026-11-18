@@ -42,7 +42,6 @@ async def test_add_faq_retains_authored_content_and_returned_ids() -> None:
         return httpx.Response(202, json=CREATED)
 
     client, context, sessions = make_context(handler)
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     async with client:
         result = await knowledge.add_faq(context, FAQ)
     assert len(requests) == 1 and result.ok and result.status == ResultStatus.PENDING and result.pending is True
@@ -133,16 +132,6 @@ async def test_invalid_complete_replacement_prevents_deletion(change) -> None:
     assert result.status_code == 422 and sessions.calls == 0
 
 
-@pytest.mark.parametrize("operation", [knowledge.add_faq, knowledge.replace_faq])
-async def test_faq_mutations_require_write_permission(operation) -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Missing write grant reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:read"}))
-    arguments = {**FAQ, **({"chunk_id": OLD_CHUNK} if operation is knowledge.replace_faq else {})}
-    async with client:
-        result = await operation(context, arguments)
-    assert result.status_code == 403 and not result.outcome_unknown
-
-
 @pytest.mark.parametrize("provider", ["google", "outlook"])
 @pytest.mark.parametrize("origin", ["https://harmony.unit.test", "http://127.0.0.1:3002/"])
 async def test_calendar_returns_configured_browser_link_after_session_check_without_api_calls(provider, origin) -> None:
@@ -150,7 +139,6 @@ async def test_calendar_returns_configured_browser_link_after_session_check_with
     client, context, sessions = make_context(
         lambda request: pytest.fail("Calendar preparation must not call an API."), profile=profile
     )
-    sessions.principal = replace(sessions.principal, permissions=frozenset({"harmony:write"}))
     invocation = Invocation()
     async with client:
         result = await connections.connect_calendar(context, {"provider": provider}, invocation=invocation)
@@ -187,16 +175,6 @@ async def test_calendar_inputs_cannot_override_consent_or_redirect(arguments) ->
         result = await connections.connect_calendar(context, arguments)
     assert result.status_code == 422 and sessions.calls == 0
     assert "private-" not in json.dumps(result.as_dict())
-
-
-@pytest.mark.parametrize("permissions", [set(), {"harmony:read"}])
-async def test_calendar_link_cannot_bypass_write_authorization(permissions) -> None:
-    client, context, sessions = make_context(lambda request: pytest.fail("Calendar preparation reached HTTP."))
-    sessions.principal = replace(sessions.principal, permissions=frozenset(permissions))
-    async with client:
-        result = await connections.connect_calendar(context, {"provider": "google"})
-    assert result.status_code == 403 and not result.ok and not result.event_ids
-    assert isinstance(result.data, dict) and "authorization_url" not in result.data
 
 
 @pytest.mark.parametrize(

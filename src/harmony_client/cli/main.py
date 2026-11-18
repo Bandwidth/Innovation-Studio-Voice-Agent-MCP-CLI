@@ -109,7 +109,7 @@ def _build_parser() -> _Parser:
     validate.add_argument(
         "--online",
         action="store_true",
-        help="Also check permissions, references, and skill configs through read-only APIs",
+        help="Also check references and skill configs through read-only APIs",
     )
     validate.set_defaults(definition_validation=True)
     create = branches[("agents",)].add_parser(

@@ -13,8 +13,7 @@ configuration and phone allocation are separate actions.
 Use the native archive for the machine that runs the MCP process. Extract the
 archive and keep `harmony` (`harmony.exe` on Windows) beside its matching
 `_internal` directory. Verify the download's SHA-256 against the release checksum.
-The native package includes Python and its dependencies; it does not require
-access to the private package registry.
+The native package includes Python and its runtime dependencies.
 
 On Grok Bot, install and run Harmony on the Bot's computer. A custom local-command
 connection has been tested on Linux x86-64; marketplace installation packaging is
@@ -52,8 +51,8 @@ Configure the host to launch the installed executable with these arguments:
 The surrounding configuration depends on the host. The host launches this process
 and connects to stdin/stdout. Run setup on the same machine and profile first,
 then refresh the host's tools or reconnect. Startup does not sign in or call the
-API. Runtime tool discovery is filtered by the current account permissions;
-cached tool visibility does not grant permission.
+API. Runtime tool discovery exposes the supported catalog after sign-in.
+The backend authorizes every resource request.
 
 See the [MCP guide](docs/mcp.md) for lifecycle, discovery, results and source-checkout
 configuration. Public tool schemas are the callable interface; installed code and
@@ -132,11 +131,9 @@ a number. Complete-definition mode does not activate an agent.
 
 ## Development setup
 
-Source development requires Python 3.13, uv and authorized access to the configured
-private dependency registry. Credentials stay outside source. This differs from
-using a native bundle, which needs no registry access.
-The full locked environment includes the internal `labs-auth` dependency;
-source installation is a maintainer path, not the customer installation method.
+Source development requires Python 3.13 and uv. The locked runtime and development
+dependencies are available from public PyPI; registry credentials are not required.
+Native bundles include the runtime and do not require a separate Python installation.
 
 ```bash
 uv sync --frozen --all-groups
@@ -166,8 +163,8 @@ uv run --frozen --no-sync python scripts/check_package.py
 Checks are offline by default; they do not require login or mutate an account.
 The package check validates source/wheel contents and isolated entry points.
 Native builds reuse [scripts/build_artifacts.py](scripts/build_artifacts.py) and
-the [build guide](scripts/README.md). Public CI runs the credential-free subset;
-trusted builds run the full locked checks. See [test ownership](tests/README.md)
+the [build guide](scripts/README.md). PR checks run a focused public dependency
+subset; the manual runtime-build workflow runs the full locked checks. See [test ownership](tests/README.md)
 for focused suites. Generated environments, packages, live journals and internal
 planning notes are gitignored.
 Contract maintenance keeps detailed reference-source records outside the

@@ -82,22 +82,20 @@ async def test_dispatch_preserves_validation_permissions_login_and_uncertain_wri
     profile = Profile(name="unit", api_url="https://provisioning.unit.test")
     sessions = UserSessions(profile)
     requests = []
-    if mode == "permission":
-        from labs_auth import Principal
-
-        sessions.principal = Principal(subject="user-1", subject_type="user", permissions=frozenset({"harmony:read"}))
     if mode == "login":
         sessions.error = ClientError(ErrorCode.AUTHENTICATION_REQUIRED, "Run harmony setup.")
 
     def handler(request):
         requests.append(request)
+        if mode == "permission":
+            return httpx.Response(403, json={"detail": "Denied"})
         raise httpx.ReadTimeout("private-transport-detail", request=request)
 
     result = await OperationCommands(profile, sessions=sessions, api_transport=httpx.MockTransport(handler)).run(
         "create_knowledge_base", {} if mode == "invalid" else {"name": "Sales"}
     )
     assert exit_status(result) == {"invalid": 2, "permission": 4, "login": 3, "uncertain": 7}[mode]
-    assert len(requests) == (1 if mode == "uncertain" else 0)
+    assert len(requests) == (1 if mode in {"uncertain", "permission"} else 0)
     assert result.has_unknown_outcome == (mode == "uncertain")
     if mode == "invalid":
         assert sessions.calls == 0

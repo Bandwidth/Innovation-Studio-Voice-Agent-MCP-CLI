@@ -13,7 +13,6 @@ dependencies = [
     "httpx==0.28.1",
     "jsonschema==4.26.0",
     "keyring==25.7.0",
-    "labs-auth==2.0.0",
     "mcp==2.2.0",
     "pyjwt==2.15.0",
     "uuid-utils==1.0.0",
@@ -63,8 +62,3 @@ typeCheckingMode = "basic"
 testpaths = ["tests/unit"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-
-[[tool.uv.index]]
-name = "pypi"
-url = "https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple"
-default = true

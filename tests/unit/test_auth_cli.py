@@ -10,14 +10,13 @@ import httpx
 import pytest
 from joserfc.jwk import RSAKey
 
-from harmony_client.auth.session import AccessTokenVerifier
 from harmony_client.auth.store import CredentialStore, StoredCredentials
 from harmony_client.cli.commands import AuthCommands
 from harmony_client.cli.output import render
 from harmony_client.config import Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode, OperationResult, ResultStatus
 
-from .auth_helpers import AuthEnvironment, ControlledLogin, MemoryKeyring
+from .auth_helpers import AuthEnvironment, ControlledLogin, MemoryKeyring, SessionFactory
 from .auth_helpers import auth_command_dependencies as dependencies
 
 cli_main = import_module("harmony_client.cli.main")
@@ -30,7 +29,7 @@ def key() -> RSAKey:
 
 
 async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_path: Path) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -42,7 +41,7 @@ async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_pa
         return httpx.Response(200, json={"items": [{"name": "private-agent-record"}], "next_cursor": None})
 
     transport = httpx.MockTransport(handler)
-    first = AuthCommands(env.profile, store=store, verifier=verifier, oauth_client=oauth, api_transport=transport)
+    first = AuthCommands(env.profile, store=store, oauth_client=oauth, api_transport=transport)
     result = await first.run("setup")
     assert (
         result.ok
@@ -52,7 +51,7 @@ async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_pa
     )
     assert "private-agent-record" not in json.dumps(result.as_dict())
     assert store.read(env.profile) is not None
-    second = AuthCommands(env.profile, store=store, verifier=verifier, oauth_client=oauth, api_transport=transport)
+    second = AuthCommands(env.profile, store=store, oauth_client=oauth, api_transport=transport)
     status = await second.run("status")
     assert status.ok and len(requests) == 1 and oauth.logins == 1
     assert (await second.run("status", verify=True)).ok
@@ -72,7 +71,7 @@ async def test_setup_verifies_before_save_and_reuses_session(key: RSAKey, tmp_pa
 async def test_failed_credential_save_revokes_only_new_login_and_preserves_original_error(
     key: RSAKey, tmp_path: Path, command: str, cleanup: str, monkeypatch
 ) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
     previous = StoredCredentials(
         env.access_token(), "old-refresh-token", "user-1", datetime.now(UTC) + timedelta(hours=1), env.profile.scopes
     )
@@ -99,7 +98,6 @@ async def test_failed_credential_save_revokes_only_new_login_and_preserves_origi
     commands = AuthCommands(
         env.profile,
         store=store,
-        verifier=verifier,
         oauth_client=oauth,
         api_transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"items": [], "next_cursor": None})),
     )
@@ -115,42 +113,35 @@ async def test_failed_credential_save_revokes_only_new_login_and_preserves_origi
     )
 
 
-async def test_write_only_principal_cannot_pass_read_verification(key: RSAKey, tmp_path: Path) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
-    oauth.permissions = ["harmony:write"]
+async def test_setup_uses_backend_permission_denial(key: RSAKey, tmp_path: Path) -> None:
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        pytest.fail("A missing read grant must be rejected before the API request.")
+        return httpx.Response(403, json={"detail": "Denied"})
 
-    commands = AuthCommands(
-        env.profile, store=store, verifier=verifier, oauth_client=oauth, api_transport=httpx.MockTransport(handler)
-    )
+    commands = AuthCommands(env.profile, store=store, oauth_client=oauth, api_transport=httpx.MockTransport(handler))
     result = await commands.run("setup")
     assert result.error is not None and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
     assert store.read(env.profile) is None
 
 
-async def test_openid_alone_omits_permission_claims(key: RSAKey, tmp_path: Path) -> None:
+async def test_setup_accepts_opaque_token_without_permission_claims(key: RSAKey, tmp_path: Path) -> None:
     env = AuthEnvironment(key, Profile(name="unit", client_id="public-test-client", scopes=("openid",)))
-    verifier = AccessTokenVerifier(env.profile, fetcher=env.fetch)
-    oauth = ControlledLogin(env, verifier)
+    session_factory = SessionFactory(env.profile)
+    oauth = ControlledLogin(env, session_factory)
     store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path)
 
     def handler(request: httpx.Request) -> httpx.Response:
-        pytest.fail("Missing permission claims must be handled before API access.")
+        return httpx.Response(200, json={"items": [], "next_cursor": None})
 
-    commands = AuthCommands(
-        env.profile, store=store, verifier=verifier, oauth_client=oauth, api_transport=httpx.MockTransport(handler)
-    )
+    commands = AuthCommands(env.profile, store=store, oauth_client=oauth, api_transport=httpx.MockTransport(handler))
     result = await commands.run("setup")
-    assert result.error is not None and result.error.code == ErrorCode.INSUFFICIENT_PERMISSIONS
-    assert "profile" in result.error.message
-    assert isinstance(result.data, dict) and result.data["permissions"] == []
-    assert store.read(env.profile) is None
+    assert result.ok and store.read(env.profile) is not None
+    assert isinstance(result.data, dict) and "permissions" not in result.data
 
 
-async def test_api_rejection_does_not_claim_jwt_is_unverified(key: RSAKey, tmp_path: Path) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
+async def test_api_rejection_preserves_local_session_status(key: RSAKey, tmp_path: Path) -> None:
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
     previous = StoredCredentials(
         env.access_token(), None, "user-1", datetime.now(UTC) + timedelta(hours=1), env.profile.scopes
     )
@@ -158,7 +149,6 @@ async def test_api_rejection_does_not_claim_jwt_is_unverified(key: RSAKey, tmp_p
     commands = AuthCommands(
         env.profile,
         store=store,
-        verifier=verifier,
         oauth_client=oauth,
         api_transport=httpx.MockTransport(lambda request: httpx.Response(401)),
     )
@@ -171,14 +161,13 @@ async def test_api_rejection_does_not_claim_jwt_is_unverified(key: RSAKey, tmp_p
 
 
 async def test_cli_storage_failure_never_reports_session_saved(key: RSAKey, tmp_path: Path) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
     backend = MemoryKeyring()
     backend.fail = True
     failing = CredentialStore(backend=backend, lock_directory=tmp_path)
     commands = AuthCommands(
         env.profile,
         store=failing,
-        verifier=verifier,
         oauth_client=oauth,
         api_transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"items": []})),
     )
@@ -191,7 +180,7 @@ async def test_cli_storage_failure_never_reports_session_saved(key: RSAKey, tmp_
 
 
 def test_cli_setup_status_and_logout_use_shared_session(key: RSAKey, tmp_path: Path, monkeypatch, capsys) -> None:
-    env, verifier, store, oauth = dependencies(key, tmp_path)
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
     requests: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -202,7 +191,6 @@ def test_cli_setup_status_and_logout_use_shared_session(key: RSAKey, tmp_path: P
         return AuthCommands(
             profile,
             store=store,
-            verifier=verifier,
             oauth_client=oauth,
             api_transport=httpx.MockTransport(handler),
             progress=progress,
@@ -310,18 +298,16 @@ def test_readable_output_escapes_terminal_controls(capsys) -> None:
 
 @pytest.mark.parametrize(
     "failure,revocation_fails",
-    [("401", False), ("403", False), ("500", False), ("malformed", False), ("missing_read", False), ("403", True)],
+    [("401", False), ("403", False), ("500", False), ("malformed", False), ("403", True)],
 )
 async def test_new_login_is_cleaned_up_on_probe_failure(
     key: RSAKey, tmp_path: Path, failure, revocation_fails, monkeypatch
 ):
-    env, verifier, store, oauth = dependencies(key, tmp_path)
+    env, session_factory, store, oauth = dependencies(key, tmp_path)
     old = StoredCredentials(
         env.access_token(), "old-refresh", "user-1", datetime.now(UTC) + timedelta(hours=1), env.profile.scopes
     )
     store.write(env.profile, old)
-    if failure == "missing_read":
-        oauth.permissions = ["harmony:write"]
     login = replace(await oauth.login(), refresh_token="new-refresh")
     revoked = []
 
@@ -341,7 +327,6 @@ async def test_new_login_is_cleaned_up_on_probe_failure(
     commands = AuthCommands(
         env.profile,
         store=store,
-        verifier=verifier,
         oauth_client=oauth,
         api_transport=httpx.MockTransport(lambda r: httpx.Response(status, json=body)),
     )
@@ -353,7 +338,6 @@ async def test_new_login_is_cleaned_up_on_probe_failure(
         "403": ErrorCode.INSUFFICIENT_PERMISSIONS,
         "500": ErrorCode.PROVISIONING_ERROR,
         "malformed": ErrorCode.INVALID_RESPONSE,
-        "missing_read": ErrorCode.INSUFFICIENT_PERMISSIONS,
     }
     assert result.error.code == expected[failure]
     assert store.read(env.profile) == old

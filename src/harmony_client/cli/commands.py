@@ -10,8 +10,7 @@ import httpx
 from harmony_client.api.client import Invocation, ProvisioningClient
 from harmony_client.auth.manager import SessionManager, SessionStatus
 from harmony_client.auth.oauth_client import OAuthClient
-from harmony_client.auth.policy import has_tool_permission
-from harmony_client.auth.session import AccessTokenVerifier, UserSession, UserSessionProvider
+from harmony_client.auth.session import UserSession, UserSessionProvider
 from harmony_client.auth.store import CredentialStore
 from harmony_client.config import Profile
 from harmony_client.contracts.agent_definition import (
@@ -170,7 +169,7 @@ class OperationCommands:
 
 
 @dataclass(frozen=True, slots=True)
-class _VerifiedSessionProvider:
+class _LoginSessionProvider:
     session: UserSession = field(repr=False)
 
     async def get_session(self, profile: Profile) -> UserSession:
@@ -187,15 +186,13 @@ class AuthCommands:
         profile: Profile,
         *,
         store: CredentialStore | None = None,
-        verifier: AccessTokenVerifier | None = None,
         oauth_client: OAuthClient | None = None,
         api_transport: httpx.AsyncBaseTransport | None = None,
         progress: Callable[[str], None] = lambda message: None,
     ) -> None:
         self._profile = profile
-        verifier = verifier if verifier is not None else AccessTokenVerifier(profile)
-        self._oauth = oauth_client if oauth_client is not None else OAuthClient(profile, verifier=verifier)
-        self._sessions = SessionManager(profile, store=store, verifier=verifier, oauth_client=self._oauth)
+        self._oauth = oauth_client if oauth_client is not None else OAuthClient(profile)
+        self._sessions = SessionManager(profile, store=store, oauth_client=self._oauth)
         self._transport = api_transport
         self._progress = progress
 
@@ -223,7 +220,6 @@ class AuthCommands:
                 True,
                 session.principal.subject,
                 session.expires_at,
-                tuple(sorted(session.principal.permissions)),
             )
             data.update(status.as_dict())
             if login is not None or verify:
@@ -255,17 +251,7 @@ class AuthCommands:
                 await self._oauth.revoke_unsaved(login.refresh_token)
 
     async def _verify_api(self, session: UserSession) -> ApiResult:
-        if not has_tool_permission(session.principal, "harmony:read"):
-            if not session.principal.permissions and "profile" not in session.principal.scopes:
-                raise ClientError(
-                    ErrorCode.INSUFFICIENT_PERMISSIONS,
-                    "No Harmony permissions were included. Allow the profile OAuth scope on the client, add it to the local profile's scopes, and sign in again.",
-                )
-            raise ClientError(
-                ErrorCode.INSUFFICIENT_PERMISSIONS,
-                "API verification requires the Harmony account permission harmony:read.",
-            )
-        provider = _VerifiedSessionProvider(session)
+        provider = _LoginSessionProvider(session)
         async with ProvisioningClient(self._profile, provider, transport=self._transport) as client:
             return await client.execute("list_agents", {"limit": 1})
 
