@@ -274,11 +274,7 @@ jobs:
           fi
 
       - name: Check Windows launcher streams and cleanup
-        id: windows_launcher_checks
         if: runner.os == 'Windows'
-        continue-on-error: true
-        env:
-          HARMONY_LAUNCH_DIAGNOSTICS_DIR: ${{ runner.temp }}/harmony-windows-launcher
         run: >-
           uv run --frozen --no-sync pytest tests/unit/test_runtime_stdio.py
           tests/unit/test_plugin_bootstrap.py::test_windows_warm_cache_succeeds_in_a_fresh_process -q
@@ -325,7 +321,6 @@ jobs:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TARGET: ${{ matrix.target }}
           SOURCE_COMMIT: ${{ github.sha }}
-          HARMONY_LAUNCH_DIAGNOSTICS_DIR: ${{ runner.temp }}/harmony-windows-launcher
         shell: bash
         run: |
           suffix=.tar.gz
@@ -340,19 +335,6 @@ jobs:
             --archive "$runtime_archive" --sha256 "$archive_sha" \
             --claude-plugin "dist/claude/harmony-$RELEASE_VERSION-claude-$RELEASE_TARGET.zip" \
             --output-dir "$RUNNER_TEMP/harmony-claude-upload-acceptance"
-
-      - name: Upload Windows launcher diagnostics
-        if: always() && runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-launcher-diagnostics-${{ github.sha }}
-          path: ${{ runner.temp }}/harmony-windows-launcher/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Enforce Windows launcher checks
-        if: always() && runner.os == 'Windows' && steps.windows_launcher_checks.outcome == 'failure'
-        run: throw 'Windows launcher checks failed. Inspect the Windows launcher diagnostics artifact and precheck output.'
 
       - name: Upload Claude plugin review artifacts
         if: matrix.target != 'linux-arm64'

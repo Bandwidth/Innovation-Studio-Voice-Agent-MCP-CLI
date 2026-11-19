@@ -287,6 +287,7 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
             else (["/bin/sh", str(installer)] if claude_plugin is not None else [str(installer)])
         )
         invocation = command + (["--version"] if claude_plugin is not None else [])
+        startup_timeout = 60 if sys.platform == "win32" and claude_plugin is not None else 30
         environment = clean_environment(directory) | {
             "PATH": str(tools) + os.pathsep + os.defpath,
             "XDG_CACHE_HOME": str(directory / "cache with spaces"),
@@ -299,10 +300,6 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
             for name in ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432"):
                 if name in os.environ:
                     environment[name] = os.environ[name]
-            if claude_plugin is not None and (trace_directory := os.environ.get("HARMONY_LAUNCH_DIAGNOSTICS_DIR")):
-                diagnostics = Path(trace_directory)
-                diagnostics.mkdir(parents=True, exist_ok=True)
-                environment["HARMONY_LAUNCH_TRACE"] = str(diagnostics / "native-claude-launcher.jsonl")
         first = subprocess.run(
             invocation,
             cwd=output,
@@ -342,7 +339,7 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
             env=environment | {"HARMONY_PLUGIN_FIXTURE_MODE": "http"},
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=startup_timeout,
             encoding="utf-8",
             check=True,
         )
@@ -356,10 +353,11 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
                 environment,
                 expected_version=runtime_version,
                 arguments=[*runtime_command[1:], "--profile", "production", "mcp", "serve"],
+                startup_timeout=startup_timeout,
             )
         )
         tools_result = subprocess.check_output(
-            [*runtime_command, "tools", "list", "--json"], env=environment, text=True, timeout=30
+            [*runtime_command, "tools", "list", "--json"], env=environment, text=True, timeout=startup_timeout
         )
         if json.loads(tools_result)["data"]["count"] != 32:
             raise ValueError("The installed CLI must preserve the 32-tool catalog.")

@@ -105,6 +105,10 @@ def test_runtime_checks_do_not_inherit_profile_python_or_registry_settings(tmp_p
     monkeypatch.setenv("HARMONY_PROFILE", "production")
     environment = build.clean_environment(tmp_path)
     assert environment["HOME"] == environment["USERPROFILE"] == str(tmp_path)
+    assert environment["APPDATA"] == str(tmp_path / "AppData/Roaming")
+    assert environment["LOCALAPPDATA"] == str(tmp_path / "AppData/Local")
+    if sys.platform == "win32":
+        assert Path(environment["APPDATA"]).is_dir() and Path(environment["LOCALAPPDATA"]).is_dir()
     assert all(not name.startswith(("UV_", "PYTHON", "HARMONY_")) for name in environment)
     assert "private-registry-value" not in environment.values()
 

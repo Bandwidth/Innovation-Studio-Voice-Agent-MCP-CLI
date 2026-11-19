@@ -380,14 +380,10 @@ Windows first checks the PowerShell launcher's MCP pipes, argument handling,
 exit status and child-process cleanup. Acceptance failures retain their original
 exception and bounded native stderr; cleanup stops the owned launcher tree
 before removing the temporary runtime cache.
-Windows checks also compare direct Python, minimal .NET and Claude launches with
-both virtualenv and base Python. Startup/exit events, arguments and a synthetic
-stdin handshake are saved in the `windows-launcher-diagnostics-SOURCE_SHA`
-Actions artifact, including when checks fail. Precheck failures allow native
-acceptance to run for comparison, then fail the job before review artifact uploads.
-`HARMONY_LAUNCH_TRACE` enables launcher JSONL events; use it only with offline
-fixtures because it records command arguments. Python startup probes run only
-in test subprocesses, never in frozen-runtime acceptance or normal launches.
+These checks act as an offline MCP client: initialize the server, send an invalid
+tool call that fails before authentication/backend access, ping, and close stdin
+to verify shutdown. The Windows launcher passes stdin/stdout directly to the child
+and drains stderr as raw bytes, preserving the installed MCP client's protocol pipes.
 Names include the project version, target, and source SHA. With `include_mcpb`,
 the Ubuntu packaging job downloads those same-run native triples, uses Node 24
 and the pinned MCPB CLI, and uploads a separate

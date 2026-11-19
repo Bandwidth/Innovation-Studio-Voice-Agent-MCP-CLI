@@ -107,6 +107,7 @@ def clean_environment(directory: Path) -> dict[str, str]:
         "PATH": os.defpath,
         "HOME": str(directory),
         "USERPROFILE": str(directory),
+        "APPDATA": str(directory / "AppData/Roaming"),
         "LOCALAPPDATA": str(directory / "AppData/Local"),
         "XDG_CONFIG_HOME": str(directory / "config"),
         "TMPDIR": str(directory),
@@ -116,6 +117,9 @@ def clean_environment(directory: Path) -> dict[str, str]:
     for name in ("SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "LANG", "LC_ALL"):
         if name in os.environ:
             environment[name] = os.environ[name]
+    if sys.platform == "win32":
+        for name in ("APPDATA", "LOCALAPPDATA"):
+            Path(environment[name]).mkdir(parents=True, exist_ok=True)
     return environment
 
 
@@ -126,6 +130,7 @@ async def check_stdio(
     *,
     expected_version: str | None = None,
     arguments: Sequence[str] | None = None,
+    startup_timeout: float = 30,
 ) -> None:
     selected = arguments if arguments is not None else ("--profile", "production", "mcp", "serve")
     process = await asyncio.create_subprocess_exec(
@@ -154,7 +159,9 @@ async def check_stdio(
             (json.dumps({"jsonrpc": "2.0", "id": identifier, "method": method, "params": params}) + "\n").encode()
         )
         await process.stdin.drain()
-        response = json.loads(await asyncio.wait_for(process.stdout.readline(), 30))
+        response = json.loads(
+            await asyncio.wait_for(process.stdout.readline(), startup_timeout if identifier == 1 else 30)
+        )
         if response.get("id") != identifier or "error" in response:
             raise ValueError("Frozen MCP returned an unexpected protocol response.")
         return response["result"]

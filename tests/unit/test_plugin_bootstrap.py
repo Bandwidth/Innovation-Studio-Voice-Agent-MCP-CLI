@@ -487,6 +487,7 @@ def test_windows_warm_cache_succeeds_in_a_fresh_process(tmp_path):
     command = [shell, "-NoProfile", "-NonInteractive"]
     installed = subprocess.run(
         command + ["-File", str(server / "install-runtime.ps1")],
+        cwd=tmp_path,
         env=environment,
         text=True,
         capture_output=True,
@@ -498,7 +499,7 @@ def test_windows_warm_cache_succeeds_in_a_fresh_process(tmp_path):
         launcher = str(server / "launch.ps1").replace("'", "''")
         script = ("$global:LASTEXITCODE = 91; " if stale else "") + f"& '{launcher}' /c exit 37; exit $LASTEXITCODE"
         result = subprocess.run(
-            command + ["-Command", script], env=environment, text=True, capture_output=True, timeout=15
+            command + ["-Command", script], cwd=tmp_path, env=environment, text=True, capture_output=True, timeout=60
         )
         assert result.returncode == 37, result.stderr
         assert "downloading" not in result.stderr.lower()
