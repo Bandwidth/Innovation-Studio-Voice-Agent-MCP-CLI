@@ -376,6 +376,10 @@ and wheel/source checks before native builds. The selected hosted target uses:
 
 Each target builds the current source and verifies its extracted runtime before
 uploading the archive/checksum/build manifest as a seven-day Actions review artifact.
+Windows first checks the PowerShell launcher's MCP pipes, argument handling,
+exit status and child-process cleanup. Acceptance failures retain their original
+exception and bounded native stderr; cleanup stops the owned launcher tree
+before removing the temporary runtime cache.
 Names include the project version, target, and source SHA. With `include_mcpb`,
 the Ubuntu packaging job downloads those same-run native triples, uses Node 24
 and the pinned MCPB CLI, and uploads a separate

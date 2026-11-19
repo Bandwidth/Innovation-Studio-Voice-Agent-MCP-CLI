@@ -14,6 +14,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import traceback
 from pathlib import Path
 from typing import Any
 from zipfile import BadZipFile, ZipFile
@@ -396,6 +397,17 @@ def main() -> int:
         BadZipFile,
         TimeoutError,
     ) as error:
+        traceback.print_exc()
+        seen: set[int] = set()
+        cause: BaseException | None = error
+        while cause is not None and id(cause) not in seen:
+            seen.add(id(cause))
+            if isinstance(cause, (subprocess.CalledProcessError, subprocess.TimeoutExpired)) and cause.stderr:
+                stderr = (
+                    cause.stderr.decode("utf-8", errors="replace") if isinstance(cause.stderr, bytes) else cause.stderr
+                )
+                print(f"Subprocess stderr: {stderr[-8192:]}", file=sys.stderr)
+            cause = cause.__cause__ or cause.__context__
         parser.exit(1, f"Plugin acceptance failed: {error}\n")
     print(json.dumps(report, indent=2))
     return 0
