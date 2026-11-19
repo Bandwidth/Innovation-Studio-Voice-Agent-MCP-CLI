@@ -84,7 +84,9 @@ def tool_result(result: OperationResult, *, profile: Profile | None = None) -> t
     if result.error is not None:
         summary += " " + (
             login_required_message(profile)
-            if profile is not None and result.error.code == ErrorCode.AUTHENTICATION_REQUIRED
+            if profile is not None
+            and result.error.code == ErrorCode.AUTHENTICATION_REQUIRED
+            and result.operation != "sign_in"
             else result.error.message
         )
     return types.CallToolResult(

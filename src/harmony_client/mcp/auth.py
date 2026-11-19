@@ -1,14 +1,18 @@
-"""Explicit MCP login with one bounded browser attempt per server process."""
+"""Explicit MCP login with one bounded browser or device attempt per server process."""
 
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from math import ceil
+from time import monotonic
 
 import httpx
 from mcp import types
 
+from harmony_client.auth.oauth_client import DeviceAuthorization
 from harmony_client.auth.service import AuthService
-from harmony_client.config import Profile
+from harmony_client.config import DEFAULT_DEVICE_LOGIN_TIMEOUT, DEFAULT_LOGIN_TIMEOUT, Profile
 from harmony_client.results import ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus, ValidationIssue
 
 SIGN_IN_TOOL = types.Tool(
@@ -16,14 +20,23 @@ SIGN_IN_TOOL = types.Tool(
     description=(
         "Sign in to Harmony on this machine. Use only when the user requests sign-in or agrees to it. "
         "No existing session is required. Start with action='start', let the user complete browser login, "
-        "then check action='status' after the returned delay. If the browser did not open, show the returned "
-        "authorization_url for the user to open on this machine. Never ask for passwords, tokens or callback "
+        "then check action='status' after the returned delay. Set method='device' on start for remote or "
+        "sandboxed browsers that cannot reach this machine's localhost. Show verification_uri and user_code "
+        "while awaiting_device_approval; the user enters that code in the browser, never in this tool. "
+        "The default method='browser' uses loopback PKCE. Always show the returned "
+        "authorization_url for the user to open in a browser that can reach this machine's localhost. "
+        "Preparing responses have no URL yet; awaiting_browser responses include authorization_url and expiry. "
+        "For an isolated browser the user can run harmony auth complete in a host terminal. "
+        "Never ask for passwords, tokens or callback "
         "codes. action='cancel' stops this pending login without logging out an existing session. "
-        "After success refresh tool discovery; up to 32 business tools become available in addition to sign_in."
+        "After success refresh tool discovery; all 32 business tools become available in addition to sign_in."
     ),
     input_schema={
         "type": "object",
-        "properties": {"action": {"type": "string", "enum": ["start", "status", "cancel"], "default": "start"}},
+        "properties": {
+            "action": {"type": "string", "enum": ["start", "status", "cancel"], "default": "start"},
+            "method": {"type": "string", "enum": ["browser", "device"], "default": "browser"},
+        },
         "additionalProperties": False,
     },
     annotations=types.ToolAnnotations(
@@ -43,14 +56,28 @@ class MCPSignIn:
     ) -> None:
         self._profile = profile
         self._url: str | None = None
-        self._opened = False
+        self._opened: bool | None = None
+        self._deadline: float | None = None
+        self._expires_at: str | None = None
+        self._method = "browser"
+        self._device: DeviceAuthorization | None = None
         self._task: asyncio.Task[None] | None = None
         self._result: OperationResult | None = None
         self._lock = asyncio.Lock()
-        self._service = service or AuthService(profile, api_transport=api_transport, browser_ready=self.browser_ready)
+        self._service = service or AuthService(
+            profile, api_transport=api_transport, browser_ready=self.browser_ready, device_ready=self.device_ready
+        )
 
     def browser_ready(self, url: str, opened: bool) -> None:
+        if self._url != url:
+            self._deadline = monotonic() + DEFAULT_LOGIN_TIMEOUT
+            self._expires_at = (datetime.now(UTC) + timedelta(seconds=DEFAULT_LOGIN_TIMEOUT)).isoformat()
         self._url, self._opened = url, opened
+
+    def device_ready(self, instructions: DeviceAuthorization) -> None:
+        self._device = instructions
+        self._deadline = monotonic() + instructions.expires_in
+        self._expires_at = (datetime.now(UTC) + timedelta(seconds=instructions.expires_in)).isoformat()
 
     async def run(
         self,
@@ -59,14 +86,20 @@ class MCPSignIn:
         notify: Callable[[], Awaitable[None]] | None = None,
     ) -> OperationResult:
         action = arguments.get("action", "start")
-        if set(arguments) - {"action"} or action not in ("start", "status", "cancel"):
+        method = arguments.get("method", "browser")
+        if (
+            set(arguments) - {"action", "method"}
+            or action not in ("start", "status", "cancel")
+            or method not in ("browser", "device")
+            or ("method" in arguments and action != "start")
+        ):
             return OperationResult(
                 "sign_in",
                 ResultStatus.FAILED,
                 status_code=422,
                 error=ClientError(
                     ErrorCode.INVALID_ARGUMENTS,
-                    "Use only action: start, status or cancel. No credentials or URLs are accepted.",
+                    "Use action: start, status or cancel; start optionally accepts method: browser or device. No credentials or URLs are accepted.",
                     issues=(ValidationIssue((), "sign_in_arguments"),),
                 ),
             )
@@ -78,7 +111,7 @@ class MCPSignIn:
                 )
                 return self._result
             if self._task is not None and not self._task.done():
-                return self._pending()
+                return self._result if self._result is not None else self._pending()
             if action == "status" and self._result is not None and not self._result.ok:
                 return self._result
             current = await self._service.run("status", verify=True)
@@ -90,28 +123,69 @@ class MCPSignIn:
             ):
                 return replace(current, operation="sign_in")
             self._result = None
-            self._url, self._opened = None, False
+            self._url, self._opened = None, None
+            self._deadline, self._expires_at = None, None
+            self._device = None
+            assert isinstance(method, str)
+            self._method = method
             self._task = asyncio.create_task(self._login(notify))
             return self._pending()
 
     def _pending(self) -> OperationResult:
         data: dict[str, JsonValue] = {
             "profile": self._profile.name,
+            "issuer": self._profile.issuer,
+            "client_id": self._profile.client_id,
+            "method": self._method,
+            "phase": "awaiting_browser" if self._url is not None else "preparing",
             "login_in_progress": True,
-            "browser_opened": self._opened,
+            "browser_opened": self._opened if self._url is not None else None,
             "retry_after_seconds": 2,
-            "message": "Let the user finish browser sign-in, then call sign_in with action=status.",
+            "message": (
+                "Open authorization_url in a browser that can reach this machine's localhost. "
+                "The browser launch result does not confirm a visible window. Then call sign_in with action=status."
+                if self._url is not None
+                else "Preparing sign-in. Call sign_in with action=status after retry_after_seconds."
+            ),
         }
+        if self._method == "browser":
+            data["callback_url"] = self._profile.callback_url
+        if self._device is not None:
+            data.update(
+                phase="awaiting_device_approval",
+                verification_uri=self._device.verification_uri,
+                user_code=self._device.user_code,
+                expires_at=self._expires_at,
+                message="Open verification_uri in any browser and enter user_code to approve Harmony sign-in. Then call sign_in with action=status.",
+            )
+            if self._device.verification_uri_complete is not None:
+                data["verification_uri_complete"] = self._device.verification_uri_complete
         if self._url is not None:
             data["authorization_url"] = self._url
+        if self._deadline is not None:
+            data["expires_at"] = self._expires_at
+            data["expires_in_seconds"] = max(0, ceil(self._deadline - monotonic()))
         return OperationResult("sign_in", ResultStatus.PENDING, data=data)
 
     async def _login(self, notify: Callable[[], Awaitable[None]] | None) -> None:
         try:
-            async with asyncio.timeout(240):
-                self._result = replace(await self._service.run("setup", timeout=180), operation="sign_in")
+            timeout = DEFAULT_DEVICE_LOGIN_TIMEOUT if self._method == "device" else DEFAULT_LOGIN_TIMEOUT
+            async with asyncio.timeout(timeout + 120):
+                self._result = replace(
+                    await self._service.run("setup", timeout=timeout, method=self._method), operation="sign_in"
+                )
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            self._result = OperationResult(
+                "sign_in",
+                ResultStatus.FAILED,
+                data={"profile": self._profile.name, "login_in_progress": False, "expires_in_seconds": 0},
+                error=ClientError(
+                    ErrorCode.AUTHENTICATION_REQUIRED,
+                    "Sign-in timed out. Start sign_in again and use the new sign-in instructions.",
+                ),
+            )
         except Exception:
             self._result = OperationResult(
                 "sign_in",
@@ -123,6 +197,7 @@ class MCPSignIn:
             )
         finally:
             self._url = None
+            self._device = None
         if notify is not None:
             try:
                 await asyncio.wait_for(notify(), timeout=2)
@@ -135,3 +210,6 @@ class MCPSignIn:
             await asyncio.gather(self._task, return_exceptions=True)
             self._task = None
         self._url = None
+        self._device = None
+        self._opened = None
+        self._deadline, self._expires_at = None, None

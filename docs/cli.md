@@ -15,19 +15,23 @@ harmony --profile local setup
 
 Setup opens the browser and saves the session after API verification. The
 distributed application includes its public OAuth registration; users do not
-register a client, mint API keys or copy tokens. Sign-in uses authorization code
-with S256 PKCE and the registered `http://127.0.0.1:8765/callback` redirect. A
-browser must be available on the machine running Harmony, and the callback port
-must be free.
+register a client, mint API keys or copy tokens. Default browser sign-in uses
+authorization code with S256 PKCE and the registered
+`http://127.0.0.1:8765/callback` redirect. That mode needs a free callback port
+and a browser that can reach the host, or manual callback completion below.
+Use `--device-code` when the browser cannot reach the host's localhost.
 
 | Command | Behavior |
 | --- | --- |
 | `harmony setup` or `harmony auth login` | Browser sign-in, OIDC ID-token validation, API verification and secure session storage |
+| `harmony setup --device-code` or `harmony auth login --device-code` | Sign in from any browser using a user code, without a localhost callback |
 | `harmony auth status` | Check the local session, refreshing when needed, without opening a browser |
 | `harmony auth status --verify` | Also verify current API read access |
+| `harmony auth complete` | Privately relay a browser redirect into an existing login on this host |
 | `harmony auth logout` | Remove the local session and attempt refresh-token revocation when one is stored |
 
-Setup/login accept `--timeout SECONDS` (default 180). Setup requires the account's
+Setup/login accept `--timeout SECONDS` (default 600 for browser, 900 for device).
+Device login also stops when the server-issued code expires. Setup requires the account's
 `harmony:read` permission for API verification. Writes require `harmony:write`;
 some composed operations require both. These are account permission claims, not
 OAuth scopes. Repeating login does not add missing account permissions.
@@ -45,6 +49,59 @@ API read; `null` means no API check was performed. An empty agent list is valid.
 Status does not report permissions extracted from access tokens.
 No account resources are created by setup. The session is saved only after
 verification succeeds; secure-storage failure never falls back to a file.
+
+Setup/login print the authorization link to stderr before trying to open a browser.
+The launch result cannot confirm that a visible window appeared. Open the printed
+link manually if necessary; the default client browser window is ten minutes.
+`--timeout SECONDS` can change the CLI wait; auth-service expiration still applies.
+
+### Device sign-in for remote or sandboxed browsers
+
+Run this on the machine that will run the MCP server:
+
+```bash
+harmony --profile production auth login --device-code
+```
+
+The command prints a verification link and user code to stderr. Open the link
+in any browser or on another device, enter the code and complete sign-in and
+MFA. Leave the command running; it polls privately and verifies Harmony API
+access before saving the shared CLI/MCP session. No browser auto-launch or
+localhost listener is used. For MCP-only sign-in use
+`{"action":"start","method":"device"}` with the `sign_in` tool instead.
+
+Only the verification link and user code are shown. The private device code,
+access token and refresh token never appear in CLI results or MCP inputs/results.
+Polling honors the server interval and increases its delay on `slow_down` and
+network timeouts. Expiration, denial or cancellation requires a new attempt;
+browser sign-in remains the default and never switches flows during MFA.
+
+### Manual browser callback completion
+
+If the browser cannot reach `127.0.0.1:8765` on the MCP host, keep the original
+CLI login or MCP `sign_in` attempt running. After completing browser consent,
+copy the full final `http://127.0.0.1:8765/callback?...` address, even if the browser
+shows connection refused. In a separate user-operated terminal on the MCP host:
+
+```bash
+harmony --profile production auth complete
+```
+
+Use the same profile and executable installation as the pending attempt. Paste
+the final redirect only at the hidden-input prompt; never put it in a command
+argument, shell history, Grok chat, or MCP tool input. The command sends it only
+to the profile's exact registered loopback address with proxies and redirects
+disabled. The listener still validates state and issuer, and the original flow
+performs the one-time PKCE exchange. A delivered callback is not a completed
+login: check the original command or MCP `sign_in` status for the final result.
+An expired or cancelled attempt requires a fresh link and new browser consent.
+
+Pending MCP status includes the configured issuer, public client ID and callback
+address for checking the selected environment. After login, `auth status` reports
+the validated ID-token subject. The auth service and browser account session
+choose the account and 2FA destination; the client does not select an email or
+infer tenant permissions from the access token. Confirm the intended browser
+account before approving consent if an unfamiliar account appears.
 
 Credentials use macOS Keychain, Windows Credential Manager or Linux Secret
 Service. Linux needs a working user D-Bus session and unlocked Secret Service.

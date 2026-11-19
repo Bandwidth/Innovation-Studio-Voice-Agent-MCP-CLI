@@ -253,7 +253,12 @@ def test_help_and_version_do_not_load_credentials(argv, monkeypatch, capsys) -> 
 
 @pytest.mark.parametrize(
     "argv",
-    [["auth", "login", "--token", "private-token"], ["setup", "--timeout", "nan"], ["auth", "unknown-private-command"]],
+    [
+        ["auth", "login", "--token", "private-token"],
+        ["setup", "--timeout", "nan"],
+        ["auth", "unknown-private-command"],
+        ["auth", "complete", "http://127.0.0.1:8765/callback?code=private-token"],
+    ],
 )
 def test_usage_errors_do_not_echo_inputs(argv, capsys) -> None:
     with pytest.raises(SystemExit) as result:
@@ -346,3 +351,77 @@ async def test_new_login_is_cleaned_up_on_probe_failure(
     assert all(
         marker not in json.dumps(result.as_dict()) for marker in ("private-response", "private-revocation-detail")
     )
+
+
+def test_manual_completion_reads_hidden_input_and_never_echoes_it(monkeypatch, capsys):
+    callback = "http://127.0.0.1:8765/callback?state=private-state&code=private-code"
+    received = []
+
+    class Auth:
+        def __init__(self, profile, **kwargs):
+            pass
+
+        async def complete_login(self, redirect_url):
+            received.append(redirect_url)
+            return OperationResult("auth complete", ResultStatus.COMPLETE, data={"callback_received": True})
+
+    monkeypatch.setattr(cli_main, "load_profile", lambda name: Profile())
+    monkeypatch.setattr(cli_commands, "AuthCommands", Auth)
+    monkeypatch.setattr(cli_main.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(cli_main.getpass, "getpass", lambda prompt: callback)
+    assert cli_main.main(["auth", "complete", "--json"]) == 0
+    assert received == [callback]
+    output = capsys.readouterr()
+    assert "private-" not in output.out + output.err
+    assert json.loads(output.out)["data"]["callback_received"] is True
+
+
+def test_manual_completion_refuses_echoing_input(monkeypatch):
+    import getpass
+    import warnings
+
+    def unavailable(prompt):
+        warnings.warn("Echo would be enabled", getpass.GetPassWarning, stacklevel=2)
+        pytest.fail("Must not read a callback with echo enabled.")
+
+    monkeypatch.setattr(cli_main.getpass, "getpass", unavailable)
+    with pytest.raises(ClientError) as error:
+        cli_main._callback_input()
+    assert error.value.code == ErrorCode.INVALID_ARGUMENTS
+
+
+async def test_cli_sign_in_prints_link_even_when_auto_open_was_not_visible(key, tmp_path):
+    env, _, store, oauth = dependencies(key, tmp_path)
+    messages = []
+    service = AuthCommands(env.profile, store=store, oauth_client=oauth, progress=messages.append)
+    url = env.profile.issuer + "/oauth2/authorize?state=public-state"
+    service._report_browser(url, False)
+    service._report_browser(url, True)
+    assert url in messages
+    assert any(env.profile.issuer in message for message in messages)
+
+
+@pytest.mark.parametrize("command", [["setup"], ["auth", "login"]])
+@pytest.mark.parametrize("timeout", [None, "1200"])
+def test_cli_selects_device_login_without_changing_default_browser_mode(monkeypatch, command, timeout, capsys):
+    calls = []
+
+    class Auth:
+        def __init__(self, profile, **kwargs):
+            pass
+
+        async def run(self, operation, **kwargs):
+            calls.append((operation, kwargs))
+            return OperationResult(operation, ResultStatus.COMPLETE, data={"session_saved": True})
+
+    monkeypatch.setattr(cli_main, "load_profile", lambda name: Profile())
+    monkeypatch.setattr(cli_commands, "AuthCommands", Auth)
+    args = [*command, "--device-code", "--json"]
+    if timeout is not None:
+        args += ["--timeout", timeout]
+    assert cli_main.main(args) == 0
+    assert calls[-1][1]["method"] == "device"
+    assert calls[-1][1]["timeout"] == (None if timeout is None else 1200)
+    assert cli_main.main([*command, "--json"]) == 0
+    assert calls[-1][1]["method"] == "browser"
+    assert "private-" not in capsys.readouterr().out

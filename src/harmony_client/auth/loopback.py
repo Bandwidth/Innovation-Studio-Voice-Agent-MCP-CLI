@@ -8,6 +8,9 @@ from types import TracebackType
 from typing import Self
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
+
+from harmony_client.config import DEFAULT_LOGIN_TIMEOUT
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode
 
 
@@ -31,6 +34,39 @@ def validate_callback_url(callback_url: str) -> None:
         or parsed.password is not None
     ):
         raise ConfigurationError("Browser login requires a registered HTTP loopback callback with an explicit port.")
+
+
+async def relay_callback(callback_url: str, redirect_url: str) -> None:
+    """Relay a user-pasted redirect only to the registered local listener, which validates state."""
+    validate_callback_url(callback_url)
+    try:
+        expected, supplied = urlsplit(callback_url), urlsplit(redirect_url)
+        if (
+            not redirect_url
+            or len(redirect_url) > 8192
+            or any(ord(char) <= 32 or ord(char) == 127 for char in redirect_url)
+            or (supplied.scheme, supplied.netloc, supplied.path) != (expected.scheme, expected.netloc, expected.path)
+            or supplied.fragment
+            or not supplied.query
+        ):
+            raise ValueError
+    except ValueError:
+        raise ClientError(
+            ErrorCode.INVALID_ARGUMENTS, "Paste the full redirect URL for the selected profile's callback."
+        ) from None
+    try:
+        async with httpx.AsyncClient(timeout=5, follow_redirects=False, trust_env=False) as client:
+            response = await client.get(redirect_url)
+    except httpx.HTTPError:
+        raise ClientError(
+            ErrorCode.AUTHENTICATION_REQUIRED,
+            "No reachable login callback. Keep a sign-in attempt running on this host and try again before it expires.",
+        ) from None
+    if response.status_code != 200:
+        raise ClientError(
+            ErrorCode.AUTHENTICATION_REQUIRED,
+            "The pending login rejected this callback. Use its current redirect URL or start a new sign-in attempt.",
+        )
 
 
 class LoopbackReceiver:
@@ -72,7 +108,7 @@ class LoopbackReceiver:
         if self._result is not None and not self._result.done():
             self._result.cancel()
 
-    async def wait(self, *, timeout: float = 180) -> AuthorizationCallback:
+    async def wait(self, *, timeout: float = DEFAULT_LOGIN_TIMEOUT) -> AuthorizationCallback:
         if self._result is None:
             raise RuntimeError("The callback listener must be open before waiting.")
         if not math.isfinite(timeout) or timeout <= 0:

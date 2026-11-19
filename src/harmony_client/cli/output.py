@@ -44,6 +44,8 @@ def render(result: OperationResult, *, json_output: bool = False) -> int:
             "session_removed": "Local session removed",
             "revocation": "Server revocation",
             "session_saved": "Session saved",
+            "callback_received": "Callback received",
+            "message": "Details",
         }
         for key, label in labels.items():
             if isinstance(result.data, dict) and key in result.data:

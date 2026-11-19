@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 
 from harmony_client.results import ConfigurationError, ValidationIssue
 
+DEFAULT_LOGIN_TIMEOUT = 600
+DEFAULT_DEVICE_LOGIN_TIMEOUT = 900
 DEFAULT_PROFILE = "production"
 DEFAULT_ISSUER = "https://auth.labs.bandwidth.com/services/9cbe4266-2685-4367-82bd-902e04ee41f6"
 DEFAULT_CLIENT_ID = "16241ecd-041b-4dd2-8526-9896c555e7fb"

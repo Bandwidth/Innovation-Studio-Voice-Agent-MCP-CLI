@@ -2,7 +2,10 @@
 
 import argparse
 import asyncio
+import getpass
 import math
+import sys
+import warnings
 from collections.abc import Sequence
 from typing import Any
 
@@ -27,6 +30,17 @@ def _timeout(value: str) -> float:
     return seconds
 
 
+def _callback_input() -> str:
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", getpass.GetPassWarning)
+        try:
+            return getpass.getpass("Paste the full callback URL (input hidden): ")
+        except (getpass.GetPassWarning, EOFError):
+            raise ClientError(
+                ErrorCode.INVALID_ARGUMENTS, "A terminal with hidden input is required for auth complete."
+            ) from None
+
+
 def _build_parser() -> _Parser:
     profiles = _Parser(add_help=False)
     profiles.add_argument("--profile", default=argparse.SUPPRESS, help="Saved environment profile")
@@ -45,20 +59,35 @@ def _build_parser() -> _Parser:
     commands = parser.add_subparsers(dest="command")
     setup = commands.add_parser("setup", parents=[common], help="Sign in, verify API access, and save the session")
     setup.add_argument(
-        "--timeout", type=_timeout, default=180, help="Browser sign-in timeout in seconds (default: 180)"
+        "--timeout",
+        type=_timeout,
+        default=None,
+        help="Sign-in timeout in seconds (default: 600 for browser, 900 for device)",
+    )
+    setup.add_argument(
+        "--device-code", action="store_true", help="Sign in using a code in any browser; no localhost callback"
     )
     auth = commands.add_parser("auth", parents=[common], help="Manage the local Harmony session")
     auth.set_defaults(help_parser=auth)
     auth_commands = auth.add_subparsers(dest="auth_command")
     login = auth_commands.add_parser("login", parents=[common], help="Sign in and verify API access")
     login.add_argument(
-        "--timeout", type=_timeout, default=180, help="Browser sign-in timeout in seconds (default: 180)"
+        "--timeout",
+        type=_timeout,
+        default=None,
+        help="Sign-in timeout in seconds (default: 600 for browser, 900 for device)",
+    )
+    login.add_argument(
+        "--device-code", action="store_true", help="Sign in using a code in any browser; no localhost callback"
     )
     status = auth_commands.add_parser(
         "status", parents=[common], help="Inspect the saved session without opening a browser"
     )
     status.add_argument("--verify", action="store_true", help="Also verify account-scoped API access")
     auth_commands.add_parser("logout", parents=[common], help="Remove the local session and attempt server revocation")
+    auth_commands.add_parser(
+        "complete", parents=[common], help="Privately paste a browser redirect URL into an existing login on this host"
+    )
     tools = commands.add_parser("tools", parents=[common], help="Inspect the offline public tool catalog")
     tools.set_defaults(help_parser=tools)
     tool_commands = tools.add_subparsers(dest="tool_command")
@@ -302,6 +331,16 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         return await OperationCommands(profile, progress=progress).run(args.operation, arguments)
 
     command = "setup" if args.command == "setup" else args.auth_command
+    if command == "complete":
+        if not sys.stdin.isatty():
+            raise ClientError(
+                ErrorCode.INVALID_ARGUMENTS, "Run auth complete in an interactive terminal on the MCP host."
+            )
+        redirect_url = await asyncio.to_thread(_callback_input)
+        return await AuthCommands(profile, progress=progress).complete_login(redirect_url)
     return await AuthCommands(profile, progress=progress).run(
-        command, timeout=getattr(args, "timeout", 180), verify=getattr(args, "verify", False)
+        command,
+        timeout=getattr(args, "timeout", None),
+        verify=getattr(args, "verify", False),
+        method="device" if getattr(args, "device_code", False) else "browser",
     )

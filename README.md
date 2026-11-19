@@ -48,8 +48,9 @@ harmony auth status --verify --json
 
 Setup opens a browser for sign-in and verifies Harmony API access before saving
 credentials in the native OS credential store. Users do not mint API keys or put
-tokens in prompts/configuration. Linux requires a usable browser, D-Bus session
-and unlocked Secret Service. Refresh is available only when the auth service
+tokens in prompts/configuration. Linux requires a D-Bus session and unlocked
+Secret Service; device sign-in can use a browser on another machine.
+Refresh is available only when the auth service
 issues an approved refresh token; otherwise sign in again after expiry.
 
 See [login and profiles](docs/cli.md#login-and-profiles) for permissions, browser
@@ -71,6 +72,9 @@ and connects to stdin/stdout. Run setup on the same machine and profile first,
 then refresh the host's tools or reconnect. Alternatively, connect first and ask
 its `sign_in` tool to start browser login; the user completes sign-in without
 an agent-controlled terminal. Signed-out discovery exposes only this tool.
+For remote or sandboxed browsers, start `sign_in` with
+`{"action":"start","method":"device"}` and follow its verification link and
+user code, or run `harmony --profile production auth login --device-code`.
 After login, MCP offers all 32 business tools plus `sign_in`; CLI inventory
 remains 32. Startup does not sign in or call the API. The backend validates
 opaque access tokens and authorizes every resource request.

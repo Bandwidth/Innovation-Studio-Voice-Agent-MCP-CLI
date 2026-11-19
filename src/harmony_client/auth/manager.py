@@ -9,7 +9,7 @@ from typing import Literal
 from harmony_client.auth.oauth_client import LoginResult, OAuthClient
 from harmony_client.auth.session import Principal, Session, UserSession
 from harmony_client.auth.store import CredentialStore, StoredCredentials
-from harmony_client.config import Profile
+from harmony_client.config import DEFAULT_LOGIN_TIMEOUT, Profile
 from harmony_client.results import ClientError, ConfigurationError, ErrorCode, JsonValue
 
 _REFRESH_WINDOW = timedelta(seconds=60)
@@ -53,7 +53,7 @@ class SessionManager:
         self._store = store if store is not None else CredentialStore()
         self._oauth = oauth_client if oauth_client is not None else OAuthClient(profile)
 
-    async def login(self, *, timeout: float = 180) -> UserSession:
+    async def login(self, *, timeout: float = DEFAULT_LOGIN_TIMEOUT) -> UserSession:
         """Explicit browser action, then save. Never hold a lock during consent."""
         result = await self._oauth.login(timeout=timeout)
         return await self.save_login(result)

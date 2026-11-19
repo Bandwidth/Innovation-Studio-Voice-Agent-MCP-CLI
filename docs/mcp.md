@@ -61,8 +61,9 @@ Signed-out `tools/list` offers only `sign_in`, without starting a browser.
 Ask the agent to sign you in and complete these explicit steps:
 
 1. Call `sign_in` with `{"action":"start"}`. It returns promptly while login runs.
-2. Complete sign-in in the browser. If it did not open, the next status result
-   supplies an `authorization_url` to open on the same machine as Harmony.
+2. Show `authorization_url` to the user as soon as it is available, even if
+   `browser_opened` is true; that flag records the opener result, not visibility.
+   The user completes sign-in in a browser that can reach the callback.
 3. Call `sign_in` with `{"action":"status"}` after its `retry_after_seconds`
    delay. Keep checking while pending, without repeatedly starting login.
 4. After success, refresh tools or reconnect if the host caches discovery.
@@ -70,13 +71,41 @@ Ask the agent to sign you in and complete these explicit steps:
    newer subscription-based protocols may require an explicit refresh.
 
 `sign_in` also supports `{"action":"cancel"}` to cancel the pending attempt.
-Only one attempt runs per server process. Browser consent is limited to 180
-seconds; the full attempt is bounded to 240 seconds. Cancelling or disconnecting
-closes the pending callback and does not log out an existing saved session.
+Only one attempt runs per server process. Browser mode waits up to 600 seconds for
+browser consent; the full attempt is bounded to 720 seconds. `phase: preparing`
+means discovery/callback setup is still in progress, with `browser_opened: null`.
+`phase: awaiting_browser` includes `authorization_url`, `expires_at` and
+`expires_in_seconds`. Browser-launch delays do not hold up this handoff or the
+callback. Cancel/start creates a new link and deadline; old links are invalid.
+Cancelling or disconnecting closes the pending callback and does not log out an existing saved session.
 Duplicate starts reuse a pending attempt; an API-verified session is reused
 without opening another browser. No credentials, URLs, profiles or endpoints
-are accepted as tool inputs. Only a browser authorization link and safe status
-metadata are returned; tokens, callback codes and PKCE verifiers remain private.
+are accepted as tool inputs. Only browser/device instructions and safe status
+metadata are returned; tokens, device credentials, callback codes and PKCE verifiers remain private.
+
+For a remote or sandboxed browser that cannot reach the MCP host's localhost,
+start device sign-in:
+
+```json
+{"action":"start","method":"device"}
+```
+
+While `phase` is `awaiting_device_approval`, always show `verification_uri` and
+`user_code` so the user can approve in any browser. Status also includes
+`verification_uri_complete` when available, `expires_at` and the decreasing
+`expires_in_seconds`. The same instructions remain available on every pending
+status response. The private `device_code` is kept inside the OAuth client;
+the user enters only `user_code` on the auth website, never into chat or a tool.
+The MCP process polls privately, honoring the server interval and `slow_down`.
+Device approval waits up to 900 seconds or the code's server expiry, whichever
+comes first; the full attempt is bounded to 1020 seconds. Browser mode remains
+the default. Cancel the current attempt before choosing another method.
+
+An existing browser login can also be completed through the user-operated
+`harmony --profile production auth complete` command on the host. It privately
+relays the final browser redirect into the existing PKCE attempt; do not paste
+callback codes or redirect URLs into chat or MCP arguments. See
+[manual browser callback completion](cli.md#manual-browser-callback-completion).
 
 A saved session exposes **33 MCP tools: all 32 business tools plus `sign_in`**.
 The backend validates opaque access tokens and enforces resource permissions. The CLI's static inventory

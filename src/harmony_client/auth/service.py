@@ -7,11 +7,12 @@ from datetime import UTC, datetime
 import httpx
 
 from harmony_client.api.client import ProvisioningClient
+from harmony_client.auth.loopback import relay_callback
 from harmony_client.auth.manager import SessionManager, SessionStatus
-from harmony_client.auth.oauth_client import OAuthClient
+from harmony_client.auth.oauth_client import DeviceAuthorization, OAuthClient
 from harmony_client.auth.session import UserSession
 from harmony_client.auth.store import CredentialStore
-from harmony_client.config import Profile
+from harmony_client.config import DEFAULT_DEVICE_LOGIN_TIMEOUT, DEFAULT_LOGIN_TIMEOUT, Profile
 from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
 
 
@@ -37,14 +38,58 @@ class AuthService:
         api_transport: httpx.AsyncBaseTransport | None = None,
         progress: Callable[[str], None] = lambda message: None,
         browser_ready: Callable[[str, bool], None] | None = None,
+        device_ready: Callable[[DeviceAuthorization], None] | None = None,
     ) -> None:
         self._profile = profile
-        self._oauth = oauth_client if oauth_client is not None else OAuthClient(profile, browser_ready=browser_ready)
+        self._progress = progress
+        self._browser_ready = browser_ready
+        self._device_ready = device_ready
+        self._oauth = (
+            oauth_client
+            if oauth_client is not None
+            else OAuthClient(profile, browser_ready=self._report_browser, device_ready=self._report_device)
+        )
         self._sessions = SessionManager(profile, store=store, oauth_client=self._oauth)
         self._transport = api_transport
-        self._progress = progress
 
-    async def run(self, command: str, *, verify: bool = False, timeout: float = 180) -> OperationResult:
+    def _report_browser(self, url: str, opened: bool) -> None:
+        if self._browser_ready is not None:
+            self._browser_ready(url, opened)
+        elif not opened:
+            self._progress("Open this sign-in link in a browser that can reach this machine's localhost:")
+            self._progress(url)
+            self._progress(f"Auth issuer: {self._profile.issuer}")
+            self._progress(
+                f"If the browser cannot reach localhost, run harmony --profile {self._profile.name} auth complete in another host terminal."
+            )
+
+    def _report_device(self, instructions: DeviceAuthorization) -> None:
+        if self._device_ready is not None:
+            self._device_ready(instructions)
+        else:
+            self._progress("Open this link in any browser and enter the user code:")
+            self._progress(instructions.verification_uri)
+            self._progress(f"User code: {instructions.user_code}")
+            self._progress(f"Waiting up to {instructions.expires_in:g} seconds for approval...")
+
+    async def complete_login(self, redirect_url: str) -> OperationResult:
+        try:
+            await relay_callback(self._profile.callback_url, redirect_url)
+        except ClientError as error:
+            return OperationResult("auth complete", ResultStatus.FAILED, error=error)
+        return OperationResult(
+            "auth complete",
+            ResultStatus.COMPLETE,
+            data={
+                "profile": self._profile.name,
+                "callback_received": True,
+                "message": "Callback delivered. Check the original login command or MCP sign_in status for completion.",
+            },
+        )
+
+    async def run(
+        self, command: str, *, verify: bool = False, timeout: float | None = None, method: str = "browser"
+    ) -> OperationResult:
         data: dict[str, JsonValue] = {"profile": self._profile.name, "authenticated": None, "api_verified": None}
         login = None
         handed_off = False
@@ -55,8 +100,16 @@ class AuthService:
                 return OperationResult("auth logout", ResultStatus.COMPLETE, data=data)
             if command in {"setup", "login"}:
                 data["session_saved"] = False
-                self._progress("Starting Harmony browser sign-in...")
-                login = await self._oauth.login(timeout=timeout)
+                if method == "device":
+                    self._progress("Starting Harmony device sign-in...")
+                    login = await self._oauth.device_login(
+                        timeout=DEFAULT_DEVICE_LOGIN_TIMEOUT if timeout is None else timeout
+                    )
+                elif method == "browser":
+                    self._progress("Starting Harmony browser sign-in...")
+                    login = await self._oauth.login(timeout=DEFAULT_LOGIN_TIMEOUT if timeout is None else timeout)
+                else:
+                    raise ClientError(ErrorCode.INVALID_ARGUMENTS, "Sign-in method must be browser or device.")
                 session = login.session
             elif command == "status":
                 session = await self._sessions.get_session(self._profile)
