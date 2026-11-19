@@ -299,6 +299,10 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
             for name in ("PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432"):
                 if name in os.environ:
                     environment[name] = os.environ[name]
+            if claude_plugin is not None and (trace_directory := os.environ.get("HARMONY_LAUNCH_DIAGNOSTICS_DIR")):
+                diagnostics = Path(trace_directory)
+                diagnostics.mkdir(parents=True, exist_ok=True)
+                environment["HARMONY_LAUNCH_TRACE"] = str(diagnostics / "native-claude-launcher.jsonl")
         first = subprocess.run(
             invocation,
             cwd=output,
