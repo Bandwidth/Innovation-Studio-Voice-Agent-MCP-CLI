@@ -217,7 +217,13 @@ def test_windows_claude_launcher_preserves_arguments_stderr_and_exit_code(tmp_pa
     code = "import json,sys; sys.stderr.buffer.write(bytes(range(256))*8192); print(json.dumps(sys.argv[1:])); sys.exit(37)"
     arguments = ["-c", code, *values]
     quoted = ",".join("'" + value.replace("'", "''") + "'" for value in arguments)
-    script = "& '" + str(tmp_path / "launch.ps1").replace("'", "''") + "' @(" + quoted + "); exit $LASTEXITCODE"
+    script = (
+        "$childArguments = @("
+        + quoted
+        + "); & '"
+        + str(tmp_path / "launch.ps1").replace("'", "''")
+        + "' @childArguments; exit $LASTEXITCODE"
+    )
     environment = build.clean_environment(tmp_path) | {"HARMONY_TEST_EXECUTABLE": sys.executable}
     process = subprocess.Popen(
         [

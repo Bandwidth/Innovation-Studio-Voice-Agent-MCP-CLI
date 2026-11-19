@@ -376,8 +376,8 @@ and wheel/source checks before native builds. The selected hosted target uses:
 
 Each target builds the current source and verifies its extracted runtime before
 uploading the archive/checksum/build manifest as a seven-day Actions review artifact.
-Windows first checks the PowerShell launcher's MCP pipes, argument handling,
-exit status and child-process cleanup. Acceptance failures retain their original
+Claude upload acceptance checks the packaged launcher against that native archive.
+Acceptance failures retain their original
 exception and bounded native stderr; cleanup stops the owned launcher tree
 before removing the temporary runtime cache.
 These checks act as an offline MCP client: initialize the server, send an invalid

@@ -1,5 +1,6 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
+$ProgressPreference = 'SilentlyContinue'
 
 $harmonyExecutable = & (Join-Path $PSScriptRoot 'install-runtime.ps1')
 if ($LASTEXITCODE -ne 0 -or -not $harmonyExecutable) { exit 1 }
@@ -25,7 +26,7 @@ try {
     $stderrCopy = $process.StandardError.BaseStream.CopyToAsync([Console]::OpenStandardError())
     $process.WaitForExit()
     $exitCode = $process.ExitCode
-    $stderrCopy.GetAwaiter().GetResult()
+    [void] $stderrCopy.GetAwaiter().GetResult()
 } finally {
     if ($null -ne $process) { $process.Dispose() }
 }

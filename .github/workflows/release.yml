@@ -273,12 +273,6 @@ jobs:
             uv sync --frozen --all-groups
           fi
 
-      - name: Check Windows launcher streams and cleanup
-        if: runner.os == 'Windows'
-        run: >-
-          uv run --frozen --no-sync pytest tests/unit/test_runtime_stdio.py
-          tests/unit/test_plugin_bootstrap.py::test_windows_warm_cache_succeeds_in_a_fresh_process -q
-
       - name: Build and verify native archive
         env:
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
