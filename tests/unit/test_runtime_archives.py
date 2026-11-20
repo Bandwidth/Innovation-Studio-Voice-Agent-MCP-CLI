@@ -196,6 +196,8 @@ def mcpb_assets(tmp_path, monkeypatch, targets):
 
 
 def fixture_mcpb_pack(arguments, **kwargs):
+    if len(arguments) > 1 and arguments[1] == "ci":
+        return subprocess.CompletedProcess(arguments, 0)
     payload, output = map(Path, arguments[-2:])
     with ZipFile(output, "w") as bundle:
         for path in payload.rglob("*"):
@@ -206,6 +208,27 @@ def fixture_mcpb_pack(arguments, **kwargs):
                 bundle.writestr(entry, path.read_bytes())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="MCPB packaging uses a Unix host")
+@pytest.mark.parametrize("filename", ["package.json", "package-lock.json"])
+def test_mcpb_tool_version_mismatch_fails_before_install(tmp_path, monkeypatch, filename):
+    assets, checksums = mcpb_assets(tmp_path, monkeypatch, ["macos-arm64"])
+    root = tmp_path / "project"
+    template = root / "packaging/mcpb"
+    shutil.copytree(SCRIPT.parents[1] / "packaging/mcpb", template)
+    path = template / filename
+    document = json.loads(path.read_text())
+    if filename == "package.json":
+        document["dependencies"]["@anthropic-ai/mcpb"] = "0.0.0"
+    else:
+        document["packages"]["node_modules/@anthropic-ai/mcpb"]["version"] = "0.0.0"
+    path.write_text(json.dumps(document))
+    monkeypatch.setattr(release, "PROJECT_ROOT", root)
+    monkeypatch.setattr(release.subprocess, "run", lambda *a, **kw: pytest.fail("Unreviewed tool must not install"))
+    with pytest.raises(ValueError, match="reviewed CLI version"):
+        release.pack_mcpb(assets, tmp_path / "output", "0.1.0", "a" * 40, checksums)
+    assert not (tmp_path / "output").exists()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
 def test_mcpb_reuses_reviewed_assets_and_preserves_all_native_files(tmp_path, monkeypatch):
     targets = ["macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"]
@@ -213,16 +236,21 @@ def test_mcpb_reuses_reviewed_assets_and_preserves_all_native_files(tmp_path, mo
     calls = []
 
     def pack(arguments, **kwargs):
-        assert arguments[1:-2] == ["exec", "--yes", "--package=@anthropic-ai/mcpb@2.1.2", "--", "mcpb", "pack"]
         assert kwargs == {"check": True, "timeout": 300}
         calls.append(arguments)
+        if arguments[1] == "ci":
+            assert arguments[2] == "--prefix"
+            assert arguments[4:] == ["--ignore-scripts", "--no-audit", "--no-fund"]
+            assert (Path(arguments[3]) / "package-lock.json").is_file()
+        else:
+            assert Path(arguments[0]).name == "mcpb" and arguments[1] == "pack"
         fixture_mcpb_pack(arguments, **kwargs)
 
     monkeypatch.setattr(release.shutil, "which", lambda _: "/usr/bin/npm")
     monkeypatch.setattr(release.subprocess, "run", pack)
     output = tmp_path / "output with spaces"
     archive = release.pack_mcpb(assets, output, "0.1.0", "a" * 40, checksums)
-    assert len(calls) == 1
+    assert len(calls) == 2
     with ZipFile(archive) as bundle:
         assert bundle.read("SETUP.md") == (SCRIPT.parents[1] / "packaging/mcpb/SETUP.md").read_bytes()
         manifest = json.loads(bundle.read("manifest.json"))
@@ -249,7 +277,7 @@ def test_mcpb_reuses_reviewed_assets_and_preserves_all_native_files(tmp_path, mo
         release.pack_mcpb(assets, output, "0.1.0", "a" * 40, checksums)
     with pytest.raises(ValueError, match="outside the reviewed"):
         release.pack_mcpb(assets, assets, "0.1.0", "a" * 40, checksums)
-    assert len(calls) == 1 and not list(output.glob("harmony-mcpb-*"))
+    assert len(calls) == 2 and not list(output.glob("harmony-mcpb-*"))
 
 
 @pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
@@ -272,9 +300,9 @@ def test_mcpb_refuses_unreviewed_bytes_and_invalid_links_before_running_tool(tmp
     for path in release.runtime_assets(tmp_path, "0.1.0", "macos-arm64"):
         shutil.copy2(path, assets / path.name)
     checksums["macos-arm64"] = hashlib.sha256(archive.read_bytes()).hexdigest()
-    with pytest.raises(ValueError, match="symlinks must resolve inside"):
+    with pytest.raises(ValueError, match="links must resolve inside"):
         release.pack_mcpb(assets, tmp_path / "output", "0.1.0", "a" * 40, checksums)
-    assert not list((tmp_path / "output").iterdir())
+    assert not (tmp_path / "output").exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="The official packer needs Unix to preserve native Unix modes")
@@ -284,6 +312,8 @@ def test_mcpb_packer_failure_or_payload_loss_never_publishes_outputs(tmp_path, m
     for failure in ("tool", "missing", "permissions"):
 
         def pack(arguments, failure=failure, **kwargs):
+            if len(arguments) > 1 and arguments[1] == "ci" and failure != "tool":
+                return subprocess.CompletedProcess(arguments, 0)
             if failure == "tool":
                 raise subprocess.CalledProcessError(1, arguments)
             payload = Path(arguments[-2])

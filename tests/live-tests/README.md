@@ -42,6 +42,8 @@ refresh; they do not open a login browser or accept token flags.
 `--timeout SECONDS` sets each projection deadline (default 90). Optional
 `--output-dir PATH` changes the journal root. A unique run directory under
 `tests/live-tests/runs/` is created by default; that directory is gitignored.
+Use fictional business details in committed fixtures. Keep journals out of source
+archives and public refs, including stash refs and copies of local Git storage.
 
 Results are saved after each response, with dispatch intent recorded beforehand.
 The journal contains resource IDs, operation results, fixture content, observations,

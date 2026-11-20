@@ -224,7 +224,7 @@ jobs:
         run: uv run --frozen --no-sync python scripts/check_package.py
 
       - name: Upload Python review artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-package-${{ needs.prepare.outputs.version }}-${{ github.sha }}
           path: |
@@ -332,7 +332,7 @@ jobs:
 
       - name: Upload Claude plugin review artifacts
         if: matrix.target != 'linux-arm64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-claude-${{ matrix.target }}-${{ github.sha }}
           path: |
@@ -344,7 +344,7 @@ jobs:
           retention-days: 7
 
       - name: Upload native review artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-${{ matrix.target }}-${{ github.sha }}
           path: |
@@ -386,7 +386,7 @@ jobs:
           package-manager-cache: false
 
       - name: Download selected native build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ needs.prepare.outputs.artifact_pattern }}
           merge-multiple: true
@@ -419,7 +419,7 @@ jobs:
           PY
 
       - name: Upload MCPB review artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
           path: |
@@ -463,7 +463,7 @@ jobs:
           python-version: "3.13"
 
       - name: Download the selected reviewed runtime artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ needs.prepare.outputs.artifact_pattern }}
           merge-multiple: true
@@ -473,7 +473,7 @@ jobs:
 
       - name: Download reviewed Claude plugin artifacts
         if: needs.prepare.outputs.claude_artifact_pattern != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ needs.prepare.outputs.claude_artifact_pattern }}
           merge-multiple: true
@@ -483,7 +483,7 @@ jobs:
 
       - name: Download the reviewed MCPB
         if: inputs.include_mcpb
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
           path: ${{ runner.temp }}/reviewed-runtime
@@ -546,7 +546,7 @@ jobs:
 
       - name: Create draft release and upload reviewed assets
         id: release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ inputs.tag }}
           target_commitish: ${{ github.sha }}

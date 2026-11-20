@@ -256,6 +256,7 @@ def check_public_paths(names: Iterable[str]) -> None:
     forbidden = {
         ".env",
         ".venv",
+        "node_modules",
         ".mcpb-cache",
         ".git",
         ".aws",

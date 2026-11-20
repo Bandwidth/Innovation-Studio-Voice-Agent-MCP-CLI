@@ -77,6 +77,8 @@ def check_package(directory: Path) -> None:
             "tests/live-tests/agent-creation-acceptance.md",
             "pyproject.toml",
             "uv.lock",
+            "packaging/mcpb/package.json",
+            "packaging/mcpb/package-lock.json",
             "scripts/check_contract.py",
             "scripts/check_plugin.py",
             "scripts/plugin-acceptance.md",

@@ -210,7 +210,13 @@ class CredentialStore:
                 names = ([_SERVICE + ".lock"] if sys.platform == "win32" else []) + [f"{profile_key(profile)}.lock"]
                 for name in names:
                     await locks.enter_async_context(
-                        AsyncFileLock(str(directory / name), timeout=40, mode=0o600, fallback_to_soft=False)
+                        AsyncFileLock(
+                            str(directory / name),
+                            timeout=40,
+                            mode=0o600,
+                            fallback_to_soft=False,
+                            preserve_lock_file=True,
+                        )
                     )
                 yield
         except Timeout:

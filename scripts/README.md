@@ -225,11 +225,13 @@ or run foreign-platform executables. It stages only the reviewed runtime bytes,
 `0.0.0` template version is replaced by `pyproject.toml`. A Windows command override
 runs `harmony.exe` directly. Both Mac CPUs and Linux CPUs use the selector.
 
-The builder invokes `npm exec --yes --package=@anthropic-ai/mcpb@2.1.2 -- mcpb pack`
-against that staging directory. The pinned official CLI validates the manifest
-and creates the bundle. CI obtains this pinned build tool from public npm;
-local builds use their configured npm registry; customer machines need neither Node.js nor npm. No npm application or
-customer runtime dependency is introduced. Packing requires a Unix host because
+The builder copies `packaging/mcpb/package.json` and `package-lock.json` into a
+temporary build-tools directory, runs `npm ci --ignore-scripts --no-audit --no-fund`,
+and invokes that directory's `mcpb pack` executable. The lock fixes the official
+CLI at 2.1.2 and records its transitive versions and integrity hashes. The tool
+files stay outside the bundle payload. CI uses public npm; local builds use their
+configured registry. Customer machines need neither Node.js nor npm.
+Packing requires a Unix host because
 the CLI does not preserve Unix executable modes when run on Windows.
 
 The builder then checks the complete file inventory, SHA-256 of each file and
@@ -356,8 +358,9 @@ commit and rejects review builds from feature branches.
 
 Release jobs use the same `uv sync --frozen --all-groups` command as local setup.
 Python dependencies come from public PyPI using the versions and distribution
-hashes in `uv.lock`. The MCPB job resolves its pinned npm packer from the public
-npm registry with dependency install scripts disabled. Build jobs need no
+hashes in `uv.lock`; the Hatchling build backend also has an exact version pin.
+The MCPB job installs its checked-in npm lock from the public registry with
+dependency install scripts disabled. Release actions use full commit SHAs. Build jobs need no
 registry credentials, Vault access, or OIDC token permissions.
 Publishing remains restricted to the default branch. Build mode never publishes
 a release. A separate explicit promotion

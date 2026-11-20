@@ -308,7 +308,7 @@ async def test_lock_excludes_another_process(profile: Profile, tmp_path: Path) -
 import sys
 from filelock import FileLock, Timeout
 try:
-    with FileLock(sys.argv[1], timeout=0.05, fallback_to_soft=False):
+    with FileLock(sys.argv[1], timeout=0.05, fallback_to_soft=False, preserve_lock_file=True):
         pass
 except Timeout:
     raise SystemExit(23)
@@ -323,6 +323,17 @@ except Timeout:
         assert await asyncio.to_thread(child) == 23
     assert await asyncio.to_thread(child) == 0
     assert lock_path.read_bytes() == b""
+
+
+async def test_session_lock_keeps_its_file_identity_between_transactions(profile: Profile, tmp_path: Path) -> None:
+    store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path)
+    path = tmp_path / f"{profile_key(profile)}.lock"
+    async with store.locked(profile):
+        identity = path.stat().st_ino
+    assert path.is_file() and path.stat().st_ino == identity
+    async with store.locked(profile):
+        assert path.stat().st_ino == identity
+    assert path.is_file() and path.stat().st_ino == identity
 
 
 @pytest.mark.parametrize("revocation_fails", [False, True])

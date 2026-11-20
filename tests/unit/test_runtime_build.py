@@ -136,6 +136,7 @@ def test_bundle_verification_rejects_local_files_before_execution(tmp_path, monk
     filenames = [
         ".env",
         ".mcpb-cache/cached-server",
+        "node_modules/example/index.js",
         "markdown/notes.md",
         "sample.dist-info/direct_url.json",
         ".aws/credentials",
