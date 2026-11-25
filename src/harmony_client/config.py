@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,8 +13,10 @@ from harmony_client.results import ConfigurationError, ValidationIssue
 DEFAULT_LOGIN_TIMEOUT = 600
 DEFAULT_DEVICE_LOGIN_TIMEOUT = 900
 DEFAULT_PROFILE = "production"
+DEVICE_PROFILE = "production-device"
 DEFAULT_ISSUER = "https://auth.labs.bandwidth.com/services/9cbe4266-2685-4367-82bd-902e04ee41f6"
-DEFAULT_CLIENT_ID = "16241ecd-041b-4dd2-8526-9896c555e7fb"
+DEFAULT_CLIENT_ID = "965d84f9-c124-4009-8c6e-02ea56173ff5"
+DEFAULT_DEVICE_CLIENT_ID = "16241ecd-041b-4dd2-8526-9896c555e7fb"
 DEFAULT_SCOPES = ("openid", "profile")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -69,9 +71,12 @@ class Profile:
     client_id: str | None = DEFAULT_CLIENT_ID
     scopes: tuple[str, ...] = DEFAULT_SCOPES
     callback_url: str = "http://127.0.0.1:8765/callback"
+    login_method: str = "browser"
 
     def __post_init__(self) -> None:
         _validate_profile_name(self.name, ("name",))
+        if self.login_method not in ("browser", "device"):
+            raise _invalid(("login_method",), "browser_or_device")
         _validate_url("api_url", self.api_url, origin=True)
         _validate_url("web_url", self.web_url, origin=True)
         _validate_url("issuer", self.issuer)
@@ -98,6 +103,23 @@ class Profile:
             or len(set(self.scopes)) != len(self.scopes)
         ):
             raise _invalid(("scopes",), "unique_oauth_scopes")
+
+
+def login_profile(profile: Profile, method: str) -> Profile:
+    """Select the bundled registration by flow; explicit custom clients remain unchanged."""
+    if method not in ("browser", "device"):
+        raise _invalid(("login_method",), "browser_or_device")
+    if profile.issuer != DEFAULT_ISSUER or profile.client_id not in (DEFAULT_CLIENT_ID, DEFAULT_DEVICE_CLIENT_ID):
+        return profile
+    name = profile.name
+    if name in (DEFAULT_PROFILE, DEVICE_PROFILE):
+        name = DEVICE_PROFILE if method == "device" else DEFAULT_PROFILE
+    return replace(
+        profile,
+        name=name,
+        client_id=DEFAULT_DEVICE_CLIENT_ID if method == "device" else DEFAULT_CLIENT_ID,
+        login_method=method,
+    )
 
 
 def config_directory() -> Path:
@@ -148,11 +170,13 @@ def load_profile(name: str | None = None, *, path: Path | None = None) -> Profil
         name if name is not None else os.environ.get("HARMONY_PROFILE", saved_default),
         ("profile",),
     )
-    if selected not in profiles and selected != DEFAULT_PROFILE:
+    if selected not in profiles and selected not in (DEFAULT_PROFILE, DEVICE_PROFILE):
         raise _invalid(("profile",), "unknown_profile")
     settings = dict(profiles.get(selected, {}))
+    settings.setdefault("login_method", "device" if selected == DEVICE_PROFILE else "browser")
     if "scopes" in settings:
         if not isinstance(settings["scopes"], list):
             raise _invalid(("profiles", selected, "scopes"), "array")
         settings["scopes"] = tuple(settings["scopes"])
-    return Profile(name=selected, **settings)
+    profile = Profile(name=selected, **settings)
+    return login_profile(profile, profile.login_method)

@@ -79,6 +79,22 @@ class OAuthClient:
         self._browser_ready = browser_ready
         self._device_ready = device_ready
 
+    def with_profile(
+        self,
+        profile: Profile,
+        *,
+        browser_ready: Callable[[str, bool], None] | None = None,
+        device_ready: Callable[[DeviceAuthorization], None] | None = None,
+    ) -> "OAuthClient":
+        """Reuse HTTP and browser dependencies with another registered public client."""
+        return OAuthClient(
+            profile,
+            transport=self._transport,
+            browser_opener=self._browser_opener,
+            browser_ready=browser_ready,
+            device_ready=device_ready,
+        )
+
     async def login(self, *, timeout: float = DEFAULT_LOGIN_TIMEOUT) -> LoginResult:
         """Sign in and validate tokens; close the callback on completion or cancellation."""
         profile = self._profile

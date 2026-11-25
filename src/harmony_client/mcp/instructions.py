@@ -6,7 +6,7 @@ from harmony_client.contracts.agent_definition import AGENT_VARIABLES_GUIDANCE
 
 def login_required_message(profile: Profile) -> str:
     return (
-        "With the user's agreement, call sign_in with action=start and let the user complete browser sign-in. "
+        "With the user's agreement, call sign_in with action=start and let the user complete sign-in. "
         "Check action=status after the returned delay, then refresh tools or reconnect. "
         f"Alternatively run 'harmony --profile {profile.name} setup' in a terminal on this machine."
     )
@@ -19,6 +19,7 @@ def server_instructions(profile: Profile) -> str:
             "Use the advertised tools and their input schemas; the full permitted catalog has 32 tools for business operations plus the sign_in authentication tool.",
             "Sign-in is an explicit user action. "
             + login_required_message(profile)
+            + f" The initial profile defaults to {profile.login_method} login. "
             + " The CLI and this local MCP process share the saved session. "
             "Never request or pass passwords, access tokens, or refresh tokens through tool arguments or results. "
             "Initialization and ordinary account calls do not open a browser. Signed-out discovery offers only sign_in. "
@@ -26,7 +27,10 @@ def server_instructions(profile: Profile) -> str:
             "promptly while login runs; status checks do not open another browser. An authorization_url, when "
             "returned, must be shown to the user even when browser_opened is true. The user completes consent. "
             "Preparing responses have no link yet; awaiting_browser responses include the link and expiry. "
-            "For a remote or sandboxed browser, start with method=device instead. During awaiting_device_approval, "
+            "Omit method to use the configured login flow; do not infer it from the MCP host's name. "
+            "For a remote or sandboxed browser, start with method=device instead. Explicit method selection "
+            "switches the bundled OAuth client and active saved session for subsequent tools in this process. "
+            "During awaiting_device_approval, "
             "show verification_uri and user_code so the user can approve in any browser. Keep showing the same "
             "instructions while pending and check status after retry_after_seconds; never ask for the user code "
             "as tool input. Cancel the pending attempt before changing methods. "

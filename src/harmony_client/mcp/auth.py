@@ -12,18 +12,20 @@ from mcp import types
 
 from harmony_client.auth.oauth_client import DeviceAuthorization
 from harmony_client.auth.service import AuthService
-from harmony_client.config import DEFAULT_DEVICE_LOGIN_TIMEOUT, DEFAULT_LOGIN_TIMEOUT, Profile
+from harmony_client.auth.session import UserSessionProvider
+from harmony_client.config import DEFAULT_DEVICE_LOGIN_TIMEOUT, DEFAULT_LOGIN_TIMEOUT, Profile, login_profile
 from harmony_client.results import ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus, ValidationIssue
 
 SIGN_IN_TOOL = types.Tool(
     name="sign_in",
     description=(
         "Sign in to Harmony on this machine. Use only when the user requests sign-in or agrees to it. "
-        "No existing session is required. Start with action='start', let the user complete browser login, "
+        "No existing session is required. Start with action='start', let the user complete the configured login, "
         "then check action='status' after the returned delay. Set method='device' on start for remote or "
         "sandboxed browsers that cannot reach this machine's localhost. Show verification_uri and user_code "
         "while awaiting_device_approval; the user enters that code in the browser, never in this tool. "
-        "The default method='browser' uses loopback PKCE. Always show the returned "
+        "Omit method to use the configured profile's login method. Browser login uses loopback PKCE. "
+        "An explicit method selects the matching bundled OAuth client and saved session. Always show the returned "
         "authorization_url for the user to open in a browser that can reach this machine's localhost. "
         "Preparing responses have no URL yet; awaiting_browser responses include authorization_url and expiry. "
         "For an isolated browser the user can run harmony auth complete in a host terminal. "
@@ -35,7 +37,7 @@ SIGN_IN_TOOL = types.Tool(
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["start", "status", "cancel"], "default": "start"},
-            "method": {"type": "string", "enum": ["browser", "device"], "default": "browser"},
+            "method": {"type": "string", "enum": ["browser", "device"]},
         },
         "additionalProperties": False,
     },
@@ -46,6 +48,15 @@ SIGN_IN_TOOL = types.Tool(
 )
 
 
+def sign_in_tool(profile: Profile) -> types.Tool:
+    tool = SIGN_IN_TOOL.model_copy(deep=True)
+    tool.input_schema["properties"]["method"]["default"] = profile.login_method
+    tool.description = (
+        tool.description or ""
+    ) + f" Current profile: {profile.name}; default method: {profile.login_method}."
+    return tool
+
+
 class MCPSignIn:
     def __init__(
         self,
@@ -53,13 +64,15 @@ class MCPSignIn:
         *,
         service: AuthService | None = None,
         api_transport: httpx.AsyncBaseTransport | None = None,
+        select_profile: Callable[[Profile, UserSessionProvider], Awaitable[None]] | None = None,
     ) -> None:
         self._profile = profile
         self._url: str | None = None
         self._opened: bool | None = None
         self._deadline: float | None = None
         self._expires_at: str | None = None
-        self._method = "browser"
+        self._method = profile.login_method
+        self._select_profile = select_profile
         self._device: DeviceAuthorization | None = None
         self._task: asyncio.Task[None] | None = None
         self._result: OperationResult | None = None
@@ -86,7 +99,7 @@ class MCPSignIn:
         notify: Callable[[], Awaitable[None]] | None = None,
     ) -> OperationResult:
         action = arguments.get("action", "start")
-        method = arguments.get("method", "browser")
+        method = arguments.get("method", self._profile.login_method)
         if (
             set(arguments) - {"action", "method"}
             or action not in ("start", "status", "cancel")
@@ -114,6 +127,17 @@ class MCPSignIn:
                 return self._result if self._result is not None else self._pending()
             if action == "status" and self._result is not None and not self._result.ok:
                 return self._result
+            if action == "start":
+                assert isinstance(method, str)
+                selected = login_profile(self._profile, method)
+                if selected != self._profile:
+                    service = self._service.with_profile(selected)
+                    if self._select_profile is not None:
+                        await self._select_profile(selected, service.session_provider)
+                    self._profile, self._service = selected, service
+                    self._result = None
+                    await self._notify(notify)
+                self._method = method
             current = await self._service.run("status", verify=True)
             if (
                 action == "status"
@@ -198,6 +222,9 @@ class MCPSignIn:
         finally:
             self._url = None
             self._device = None
+        await self._notify(notify)
+
+    async def _notify(self, notify: Callable[[], Awaitable[None]] | None) -> None:
         if notify is not None:
             try:
                 await asyncio.wait_for(notify(), timeout=2)

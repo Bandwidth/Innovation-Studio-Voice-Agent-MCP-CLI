@@ -13,8 +13,8 @@ harmony auth status --verify --json
 harmony --profile local setup
 ```
 
-Setup opens the browser and saves the session after API verification. The
-distributed application includes its public OAuth registration; users do not
+Setup uses the selected profile's login method and saves the session after API
+verification. The distributed application includes both public OAuth registrations; users do not
 register a client, mint API keys or copy tokens. Default browser sign-in uses
 authorization code with S256 PKCE and the registered
 `http://127.0.0.1:8765/callback` redirect. That mode needs a free callback port
@@ -23,8 +23,9 @@ Use `--device-code` when the browser cannot reach the host's localhost.
 
 | Command | Behavior |
 | --- | --- |
-| `harmony setup` or `harmony auth login` | Browser sign-in, OIDC ID-token validation, API verification and secure session storage |
-| `harmony setup --device-code` or `harmony auth login --device-code` | Sign in from any browser using a user code, without a localhost callback |
+| `harmony setup` or `harmony auth login` | Use the selected profile's login method; `production` defaults to browser PKCE |
+| `harmony --profile production-device auth login` | Device sign-in from any browser, without a localhost callback |
+| `harmony setup --device-code` or `harmony auth login --device-code` | Select device login; the bundled `production` profile switches to `production-device` |
 | `harmony auth status` | Check the local session, refreshing when needed, without opening a browser |
 | `harmony auth status --verify` | Also verify current API read access |
 | `harmony auth complete` | Privately relay a browser redirect into an existing login on this host |
@@ -60,7 +61,9 @@ link manually if necessary; the default client browser window is ten minutes.
 Run this on the machine that will run the MCP server:
 
 ```bash
-harmony --profile production auth login --device-code
+harmony --profile production-device auth login
+harmony --profile production-device auth status --verify
+harmony --profile production-device mcp serve
 ```
 
 The command prints a verification link and user code to stderr. Open the link
@@ -74,7 +77,11 @@ Only the verification link and user code are shown. The private device code,
 access token and refresh token never appear in CLI results or MCP inputs/results.
 Polling honors the server interval and increases its delay on `slow_down` and
 network timeouts. Expiration, denial or cancellation requires a new attempt;
-browser sign-in remains the default and never switches flows during MFA.
+The `production` profile defaults to browser login; `production-device` defaults
+to device login. The flow never switches during MFA. CLI `--device-code` also
+selects the device client; with the bundled profiles its session is saved under
+`production-device`. Use that profile for subsequent status, logout and resource
+commands. Setting `HARMONY_PROFILE=production-device` selects it for all commands.
 
 ### Manual browser callback completion
 
@@ -129,8 +136,20 @@ harmony agents get '<agent-id>' --profile local --json
 
 ### Profile configuration
 
-Production uses the bundled endpoints, public client and `openid`/`profile`
-scopes. No configuration file is required. Nonsecret overrides use:
+Both built-in profiles use the bundled endpoints and `openid`/`profile` scopes.
+No configuration file is required. Login mode depends on connectivity, not the
+MCP application's name or operating system. The same executable supports both:
+
+| Profile | Default login | Public OAuth client ID |
+| --- | --- | --- |
+| `production` | Browser, authorization code with PKCE | `965d84f9-c124-4009-8c6e-02ea56173ff5` |
+| `production-device` | Device code | `16241ecd-041b-4dd2-8526-9896c555e7fb` |
+
+The profiles keep separate saved sessions. Refresh and logout use the client that
+issued each session. Switching to the new browser registration requires a fresh
+browser sign-in; credentials from the old registration are not moved to it.
+
+Nonsecret overrides use:
 
 | OS | File |
 | --- | --- |
@@ -146,6 +165,7 @@ For example, an explicitly registered public-client override is:
   "profiles": {
     "production": {
       "client_id": "REGISTERED_PUBLIC_CLIENT_ID",
+      "login_method": "browser",
       "scopes": ["openid", "profile"],
       "callback_url": "http://127.0.0.1:8765/callback"
     }
@@ -156,6 +176,9 @@ For example, an explicitly registered public-client override is:
 Use only the settings/scopes registered for that client. Add `offline_access`
 only when approved by the service; it is not required for ordinary sign-in.
 Never place passwords, access/refresh tokens or a client secret in this file.
+`login_method` accepts `browser` or `device`. Named profiles without a custom
+client ID select the matching bundled registration. An explicit custom client ID
+or issuer remains an override; use only the grants registered for that client.
 Changing profile endpoints, client, scopes or callback selects a different saved
 session; run setup again and restart the MCP process after configuration changes.
 

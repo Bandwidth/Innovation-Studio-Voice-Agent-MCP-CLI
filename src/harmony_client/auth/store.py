@@ -98,6 +98,8 @@ class StoredCredentials:
 def profile_key(profile: Profile) -> str:
     """Bind credentials to all endpoint/application settings, not just a name."""
     settings = asdict(profile)
+    # Login preference does not change which OAuth client issued the credentials.
+    settings.pop("login_method")
     settings["scopes"] = sorted(profile.scopes)
     encoded = json.dumps(settings, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()

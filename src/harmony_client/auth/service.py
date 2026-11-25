@@ -1,6 +1,7 @@
 """Shared explicit login, API verification and native credential persistence."""
 
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -10,9 +11,9 @@ from harmony_client.api.client import ProvisioningClient
 from harmony_client.auth.loopback import relay_callback
 from harmony_client.auth.manager import SessionManager, SessionStatus
 from harmony_client.auth.oauth_client import DeviceAuthorization, OAuthClient
-from harmony_client.auth.session import UserSession
+from harmony_client.auth.session import UserSession, UserSessionProvider
 from harmony_client.auth.store import CredentialStore
-from harmony_client.config import DEFAULT_DEVICE_LOGIN_TIMEOUT, DEFAULT_LOGIN_TIMEOUT, Profile
+from harmony_client.config import DEFAULT_DEVICE_LOGIN_TIMEOUT, DEFAULT_LOGIN_TIMEOUT, Profile, login_profile
 from harmony_client.results import ApiResult, ClientError, ErrorCode, JsonValue, OperationResult, ResultStatus
 
 
@@ -41,6 +42,7 @@ class AuthService:
         device_ready: Callable[[DeviceAuthorization], None] | None = None,
     ) -> None:
         self._profile = profile
+        self._store = store
         self._progress = progress
         self._browser_ready = browser_ready
         self._device_ready = device_ready
@@ -51,6 +53,22 @@ class AuthService:
         )
         self._sessions = SessionManager(profile, store=store, oauth_client=self._oauth)
         self._transport = api_transport
+
+    def with_profile(self, profile: Profile) -> "AuthService":
+        """Keep storage and transport dependencies while changing the OAuth registration."""
+        if profile == self._profile:
+            return self
+        service = copy(self)
+        service._profile = profile
+        service._oauth = self._oauth.with_profile(
+            profile, browser_ready=service._report_browser, device_ready=service._report_device
+        )
+        service._sessions = SessionManager(profile, store=self._store, oauth_client=service._oauth)
+        return service
+
+    @property
+    def session_provider(self) -> UserSessionProvider:
+        return self._sessions
 
     def _report_browser(self, url: str, opened: bool) -> None:
         if self._browser_ready is not None:
@@ -88,9 +106,20 @@ class AuthService:
         )
 
     async def run(
-        self, command: str, *, verify: bool = False, timeout: float | None = None, method: str = "browser"
+        self, command: str, *, verify: bool = False, timeout: float | None = None, method: str | None = None
     ) -> OperationResult:
-        data: dict[str, JsonValue] = {"profile": self._profile.name, "authenticated": None, "api_verified": None}
+        method = self._profile.login_method if method is None else method
+        if command in {"setup", "login"} and method in ("browser", "device"):
+            selected = login_profile(self._profile, method)
+            if selected != self._profile:
+                return await self.with_profile(selected).run(command, verify=verify, timeout=timeout, method=method)
+        data: dict[str, JsonValue] = {
+            "profile": self._profile.name,
+            "client_id": self._profile.client_id,
+            "method": method,
+            "authenticated": None,
+            "api_verified": None,
+        }
         login = None
         handed_off = False
         try:

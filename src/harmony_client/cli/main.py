@@ -11,7 +11,7 @@ from typing import Any
 
 from harmony_client.build_info import runtime_version
 from harmony_client.cli.output import exit_status, progress, render
-from harmony_client.config import Profile, load_profile
+from harmony_client.config import Profile, load_profile, login_profile
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
 from harmony_client.registry import PUBLIC_TOOLS_BY_NAME
@@ -331,6 +331,9 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         return await OperationCommands(profile, progress=progress).run(args.operation, arguments)
 
     command = "setup" if args.command == "setup" else args.auth_command
+    method = "device" if getattr(args, "device_code", False) else profile.login_method
+    if command in {"setup", "login"}:
+        profile = login_profile(profile, method)
     if command == "complete":
         if not sys.stdin.isatty():
             raise ClientError(
@@ -342,5 +345,5 @@ async def _run(args: argparse.Namespace, profile: Profile) -> OperationResult:
         command,
         timeout=getattr(args, "timeout", None),
         verify=getattr(args, "verify", False),
-        method="device" if getattr(args, "device_code", False) else "browser",
+        method=method,
     )

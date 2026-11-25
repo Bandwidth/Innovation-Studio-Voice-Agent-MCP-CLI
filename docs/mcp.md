@@ -58,7 +58,8 @@ harmony --profile production mcp serve
 ```
 
 Signed-out `tools/list` offers only `sign_in`, without starting a browser.
-Ask the agent to sign you in and complete these explicit steps:
+The built-in `production` profile defaults to browser login. Ask the agent to
+sign you in and complete these explicit steps:
 
 1. Call `sign_in` with `{"action":"start"}`. It returns promptly while login runs.
 2. Show `authorization_url` to the user as soon as it is available, even if
@@ -83,8 +84,27 @@ without opening another browser. No credentials, URLs, profiles or endpoints
 are accepted as tool inputs. Only browser/device instructions and safe status
 metadata are returned; tokens, device credentials, callback codes and PKCE verifiers remain private.
 
-For a remote or sandboxed browser that cannot reach the MCP host's localhost,
-start device sign-in:
+For any host with a remote or sandboxed browser that cannot reach the MCP
+process's localhost, use the same executable with the built-in device profile:
+
+```json
+{
+  "mcpServers": {
+    "harmony": {
+      "command": "/absolute/path/to/harmony",
+      "args": ["--profile", "production-device", "mcp", "serve"]
+    }
+  }
+}
+```
+
+Then `sign_in` with `{"action":"start"}` uses device login automatically. This
+configuration works across MCP applications and operating systems; no host-name
+detection or separate download is needed. For optional CLI setup, status, resource
+commands or logout, use the same `--profile production-device`.
+
+An explicit method also selects the matching bundled OAuth registration and
+active session for subsequent tools on the current connection:
 
 ```json
 {"action":"start","method":"device"}
@@ -98,8 +118,18 @@ status response. The private `device_code` is kept inside the OAuth client;
 the user enters only `user_code` on the auth website, never into chat or a tool.
 The MCP process polls privately, honoring the server interval and `slow_down`.
 Device approval waits up to 900 seconds or the code's server expiry, whichever
-comes first; the full attempt is bounded to 1020 seconds. Browser mode remains
-the default. Cancel the current attempt before choosing another method.
+comes first; the full attempt is bounded to 1020 seconds. Omit `method` to use the
+active profile's default, or choose `"method":"browser"` for browser PKCE. Cancel
+the current attempt before choosing another method. Pending duplicate starts keep
+their original flow and instructions.
+
+Browser login uses client `965d84f9-c124-4009-8c6e-02ea56173ff5`; device login
+uses `16241ecd-041b-4dd2-8526-9896c555e7fb`. Sessions and refresh requests remain
+bound to their OAuth client. Both are public registrations; no client secret is
+embedded or requested. Explicit method changes last for this MCP process;
+reconnecting restores the profile in the host's launch configuration. Configure
+`production-device` for a lasting device-login default. Custom client/issuer
+overrides remain in effect and must support the selected grant.
 
 An existing browser login can also be completed through the user-operated
 `harmony --profile production auth complete` command on the host. It privately

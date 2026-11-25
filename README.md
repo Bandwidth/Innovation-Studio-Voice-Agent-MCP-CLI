@@ -72,9 +72,12 @@ and connects to stdin/stdout. Run setup on the same machine and profile first,
 then refresh the host's tools or reconnect. Alternatively, connect first and ask
 its `sign_in` tool to start browser login; the user completes sign-in without
 an agent-controlled terminal. Signed-out discovery exposes only this tool.
-For remote or sandboxed browsers, start `sign_in` with
-`{"action":"start","method":"device"}` and follow its verification link and
-user code, or run `harmony --profile production auth login --device-code`.
+For remote or sandboxed browsers, configure the same executable with
+`--profile production-device mcp serve`. Then `sign_in` with `{"action":"start"}`
+returns a verification link and user code. This works with any MCP host; no
+application-name detection is used. Explicit `"method":"device"` also selects
+the device OAuth client and session. Optional CLI login is
+`harmony --profile production-device auth login`.
 After login, MCP offers all 32 business tools plus `sign_in`; CLI inventory
 remains 32. Startup does not sign in or call the API. The backend validates
 opaque access tokens and authorizes every resource request.

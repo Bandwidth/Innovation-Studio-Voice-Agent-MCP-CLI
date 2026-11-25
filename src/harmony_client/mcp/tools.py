@@ -14,7 +14,7 @@ from harmony_client.api.errors import client_error_result
 from harmony_client.config import Profile
 from harmony_client.contracts import load_contracts
 from harmony_client.contracts.agent_definition import public_input_schema, public_tool_description
-from harmony_client.mcp.auth import SIGN_IN_TOOL
+from harmony_client.mcp.auth import SIGN_IN_TOOL, sign_in_tool
 from harmony_client.mcp.instructions import login_required_message
 from harmony_client.operations import OPERATION_HANDLERS
 from harmony_client.registry import PUBLIC_TOOLS, PUBLIC_TOOLS_BY_NAME
@@ -74,9 +74,7 @@ def tool_result(result: OperationResult, *, profile: Profile | None = None) -> t
     elif result.status in {ResultStatus.INCOMPLETE, ResultStatus.UNATTEMPTED}:
         summary += " Inspect retained progress; submission is incomplete."
     elif result.pending and result.operation == "sign_in":
-        summary += (
-            " Let the user finish browser sign-in, then call sign_in with action=status after the returned delay."
-        )
+        summary += " Let the user complete the returned sign-in instructions, then call sign_in with action=status after the returned delay."
     elif result.pending:
         summary += " Backend processing is pending; read the resource to confirm readiness."
     elif result.status == ResultStatus.REQUIRES_BROWSER_AUTHORIZATION:
@@ -133,7 +131,7 @@ class MCPTools:
                 )
         except ClientError as error:
             if error.code == ErrorCode.AUTHENTICATION_REQUIRED:
-                return types.ListToolsResult(tools=[SIGN_IN_TOOL.model_copy(deep=True)])
+                return types.ListToolsResult(tools=[sign_in_tool(runtime.profile)])
             raise MCPError(-32002, error.message, data=error.as_dict()) from None
         except Exception:
             raise MCPError(
@@ -143,7 +141,7 @@ class MCPTools:
             ) from None
         return types.ListToolsResult(
             tools=[
-                SIGN_IN_TOOL.model_copy(deep=True),
+                sign_in_tool(runtime.profile),
                 *[self._tools[spec.name].model_copy(deep=True) for spec in PUBLIC_TOOLS],
             ]
         )
