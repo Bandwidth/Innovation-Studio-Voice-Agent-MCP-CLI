@@ -46,7 +46,7 @@ raw keyrings, use Terminal UI workarounds or change permission policies.
 
 Refresh tool discovery after sign-in. A read/write account should see 33 MCP
 tools: sign_in plus 32 business tools, including create_agent and add_agent_skill.
-Fewer business tools may reflect actual account permissions. Confirm one owned
+The Harmony API enforces account permissions. Confirm one owned
 resource read; if the account is empty, report that without creating fixtures.
 Do not create/update/retire agents, allocate numbers or change routing as part of
 connection setup. Report the native version, connection route, tool visibility,

@@ -32,18 +32,18 @@ OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
   uv sync --frozen --all-groups --no-cache --no-binary-package cryptography
 ```
 
-`packaging/harmony.spec` freezes the existing `harmony_client.__main__` entry point
+`packaging/harmony.spec` freezes the `harmony_client.__main__` entry point
 using PyInstaller. The directory bundle contains the interpreter, compiled
 dependencies, the selected native credential backend, runtime metadata and
 JSON contracts. The CLI and `mcp serve` remain the same executable and shared
-implementation. Session/profile paths continue using the existing OS locations
+implementation. Sessions and profiles use OS-specific user directories
 outside the installed bundle; no profile, tokens, or keychain contents are copied.
 
 Build on the target OS/architecture with Python 3.13. The builder permits macOS
 and Linux arm64/x86_64 and Windows x86_64 targets; a successful build on one target does not
 verify another. It does not cross-compile. PyInstaller uses its default ad-hoc
 signing on macOS; no distribution certificate, notarization, or publishing is
-configured by this command. These outputs are development review artifacts.
+configured by this command. The command writes local build artifacts.
 
 The package version comes from `pyproject.toml` and must match installed metadata.
 Optional `--version 0.1.0` checks the expected version; it does not override it.
@@ -54,16 +54,16 @@ for example `harmony 0.1.0+0123456789ab.linux-x86_64`. Local modified checkouts 
 `.dirty`. Source/wheel installations keep the ordinary package version.
 
 The builder reads Git locally. `--source-commit FULL_SHA` verifies an expected
-checkout; the existing CI workflow passes `github.sha`. If Git is unavailable,
+checkout; the CI workflow passes `github.sha`. If Git is unavailable,
 an explicitly supplied commit is recorded with unknown working-tree status
 (`source_dirty: null`). With neither Git nor an explicit commit the native version
 says `unstamped`; it never invents a revision. These fields describe build inputs,
-not an authenticity signature. Native builds use the existing builder so the spec
+not an authenticity signature. Native builds use the builder so the spec
 receives its temporary stamp; `uv_build.json` is not application build identity.
 `--output-dir PATH` selects a different output root. By default, the result is
 `dist/native/harmony-VERSION-PLATFORM-ARCH/`. Existing versioned outputs are
 preserved; select another output root for another local build of the same version.
-PyInstaller work files use the existing ignored `build/` directory.
+PyInstaller work files use the ignored `build/` directory.
 
 The builder checks a relocated copy with spaces in its path, a temporary profile
 directory, and an environment without Python or registry configuration. It
@@ -72,8 +72,8 @@ definition validation, setup/auth help, and stdio initialization/call/ping/EOF.
 The MCP validation call uses invalid arguments and stops before credential reads
 or network dispatch. Startup constructs the HTTPS client, exercising bundled CA
 data. No login, keychain read, live API request, or account mutation is performed.
-Native browser login, credential access, authenticated requests, and installation
-on a clean machine remain explicit acceptance work for each built target.
+Use the [host checklist](../docs/mcp.md#manual-host-acceptance) to verify native
+login, credential access, authenticated requests and installation on each target.
 
 Keep the executable with its `_internal` directory. For a local inspection:
 
@@ -116,26 +116,24 @@ notice files fail verification before the executable is run.
 The wheel, source and native checks reject internal `.bandwidth` catalog data,
 local configuration, live-run journals, editable-install locations and private
 contract-reference records. The source build excludes these local inputs while
-retaining public examples, live-test scripts and fixtures. Aggregate public
-contract provenance is still checked by the existing contract validator.
+retaining public examples, live-test scripts and fixtures. The contract validator
+checks the bundled provenance.
 
 ## Claude upload ZIP and prompt
 
-The existing native build workflow also produces a small Claude plugin ZIP and
+The native build workflow produces a Claude plugin ZIP and
 setup/prompt download for each selected desktop target: macOS arm64/x86_64,
-Windows x86_64 and Linux x86_64. Linux ARM stays native-only. No new runner,
-release service, package registry, OAuth client or hosted MCP is introduced.
-Standard Desktop with Extensions can still use the optional MCPB; 3p Desktop
-uses the uploaded ZIP in its local Code tab. Native CLI/Codex/Grok distribution
-is unchanged.
+Windows x86_64 and Linux x86_64. Linux ARM uses native-archive installation.
+Standard Desktop with Extensions uses the optional MCPB; 3p Desktop uses the
+uploaded ZIP in its local Code tab.
 
-Package an already reviewed, clean-source native archive using the existing
+Package a reviewed, clean-source native archive using the
 build entry point. The source ID and native checksum must match its sidecars:
 
 ```sh
 uv run --frozen --no-sync python scripts/build_artifacts.py \
   --claude-plugin-assets dist/native --output-dir dist/claude \
-  --version 0.1.0 --target macos-arm64 --source-commit FULL_REVIEWED_COMMIT \
+  --version 0.1.0 --target macos-arm64 --source-commit SOURCE_COMMIT \
   --runtime-sha256 macos-arm64=REVIEWED_NATIVE_SHA256
 ```
 
@@ -153,26 +151,25 @@ unreleased catalog row. ZIP metadata records its source, native digest and the
 ZIP/prompt digests. The standard native archive remains a separate release asset.
 
 Upload rules prohibit top-level `bin/` and nested ZIPs. The adapter copies the
-existing installers under `server/`; its POSIX copy changes only the Linux
-launcher path to `/bin/sh server/harmony`. Original Codex/Grok scripts are not
-modified. Windows uses the existing PowerShell installer with a UTF-8 stdio
+installers under `server/`; its POSIX copy uses the Linux
+launcher path `/bin/sh server/harmony`. Windows uses the PowerShell installer with a UTF-8 stdio
 launcher. No executable or PyInstaller `base_library.zip` is embedded in the
 upload. The installer downloads/verifies/caches the ordinary native archive.
 
 The native matrix tests the actual extracted ZIP on its own OS using the
-existing fixture checker (one cold install, cached restart, CLI and stdio/EOF):
+fixture checker (one cold install, cached restart, CLI and stdio/EOF):
 
 ```sh
 uv run --frozen --no-sync python scripts/check_plugin.py --installer \
   --archive dist/native/harmony-VERSION-TARGET.tar.gz --sha256 NATIVE_SHA256 \
   --claude-plugin dist/claude/harmony-VERSION-claude-TARGET.zip \
-  --output-dir /absolute/path/to/new-private-check
+  --output-dir /absolute/path/to/new-installer-check
 ```
 
 Use the native `.zip` archive instead of `.tar.gz` on Windows. This uses a local
 archive transport fixture and no user keyring, browser login or public download.
-The generated ZIP itself contains no fixture/URL override. Real client and
-Windows/Intel/Linux acceptance remain per-platform evidence, not inferred passes.
+The generated ZIP contains no fixture or URL override. Use the
+[host checklist](../docs/mcp.md#manual-host-acceptance) to verify client installation and login.
 
 Build review artifacts with the usual workflow; ZIPs are automatic for supported
 selected targets. For a desktop release offering both Claude options, select
@@ -182,26 +179,24 @@ MCPB packer still consumes only native inputs. Review all outputs from the same
 successful source/run before publishing.
 
 Promotion downloads the selected native artifacts, their matching Claude plugin
-artifacts and the optional MCPB. It passes `--include-claude-zip` to the existing
+artifacts and the optional MCPB. It passes `--include-claude-zip` to the
 release helper and refuses missing/extra files, changed scripts/configuration,
 wrong native pins, altered setup instructions, bad checksums or source drift.
 The helper uploads these exact reviewed files together and checks GitHub's asset
 names/sizes/digests before publishing the draft. Native owner-approved checksums
 and source-exact plugin contents bind the ZIP; no extra workflow checksum input
-is required. Lower-level native-only helper calls remain available for legacy
-review sets; the normal workflow requires the new Claude assets.
+is required. Lower-level native-only helper calls accept native-only artifact sets; the
+workflow requires the matching Claude assets for desktop targets.
 
-No release is published by packaging or testing. Source must be merged/clean,
-then the owner builds, reviews and promotes through the existing workflow. Public
-GitHub download/client acceptance still follows repository visibility approval.
+Packaging and testing create local artifacts. To publish them, build from a
+clean default-branch commit and promote the validated artifacts through the release workflow.
 
 ## MCPB packaging
 
-The Grok/Cursor plugin and its Linux release launcher are unchanged. MCPB is an
-additional artifact containing the same reviewed native executables and complete
-`_internal` directories. It does not add a second application or auth flow.
+MCPB packages the native executables and complete `_internal` directories for
+the selected targets, together with a platform selector and setup instructions.
 
-On a macOS or Linux build machine, install Node.js/npm, then use the existing
+On a macOS or Linux build machine, install Node.js/npm, then use the
 builder with a directory containing **only** the selected native archive,
 `.sha256` and `.build.json` triples. Use the approved source commit and each
 archive's SHA-256, as with the native release helper. Keep the MCPB output
@@ -247,12 +242,12 @@ Outputs are `harmony-VERSION.mcpb`, its `.sha256` and
 `harmony-VERSION.build.json` with the native source/target/checksum inputs and
 packer version. This command creates local artifacts only. It does not upload,
 sign or notarize them, change the plugin release pin, or validate Claude host
-installation. The existing explicit browser setup and OS credential storage
-remain required before tool discovery. The bundled `SETUP.md` supplies the
+installation. Signed-out discovery offers `sign_in`; authenticated business calls use the
+saved session in the OS credential store. The bundled `SETUP.md` supplies the
 macOS/Linux and PowerShell commands using the installed executable. Host-specific
 installation/setup is documented in [the MCP guide](../docs/mcp.md#claude-desktop-and-claude-code);
 The same release workflow can optionally build/promote the reviewed MCPB, as
-described below. Live client acceptance remains separate from local packing.
+described below. Use the [plugin validation guide](plugin-acceptance.md) for host checks.
 
 ### Claude plugin metadata
 
@@ -262,7 +257,7 @@ Cursor catalog. The folder contains a manifest for each host: Cursor selects
 checks keep the shared identity, version and publisher fields aligned. A new
 runtime/package version requires updating the Cursor, Claude and Codex manifests,
 the native catalog versions/URLs and the MCPB URL;
-release wiring must publish that exact asset before claiming installation works.
+the release workflow publishes the asset at that exact URL.
 There is no additional hosted MCP endpoint or customer-side downloader here.
 
 With a Claude Code version supporting MCPB plugin references, validate both:
@@ -272,7 +267,7 @@ claude plugin validate ./plugins/harmony --strict
 claude plugin validate . --strict
 ```
 
-For private offline review, copy the catalog/plugin into a disposable directory,
+To validate local MCPB resolution, copy the catalog/plugin into a disposable directory,
 copy a reviewed MCPB inside that plugin, and change only the copied Claude
 manifest's `mcpServers` to `./review.mcpb`. Use a disposable `CLAUDE_CONFIG_DIR`
 with `claude plugin marketplace add /absolute/path/to/copy` and
@@ -286,24 +281,17 @@ The host creates `.mcpb-cache/` in installed plugin directories. That generated
 content is ignored/excluded from source packages and rejected by package path
 checks; commit the manifests/templates, not extracted runtimes.
 
-### Native verification coverage
+### Runtime validation
 
-The version 0.1.0 review builds checked on 2026-11-03 have this coverage:
-
-| Target | Offline runtime/archive checks | Browser login and saved-session acceptance |
-| --- | --- | --- |
-| macOS arm64 | Passed | Passed API access, CLI/MCP reads and MCP restart/session reuse |
-| Linux x86_64 | Passed, including a network-disabled Ubuntu 22.04 container without external Python | Reported passed on Grok Bot: login/keyring, CLI/MCP read parity, restart, logout/recovery and natural expiry |
-
-Other targets have not been revalidated with this auth build. The Grok account
-had no agents, so its read check used matching empty lists and an existing
-knowledge base. Live refresh and direct API token replay after logout were not
-tested; controlled tests cover refresh/rotation. Check existing sessions with
-`harmony auth status --verify --json` after installing a new build.
+The builder validates archive layout, bundled notices, CLI discovery, schema
+validation and MCP stdio startup/shutdown without using an account. Validate
+browser or device login, native credential storage, API reads, logout and session
+reuse on the execution machine with the [host checklist](../docs/mcp.md#manual-host-acceptance).
+Check an installed session with `harmony auth status --verify --json`.
 
 ### Linux runtime
 
-Run the existing builder inside a matching Linux environment, not directly with
+Run the builder inside a matching Linux environment, not directly with
 macOS Python. For a Linux x86-64 build:
 
 ```bash
@@ -325,10 +313,9 @@ and older glibc systems are not verified targets.
 The spec includes `keyring.backends.SecretService`; its SecretStorage/Jeepney
 dependencies are already conditional Linux entries in `uv.lock`. The archive
 includes those Python dependencies, not a desktop session, browser, D-Bus daemon,
-or unlocked Secret Service. Interactive login and session persistence still need
-testing on the actual Grok Bot computer. No plaintext token-store fallback or
-new login grant is introduced. Offline smoke tests require no account and do
-not access a real credential store.
+or unlocked Secret Service. The execution machine needs a D-Bus session and
+unlocked Secret Service to save credentials. Device login can use a browser on
+another device. Offline smoke tests require no account or real credential store.
 
 ## GitHub-hosted checks and runtime builds
 
@@ -416,15 +403,14 @@ also exercise release validation using the builder's real output layout.
 `validate_asset_set(..., checksums)` validates one complete selected target set.
 The publisher CLI accepts repeatable `--runtime-sha256 TARGET=SHA256` inputs;
 `--archive-sha256` retains the Linux x86_64 form. Both default to read-only
-validation. Every selected target must pass before GitHub mutation. Actual native
-login, signing and installed-host support remain separate acceptance checks.
+validation. Every selected target must pass before GitHub mutation. Use the
+[plugin validation guide](plugin-acceptance.md) to check installation and login.
 The workflow accepts the same selection through its `target` input and a
 `runtime_sha256` JSON map; the legacy Linux `archive_sha256` input still works.
 
 ## Promoting a reviewed MCPB with its runtimes
 
-This extends the existing native promotion. Native-only commands below still
-work. For Claude delivery, include the bundle in the **initial** release of that
+For Claude delivery, include the bundle in the **initial** release of that
 version; this helper does not append assets to an existing tag/release.
 
 1. From the default branch, build with the intended target set and
@@ -480,23 +466,22 @@ an unselected bundle is rejected as an unexpected file.
 
 These jobs do not sign/notarize, change repository visibility, dispatch themselves
 or alter the runtime pin. Official CLI schema/packing tests and release checks do
-not establish native OS compatibility or live host access. Follow the existing
-[plugin acceptance guide](plugin-acceptance.md#claude-bundle-acceptance) for the
-bounded Claude check; anonymous delivery waits for repository visibility approval.
+not establish native OS compatibility or live host access. Use the
+[plugin validation guide](plugin-acceptance.md#claude-bundle-validation) to check
+the released bundle, anonymous downloads, sign-in and read-only account access.
 
 ## Promoting a reviewed Linux build
 
-The existing Linux publish command remains supported. The same `release.yml`
-workflow now also accepts one target, `desktop` or `all` with reviewed checksums
+The `release.yml` workflow accepts one target, `desktop` or `all` with reviewed checksums
 for that exact selection. It downloads only matching native artifacts from an
 earlier successful default-branch build in the same repository, together with
 that run's matching Claude ZIP/prompt artifacts. It does not
 rebuild or upload wheel/source packages. The default remains `operation=build`.
 Only the promotion job receives `contents: write` and `actions: read`; other jobs
 retain read-only contents permission. It uses the built-in workflow token, not
-customer credentials or a new publishing service.
+customer credentials.
 
-After the code is merged, prepare the release while the repository is still private:
+Prepare a release from a clean default-branch commit:
 
 1. Dispatch **Build and release native runtime** on the default branch with `operation=build`,
    `version=0.1.0` (or the current project version), and `target=linux-x86_64`.
@@ -517,15 +502,13 @@ After the code is merged, prepare the release while the repository is still priv
    names, sizes, SHA-256 digests, release tag and source commit before publishing
    the draft with `--release-id`. Existing tags/releases are never overwritten.
 
-Publish the private release before merging a checksum-pin change: promotion
-requires the default branch to still identify the reviewed build commit. After
-promotion succeeds, replace `unreleased` in `plugins/harmony/runtime.tsv` with
-that archive's SHA-256. Keep its version and canonical release URL consistent.
-Merge this plugin-only pin change before making the repository public; do not
-rebuild or replace the already published native bytes to include their own hash.
-Normal branch development can continue once promotion is complete.
+Publish the runtime before updating its catalog pin: promotion requires the
+default branch to identify the validated build commit. After publication, set
+the archive SHA-256 in `plugins/harmony/runtime.tsv` and keep its version and
+canonical release URL consistent. Commit the catalog update separately; the
+native archive is not rebuilt to include its own checksum.
 
-Owner command example, with reviewed values substituted (this does not change repository visibility):
+Publish with the validated run ID and archive checksum:
 
 ```bash
 gh workflow run release.yml --ref main \
@@ -561,7 +544,7 @@ Harmony runtime users do not need these release tools. Without `--publish` or
 `--release-id` explicitly verifies and publishes the action-created draft; it
 never creates another tag or uploads another copy. The offline tests mock those
 GitHub calls; no public repository or anonymous download is required to verify the decision paths. Native freeze,
-archive extraction, relocation, CLI and MCP checks remain in the existing builder.
+archive extraction, relocation, CLI and MCP checks remain in the builder.
 The final anonymous GitHub download and plugin-launcher checks happen after
 visibility approval. Their expected asset layout is:
 
@@ -663,17 +646,15 @@ artifacts from `review_run_id`. Its [implementation uses Minimatch](https://gith
 and its [documented merge option](https://github.com/actions/download-artifact/tree/v4#download-multiple-filtered-artifacts-to-the-same-directory)
 produces the flat asset directory required by the publisher. Missing or unexpected
 files still fail the publisher's complete-set check before any release mutation.
-Input values are passed through environment variables and Python argument lists,
-not interpolated into executable shell text. Existing read/write job permissions,
-source/run validation and immutable-release behavior are unchanged.
+Input values are passed through environment variables and Python argument lists.
+Build jobs have read-only permissions; the publisher validates the source and
+artifact set and preserves existing releases.
 
 The native job summary explicitly reports verification scope. No distribution
 signing or notarization mechanism is configured; macOS builds remain ad-hoc signed.
 Automated archive/CLI/MCP checks do not prove real browser login, native keyring
-access or installed-host behavior. Retain the existing Linux/Mac ARM acceptance
-records and validate new claimed platform/package combinations on actual machines.
-Signing integration awaits the organization's existing identity/process; no new
-signing credentials, shared security resources or auth grants are introduced here.
+access or installed-host behavior. Use the [plugin validation guide](plugin-acceptance.md)
+to check the published files, sign-in and session reuse on each execution platform.
 
 ## Plugin runtime launcher
 
@@ -724,110 +705,75 @@ Cache hits use the completed user-owned installation without another download.
 The cache relies on the current account's filesystem permissions; it is not a
 boundary against that same account editing its own executable or launcher.
 Bootstrap diagnostics use stderr. After exec, CLI output/exit codes and MCP
-protocol traffic are the native executable's own. Auth/session/keyring behavior
-and the existing 32 tools are unchanged.
+protocol traffic are the native executable's own. Account calls use the same
+native CLI, MCP tools and credential store as direct installation.
 
-## Offline plugin acceptance and private handoff
+## Offline plugin validation
 
-`scripts/check_plugin.py` validates the complete marketplace/manifest/MCP command
-path against a supplied Linux x86_64 native archive. Run it in the existing Linux
-Python 3.13 development environment with a reviewed archive and known checksum:
+`scripts/check_plugin.py` validates the marketplace, manifest and MCP command
+against a supplied Linux x86_64 native archive. Run it in a Linux Python 3.13
+development environment with a known archive checksum:
 
 ```sh
 uv run --frozen --no-sync python scripts/check_plugin.py \
   --archive /path/to/harmony-VERSION-linux-x86_64.tar.gz \
-  --sha256 REVIEWED_ARCHIVE_SHA256 \
-  --output-dir /path/to/new-private-fixture
+  --sha256 ARCHIVE_SHA256 \
+  --output-dir /path/to/new-plugin-check
 ```
 
-It verifies the archive before execution, copies the actual plugin files,
-changes only the copy's pin and serves the local archive through a test-only curl
-fixture. The existing stdio checker now accepts the manifest's argument list;
-its ordinary native-build default is unchanged. Cold initialization, safe
-validation, ping and EOF are checked through the real launcher/runtime. A cached
-32-tool CLI inventory must succeed even when the fixture downloader would fail.
-Timings describe this local fixture, not real GitHub network latency.
+The checker verifies the archive before execution, copies the plugin files and
+changes only that copy's pin. A test-only curl fixture supplies the local archive.
+It checks cold MCP initialization, invalid-input handling, ping and EOF through
+the real launcher, then checks cached CLI discovery without another download.
+Configuration and cache directories are isolated; no account or keyring is used.
+The Linux native build runs this check after archive creation.
 
-The same check runs after Linux x86_64 archive creation in the existing native
-workflow. Public source CI runs the dependency-independent plugin tests; no new
-workflow, credential or platform API permission is required. Other native targets
-retain their existing checks. The test module keeps distinct process behaviors
-separate and groups shared invalid-input/archive cases without a large matrix.
+The output directory contains `offline-report.json`, the copied plugin, the
+archive and `prepare.sh`. The preparation script populates the receiving Linux
+machine's runtime cache from that local archive for manual host testing. It does
+not sign in or persist transport overrides. These local checks leave the source
+catalog unchanged and measure local installation rather than GitHub latency.
 
-The new output directory includes `offline-report.json` and a private handoff
-copy. `prepare.sh` populates the receiving machine's ordinary cache using the
-same launcher and local archive for that one command. It requires no external
-Python on the receiving machine, does not sign in, and does not persist fixture
-PATH variables. The subsequent user login and MCP launch use the ordinary
-profile/keyring environment. The production catalog remains untouched.
-
-Follow [private plugin acceptance](plugin-acceptance.md) for transfer,
-explicit user login, bounded read parity, restart, logout/recovery and expiry
-checks on Grok Bot. Record actual host/import coverage separately from offline
-fixture success. Do not add GitHub credentials, new scopes or a public tunnel to
-work around the private repository. Anonymous release delivery and marketplace
-installation remain post-approval checks.
+Use [plugin validation](plugin-acceptance.md) for anonymous release downloads,
+MCP registration, sign-in, read parity, restart and logout checks.
 
 ## Codex metadata and native setup
 
-The existing `.claude-plugin/marketplace.json` is accepted by Codex 0.166.0;
-there is no additional catalog or private `.agents`/`.codex` configuration in the
-source tree. The same plugin folder adds `.codex-plugin/plugin.json` declaring
-`./codex-skills/`. The documented compatibility format avoids making Cursor
-`mcp.json` the portable Codex MCP configuration. Its setup skill resolves the plugin root from its loaded
-`SKILL.md` path, so neither a Cursor placeholder nor an assumed cache path is used.
-The local Codex CLI may report skills at the marketplace source location rather
-than the install-cache location; both keep the same relative layout.
+Codex uses `.claude-plugin/marketplace.json` and the plugin folder's
+`.codex-plugin/plugin.json`, which declares `./codex-skills/`. The setup skill
+resolves the plugin root relative to its loaded `SKILL.md`. It installs a native
+runtime and registers its absolute stdio command with `codex mcp add`.
 
-Direct MCPB loading did not register a server in the tested Codex version. A JSON
-control registered one. The adapter therefore uses the planned setup fallback:
-install a native runtime once and register its absolute stdio command through
-`codex mcp add`. The existing Claude MCPB and Grok paths remain independent.
-The optional automatic onboarding metadata did not resolve in this CLI, so the
-manifest exposes the ordinary setup skill and makes no automatic-setup claim.
+`bin/install-runtime` uses the Linux x86_64 launcher or the macOS installer.
+On macOS it locks installation with `shlock`, verifies the download SHA-256 and
+archive layout, and atomically moves the complete runtime into the user cache.
+Windows uses `install-runtime.ps1`, an exclusive file lock, SHA-256 and .NET ZIP
+validation. The installers print the absolute cached executable path on stdout;
+diagnostics use stderr. They do not authenticate or register MCP connections.
 
-`bin/install-runtime` reuses the existing Linux x86_64 launcher. On Mac it reads
-the same pinned catalog, locks installation with native `shlock`, verifies the
-HTTPS download/SHA-256 and safe archive layout, stages the complete runtime and
-atomically moves it into the user cache. Windows uses `install-runtime.ps1` with
-an exclusive file lock, SHA-256/.NET ZIP checks and a native user-cache directory.
-Both print only the absolute cached executable path on stdout. They do not open
-a browser, register Codex or run account operations themselves. The skill keeps
-those steps explicit, reuses a verified saved session and preserves other MCP
-entries. No runtime package-manager dependency or server supervisor is added.
+The macOS lock wait is bounded to 150 seconds. Lock-access errors stop setup
+with cache-access guidance. The setup skill reuses verified sessions and existing
+Harmony connection names and preserves unrelated MCP entries.
 
-The Mac native setup helper retries silent `shlock` contention within its existing
-150-second bound. Reported lock errors stop immediately with cache-access and
-execution-approval guidance. The setup skill handles permission requests and
-existing connection names; no native runtime rebuild is needed for those changes.
+`runtime.tsv` supplies versioned URLs and checksums for macOS arm64/x86_64,
+Windows x86_64 and Linux x86_64. Keep each URL, version and checksum aligned with
+the published archive. Linux ARM uses manual native-archive installation.
 
-The fixed `runtime.tsv` now has Mac arm64/x86_64 and Windows x86_64 rows as well
-as the original Linux row. Keep pins `unreleased` until their genuine native
-archives are reviewed/published; then set each desired row's actual native hash
-and keep its version/URL aligned. The optional Linux ARM build still has manual
-native installation; it is not claimed by the automated setup skill.
-
-Use the extended existing checker on the matching native host:
+Run the installer checker on the matching native host:
 
 ```bash
 uv run --frozen --no-sync python scripts/check_plugin.py --installer \
   --archive /path/to/harmony-VERSION-TARGET.tar.gz \
-  --sha256 REVIEWED_NATIVE_SHA256 \
-  --output-dir /path/to/new-private-installer-review
+  --sha256 NATIVE_SHA256 \
+  --output-dir /path/to/new-installer-check
 ```
 
-Use `.zip` for Windows. It copies the real plugin, pins only that private copy
-and substitutes local transport at the process boundary (a curl fixture or
-PowerShell function). Cold install, cached startup without another download,
-native version, static 32-tool inventory and offline stdio checks must pass.
-No runtime URL override, login, account request or production catalog edit is used.
-The existing native workflow runs it after archive creation on the four desktop
-targets; Linux keeps the original Grok check too. Actual Windows execution still
-needs that Windows runner or a Windows workstation. Windows script signing and
-policy compatibility are separate platform acceptance, not something the helper
-bypasses. The existing [acceptance guide](plugin-acceptance.md#recorded-codex-acceptance--2026-11-09)
-records a passed authenticated Mac/CLI read/restart check. Real GitHub delivery,
-final release bytes and other host/platform combinations remain owner acceptance.
+Use `.zip` for Windows. The checker pins a copied plugin and supplies local
+transport at the process boundary. It verifies cold install, cached startup,
+native version, the 32-operation CLI inventory and offline MCP stdio behavior.
+The native workflow runs it on the four desktop targets. OS execution policies
+apply normally. See [Codex validation](plugin-acceptance.md#codex-setup-validation)
+for registration, account reads and saved-session checks.
 
 ## Contract maintenance prerequisites
 

@@ -16,7 +16,7 @@ harmony agents create --file examples/jenny.json --profile production --json
 
 Local validation needs no login, profile configuration, or network access. Use
 `--file -` for explicit stdin input. Online preflight uses the normal saved
-session and requires both `harmony:read` and `harmony:write`, matching the planned
+session and requires both `harmony:read` and `harmony:write`, matching the
 complete creation workflow. It creates no account resources.
 
 Successful validation and returned preflight results include
@@ -61,9 +61,8 @@ supported and required variable keys.
 
 The convention is advertised in MCP initialization instructions, create/update
 and type-discovery tool descriptions, create/update schema descriptions/examples,
-and the offline CLI tool list, schemas, and command help. No separate top-level
-personality/business aliases or new required fields are introduced. Update
-variables retain the backend's merge-by-key behavior.
+and the offline CLI tool list, schemas, and command help. Use the variables
+object for personality and business information. Variable updates merge by key.
 
 New skills use the existing create-and-attach fields without `agent_id`.
 Complete definitions support the `FAQ` and `SCHEDULING` agent types. The raw
@@ -78,7 +77,7 @@ FAQ containing `question` and `answer`. Reused knowledge bases accept only
 `existing_id`; attaching one does not implicitly modify its FAQs. Use the
 existing FAQ operations for explicit edits to a shared collection.
 
-The schema preserves reviewed field types, enums, lengths, and UUID constraints.
+The schema enforces field types, enums, lengths, and UUID constraints.
 Local validation also checks the combined greeting and duplicate references.
 Fields for activation, arbitrary requests, direct attachment IDs inside `agent`,
 or mixed create/reference entries are rejected.
@@ -106,8 +105,8 @@ The backend currently supplies a fixed `greeting_disclosure` and includes it in
 `resolved_greeting` independently of `recording_enabled`. Harmony reports those
 fields unchanged. Setting recording to false does not remove that fixed text.
 The text and recording flag are separate fields; neither observation alone
-establishes what audio the provider actually persisted. This client change does
-not alter disclosure wording, recording behavior, or backend policy.
+establishes what audio the provider actually persisted. The backend controls
+disclosure wording, recording behavior, and policy.
 
 ## Online checks
 
@@ -121,7 +120,7 @@ authorizes every API request:
 3. Validate each new skill configuration through the existing non-mutating
    `POST /skills/types/{skill_type}/integration-config/validate` endpoint.
 
-The fixed preflight operation set must remain marked read-only in the reviewed
+The fixed preflight operation set is marked read-only in the
 catalog. It includes no resource creation, attachment, FAQ write, phone allocation,
 provider credential refresh, or activation. It stops on the first failed check.
 Pending references produce an incomplete result with `pending: true` and CLI
@@ -230,7 +229,7 @@ command. Phone allocation/activation requires the separate explicit
 `contracts/agent-definition.schema.json` is derived from the checked-in REST
 constraints and FAQ input schema. The existing exporter regenerates it, and
 contract/package checks verify it against those constraints. The source REST
-bundle and its provenance remain unchanged.
+bundle has its own provenance and integrity checks.
 
 The shared creation-input parser supports either flat primitive arguments or
 an exclusive `definition` wrapper, with write-only permission requirements for

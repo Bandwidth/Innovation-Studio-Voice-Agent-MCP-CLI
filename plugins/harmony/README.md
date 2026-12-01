@@ -2,21 +2,16 @@
 
 Create and manage Harmony voice agents, lead-qualification skills and FAQ
 knowledge bases. Inspect calls/leads and manage call routing through the same
-account permissions as the Harmony CLI. The local MCP server offers up to 32
-business tools, filtered by your current permissions, plus a `sign_in` tool.
-
-**Release status:** marketplace installation is not available yet. The runtime
-release has not been pinned, so the launcher currently stops with
-`No approved runtime release is pinned yet`. That is a release configuration
-issue; signing in will not resolve it. The setup steps below apply once an
-approved runtime is available.
+account permissions as the Harmony CLI. A signed-in session exposes 32
+business tools plus a `sign_in` tool. The Harmony API authorizes each request.
+The plugin installs a versioned native runtime and connects it over stdio.
 
 ## Grok Bot / Cursor requirements
 
 - Linux x86_64 with glibc 2.35 or newer, on the machine running the MCP process.
 - A Harmony account with the permissions for the actions you want to perform.
-- A usable browser, D-Bus session and unlocked Secret Service for sign-in and
-  secure session storage.
+- A browser on this or another device for device-code sign-in, plus a D-Bus
+  session and unlocked Secret Service on the MCP host for secure session storage.
 - Standard Linux tools, including curl, GNU tar/coreutils and `flock` from
   util-linux. A separate Python installation is not required.
 
@@ -25,7 +20,7 @@ signing in on a different machine does not transfer its saved session.
 
 ## Install and sign in
 
-When the plugin is available, install the **Harmony** plugin through your host's
+Install the **Harmony** plugin through your host's
 plugin manager. It registers one local stdio server. Disable any previous manual
 Harmony registration, such as `user-harmony`, to avoid duplicate tool sets.
 
@@ -34,18 +29,20 @@ and `bin/`. Use the resolved command path in the host's MCP configuration or log
 to locate it. On that same machine, open a terminal in this directory and run:
 
 ```sh
-./bin/harmony --profile production setup
-./bin/harmony --profile production auth status --verify --json
+./bin/harmony --profile production-device setup
+./bin/harmony --profile production-device auth status --verify --json
 ```
 
-Complete sign-in yourself in the browser that opens. Do not put passwords or
+Open the displayed verification link in any browser and enter the user code.
+Complete sign-in and MFA yourself. Do not put passwords or
 tokens in chat, plugin settings or MCP configuration. Setup verifies Harmony API
 access and saves the session in the OS credential store. There are no API keys
 or token variables to configure for this plugin.
 
 CLI setup is optional once MCP is connected: ask the agent to use `sign_in`
-with action `start`, complete browser sign-in, then check action `status` after
-its returned delay. A status result includes a browser link if needed. Signed-out
+with `{"action":"start","method":"device"}`, complete device sign-in, then check
+action `status` after its returned delay. Status includes the verification link
+and user code while awaiting approval. Signed-out
 MCP discovery offers only this tool; initialization never starts login. Refresh
 tools or reconnect after success. A read/write account can see the 32 business
 tools plus `sign_in`. Only one bounded login attempt runs per server process.
@@ -63,6 +60,12 @@ It is not a value you need to set in a terminal or the plugin's Configure page.
 The host launches the process and connects over stdin/stdout; you do not start a
 separate HTTP server or configure a port.
 
+For a remote or sandboxed browser, configure the launch arguments as
+`--profile production-device mcp serve` to make device login the default. When
+using the plugin's default `production` arguments, an explicit `method: device`
+on `sign_in` selects the device client and saved session for that connection.
+Use `production` browser login when a browser can reach this machine's localhost.
+
 The launcher downloads the pinned native archive when needed, verifies its
 checksum and keeps the executable beside its `_internal` directory in your
 private user cache. Later launches reuse that installation. It does not compile
@@ -71,8 +74,9 @@ stderr; stdout is reserved for MCP messages while serving.
 
 ## Sessions and troubleshooting
 
-The CLI and MCP server share the saved session for the `production` profile.
-Always use that profile for setup and account commands used with this plugin.
+The CLI and MCP server share the saved session for the selected profile. Use
+`production-device` for device login or `production` for browser login, including
+subsequent CLI account commands and logout.
 
 | Situation | Action |
 | --- | --- |
@@ -90,7 +94,7 @@ by the authorization service.
 To remove the local session:
 
 ```sh
-./bin/harmony --profile production auth logout
+./bin/harmony --profile production-device auth logout
 ```
 
 Later account requests from an already running MCP process observe logout. A
@@ -115,11 +119,10 @@ and phone-number allocation remain separate operations.
 ## Claude clients
 
 The same plugin folder also contains `.claude-plugin/plugin.json`. Claude Code
-uses it to download the versioned Harmony MCPB; Cursor uses its existing
-`.cursor-plugin/plugin.json` and Linux launcher. The MCPB release is not available
-yet, so Claude installation remains pending release publication and acceptance.
+uses it to download the versioned Harmony MCPB; Cursor uses
+`.cursor-plugin/plugin.json` and Linux launcher.
 
-Once available, use Claude Code's custom marketplace:
+Use Claude Code's custom marketplace:
 
 ```text
 /plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
@@ -131,8 +134,8 @@ MCPB; third-party (3p) Desktop can upload the platform-specific ZIP through
 **Customize → Plugins → Upload plugin**, then use a fresh local Code session.
 GitHub Releases supply `harmony-VERSION-claude-TARGET.zip` plus its matching
 `-setup.md` prompt and checksum sidecars. The ZIP contains a standard `.mcp.json`
-adapter to the existing native installer/cache; it does not import an MCPB.
-The existing Git-based Claude marketplace remains the MCPB-compatible option.
+adapter to the native installer/cache; it does not import an MCPB.
+The Git-based Claude marketplace uses the MCPB.
 Claude Code also supports [direct MCP installation](../../docs/mcp.md#claude-code-direct-mcp-installation)
 without this plugin or an MCPB. Reuse `bin/install-runtime` on macOS/Linux or
 `bin/install-runtime.ps1` on Windows, then register the returned native executable
@@ -151,7 +154,7 @@ runtime together and use the same `production` profile for setup and MCP.
 
 ## Codex
 
-Codex uses the existing Claude catalog with this folder's
+Codex uses the Claude catalog with this folder's
 `.codex-plugin/plugin.json`. Install it with:
 
 ```bash
@@ -162,15 +165,11 @@ codex plugin add harmony@harmony-plugins
 Ask Codex to use the Harmony setup skill in a new session. It installs the pinned
 native archive, guides explicit browser sign-in, and registers the cached absolute
 MCP command. It preserves unrelated servers and does not import the Claude MCPB.
-Mac/Linux and Windows use the supplied platform installers; current catalog rows
-remain `unreleased` until the maintainer pins reviewed native release hashes.
+Mac/Linux and Windows use the supplied platform installers and runtime catalog.
 Follow the [Codex setup guide](../../docs/mcp.md#codex-local-plugin-setup) for
 supported platforms, session behavior, upgrades and removal. The guide also
 contains the [copy/paste setup prompt](../../docs/mcp.md#copypaste-setup-prompt-for-codex).
 Use it in a local coding session with terminal access and the Codex CLI available.
-Mac ARM live discovery/read/restart passed with Codex 0.166.0 and a private native
-review runtime; public GitHub delivery and other host/platform combinations need
-their own acceptance checks.
 
 ## Support and service information
 
@@ -182,5 +181,4 @@ Do not include tokens or full account records.
 [Terms of service](https://harmony.labs.bandwidth.com/legal/terms) ·
 [Privacy policy](https://harmony.labs.bandwidth.com/legal/terms#legal-innovation-studio-services-privacy-policy)
 
-The project's software license has not yet been selected. Third-party components
-retain their respective licenses.
+Third-party components retain their respective licenses.

@@ -10,33 +10,31 @@ configuration and phone allocation are separate actions.
 
 ## Install and sign in
 
-Use the native archive for the machine that runs the MCP process. Extract the
-archive and keep `harmony` (`harmony.exe` on Windows) beside its matching
+Download the native archive for the machine that runs the MCP process from
+[GitHub Releases](https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases).
+Extract the archive and keep `harmony` (`harmony.exe` on Windows) beside its matching
 `_internal` directory. Verify the download's SHA-256 against the release checksum.
 The native package includes Python and its runtime dependencies.
 
-On Grok Bot, install and run Harmony on the Bot's computer. A custom local-command
-connection has been tested on Linux x86-64. This repository also contains one
-[Harmony plugin](plugins/harmony/README.md) in a multi-plugin layout; its runtime
-release pin and marketplace publication remain pending. Build targets and their
-acceptance limits are described in the [build guide](scripts/README.md#native-runtime-build).
+On Grok Bot, install and run Harmony on the Bot's computer and use the
+`production-device` profile for device-code sign-in. The
+[Harmony plugin](plugins/harmony/README.md) installs a checksum-pinned runtime
+from GitHub Releases. See the [build guide](scripts/README.md#native-runtime-build)
+for native targets and runtime requirements.
 
 Claude Code supports [direct native MCP installation](docs/mcp.md#claude-code-direct-mcp-installation)
 without a plugin or MCPB, including local Desktop Code-tab sessions that permit
-stdio servers. The existing installer returns the executable for Claude's MCP
+stdio servers. The installer returns the executable for Claude's MCP
 registration. Claude Desktop has two installation options: **MCPB** for standard Desktop
 with Extensions, or a platform-specific **ZIP plugin** for third-party (3p)
 Desktop's local Code tab. ZIPs and matching setup/prompt files are release assets;
-the ZIP reuses the existing native installer and cache. The private Mac ARM upload
-path worked in the owner's app; public delivery and other-platform acceptance
-remain separate. See the [Claude setup guide](docs/mcp.md#claude-desktop).
+the ZIP uses the native installer and cache. See the
+[Claude setup guide](docs/mcp.md#claude-desktop).
 
 Codex uses the same plugin catalog with a setup skill that installs and registers
 the matching native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
-Native release hashes still need to be pinned before customer installation. The
-MCP guide includes a [copy/paste Codex setup prompt](docs/mcp.md#copypaste-setup-prompt-for-codex);
-authenticated Mac/CLI discovery, one owned read and restart/session reuse have
-passed with a private native review runtime.
+The MCP guide includes a
+[copy/paste Codex setup prompt](docs/mcp.md#copypaste-setup-prompt-for-codex).
 
 From the installation directory, or with the executable on your PATH:
 
@@ -191,8 +189,7 @@ The package check validates source/wheel contents and isolated entry points.
 Native builds reuse [scripts/build_artifacts.py](scripts/build_artifacts.py) and
 the [build guide](scripts/README.md). PR checks run a focused public dependency
 subset; the manual runtime-build workflow runs the full locked checks. See [test ownership](tests/README.md)
-for focused suites. Generated environments, packages, live journals and internal
-planning notes are gitignored.
+for focused suites. Generated environments, packages and live journals are gitignored.
 Contract maintenance keeps detailed reference-source records outside the
 packaged contracts; see the [export and validation guide](scripts/README.md#export).
 
@@ -204,5 +201,5 @@ Do not send access/refresh tokens, recording URLs or full account journals.
 
 Service information: [Terms of service](https://harmony.labs.bandwidth.com/legal/terms)
 and [Privacy policy](https://harmony.labs.bandwidth.com/legal/terms#legal-innovation-studio-services-privacy-policy).
-The project's software license has not yet been selected; third-party components
-retain their respective licenses.
+Third-party components retain their respective licenses.
+Contact [harmony@bandwidth.com](mailto:harmony@bandwidth.com) for software licensing inquiries.

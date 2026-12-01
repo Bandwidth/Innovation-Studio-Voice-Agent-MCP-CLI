@@ -8,10 +8,10 @@ and keep their CLI version aligned with `MCPB_CLI_VERSION`.
 The `tmp` override selects 0.2.7, covering GHSA-52f5-9888-hmc6,
 GHSA-ph9p-34f9-6g65 and GHSA-7c78-jf6q-g5cm without changing the pack command.
 
-The official MCPB CLI 2.1.2 still requires Zod 3. Its version remains within the
+The official MCPB CLI 2.1.2 requires Zod 3. Its version is within the
 affected range of [GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5).
 The available fix is Zod 4.6.6, which is outside that supported dependency range.
 This project passes only its source-controlled, generated manifest to `mcpb pack`;
 it does not accept untrusted manifest collections or ship the packer's JavaScript
-dependencies. Retain this build-only advisory disposition until the upstream CLI
-supports a fixed Zod release; do not force an incompatible major-version override.
+dependencies. Build-tool updates must preserve compatibility between the CLI
+and its schema library.
