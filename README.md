@@ -48,8 +48,9 @@ Setup opens a browser for sign-in and verifies Harmony API access before saving
 credentials in the native OS credential store. Users do not mint API keys or put
 tokens in prompts/configuration. Linux requires a D-Bus session and unlocked
 Secret Service; device sign-in can use a browser on another machine.
-Refresh is available only when the auth service
-issues an approved refresh token; otherwise sign in again after expiry.
+Both login modes request `offline_access` so the auth service can issue a refresh
+token. The client renews access tokens automatically when needed while that
+refresh grant is valid; sign in again when it expires or is revoked.
 
 See [login and profiles](docs/cli.md#login-and-profiles) for permissions, browser
 callbacks, native storage and troubleshooting.

@@ -17,7 +17,7 @@ DEVICE_PROFILE = "production-device"
 DEFAULT_ISSUER = "https://auth.labs.bandwidth.com/services/9cbe4266-2685-4367-82bd-902e04ee41f6"
 DEFAULT_CLIENT_ID = "965d84f9-c124-4009-8c6e-02ea56173ff5"
 DEFAULT_DEVICE_CLIENT_ID = "16241ecd-041b-4dd2-8526-9896c555e7fb"
-DEFAULT_SCOPES = ("openid", "profile")
+DEFAULT_SCOPES = ("openid", "profile", "offline_access")
 _PROFILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 

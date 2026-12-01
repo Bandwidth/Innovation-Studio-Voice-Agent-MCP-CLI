@@ -129,6 +129,7 @@ async def test_live_mcp_mode_switches_use_correct_clients_sessions_refresh_and_l
     key = RSAKey.generate_key(2048)
     store = CredentialStore(backend=MemoryKeyring(), lock_directory=tmp_path / "locks")
     authorization = {}
+    requested_scopes = {}
     grants = []
     reads = []
     deliveries = []
@@ -137,6 +138,7 @@ async def test_live_mcp_mode_switches_use_correct_clients_sessions_refresh_and_l
     def opener(url):
         authorization.update(parse_qs(urlsplit(url).query))
         assert authorization["client_id"] == [DEFAULT_CLIENT_ID]
+        requested_scopes[DEFAULT_CLIENT_ID] = authorization["scope"][0].split()
 
         def deliver():
             query = urlencode({"state": authorization["state"][0], "code": "test-code"})
@@ -164,6 +166,7 @@ async def test_live_mcp_mode_switches_use_correct_clients_sessions_refresh_and_l
         assert "client_secret" not in body and "authorization" not in request.headers
         if request.url.path.endswith("/device_authorization"):
             assert body["client_id"] == [DEFAULT_DEVICE_CLIENT_ID]
+            requested_scopes[DEFAULT_DEVICE_CLIENT_ID] = body["scope"][0].split()
             return httpx.Response(
                 200,
                 json={
@@ -190,11 +193,11 @@ async def test_live_mcp_mode_switches_use_correct_clients_sessions_refresh_and_l
             200,
             json={
                 "access_token": f"access-{method}",
-                "refresh_token": f"refresh-{method}",
+                **({"refresh_token": f"refresh-{method}"} if "offline_access" in requested_scopes[client_id] else {}),
                 "id_token": jwt.encode({"alg": "RS256", "kid": "offline-key"}, claims, key),
                 "expires_in": 3600,
                 "token_type": "Bearer",
-                "scope": "openid profile",
+                "scope": " ".join(requested_scopes[client_id]),
             },
         )
 

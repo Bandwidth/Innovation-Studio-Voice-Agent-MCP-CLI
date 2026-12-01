@@ -136,7 +136,8 @@ harmony agents get '<agent-id>' --profile local --json
 
 ### Profile configuration
 
-Both built-in profiles use the bundled endpoints and `openid`/`profile` scopes.
+Both built-in profiles use the bundled endpoints and request `openid`, `profile`
+and `offline_access` scopes.
 No configuration file is required. Login mode depends on connectivity, not the
 MCP application's name or operating system. The same executable supports both:
 
@@ -146,8 +147,15 @@ MCP application's name or operating system. The same executable supports both:
 | `production-device` | Device code | `16241ecd-041b-4dd2-8526-9896c555e7fb` |
 
 The profiles keep separate saved sessions. Refresh and logout use the client that
-issued each session. Switching to the new browser registration requires a fresh
-browser sign-in; credentials from the old registration are not moved to it.
+issued each session. The OAuth registrations must allow `offline_access` and the
+`refresh_token` grant with a `grant_lifetime` refresh policy. The client refreshes
+on a session request when the access token has expired or has at most 60 seconds
+left. Access-token and refresh-grant lifetimes are controlled by the auth service.
+
+When enabling `offline_access` for an access-only installation, restart the MCP
+process and sign in once to obtain a refresh-enabled session. An explicit `scopes` entry
+in an existing configuration overrides the defaults; include `offline_access`
+there to request refresh access. Changing scopes selects a separate saved session.
 
 Nonsecret overrides use:
 
@@ -166,15 +174,16 @@ For example, an explicitly registered public-client override is:
     "production": {
       "client_id": "REGISTERED_PUBLIC_CLIENT_ID",
       "login_method": "browser",
-      "scopes": ["openid", "profile"],
+      "scopes": ["openid", "profile", "offline_access"],
       "callback_url": "http://127.0.0.1:8765/callback"
     }
   }
 }
 ```
 
-Use only the settings/scopes registered for that client. Add `offline_access`
-only when approved by the service; it is not required for ordinary sign-in.
+Use only the settings/scopes registered for that client. A custom registration
+without refresh access can override `scopes` to `["openid", "profile"]`; that
+session requires another explicit sign-in after the access token expires.
 Never place passwords, access/refresh tokens or a client secret in this file.
 `login_method` accepts `browser` or `device`. Named profiles without a custom
 client ID select the matching bundled registration. An explicit custom client ID

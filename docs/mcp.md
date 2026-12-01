@@ -549,6 +549,12 @@ Initialization returns guidance from `mcp/instructions.py`, including the exact
 setup command for the selected profile and rules for interpreting asynchronous
 and partial results. It succeeds while signed out and never starts login.
 
+Both built-in profiles request `offline_access`. When the auth service issues a
+refresh token, the CLI and MCP share its secure storage and refresh automatically
+on the next session request near or after access-token expiry. A short access-token
+lifetime does not require another device approval while refresh remains valid.
+Changing the requested scopes requires one fresh sign-in and an MCP restart.
+
 | Session state | MCP behavior | User/host action |
 | --- | --- | --- |
 | Signed out | Initialization succeeds; listing offers only `sign_in`; business calls require authentication | Start explicit sign-in through the tool, or use CLI setup |
