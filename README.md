@@ -201,5 +201,5 @@ Do not send access/refresh tokens, recording URLs or full account journals.
 
 Service information: [Terms of service](https://harmony.labs.bandwidth.com/legal/terms)
 and [Privacy policy](https://harmony.labs.bandwidth.com/legal/terms#legal-innovation-studio-services-privacy-policy).
+Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Bandwidth.
 Third-party components retain their respective licenses.
-Contact [harmony@bandwidth.com](mailto:harmony@bandwidth.com) for software licensing inquiries.

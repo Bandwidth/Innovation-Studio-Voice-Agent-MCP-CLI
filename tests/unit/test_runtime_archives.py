@@ -442,6 +442,8 @@ def test_claude_zip_reuses_native_pins_and_produces_versioned_setup_assets(tmp_p
     assert len(selected) == len(targets) * 8
     baseline = release.claude_payload("0.1.0", "windows-x86_64", checksums["windows-x86_64"])
     checkout = tmp_path / "Windows line endings"
+    checkout.mkdir()
+    shutil.copy2(release.PROJECT_ROOT / "LICENSE", checkout / "LICENSE")
     for relative in ("packaging/claude", "plugins/harmony"):
         shutil.copytree(release.PROJECT_ROOT / relative, checkout / relative)
     for path in checkout.rglob("*"):

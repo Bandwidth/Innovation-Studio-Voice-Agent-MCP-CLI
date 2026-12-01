@@ -315,6 +315,7 @@ def claude_payload(version: str, target: str, digest: str) -> dict[str, bytes]:
         ".mcp.json": (json.dumps(config, indent=2) + "\n").encode(),
         "runtime.tsv": f"{version}\t{target}\t{digest}\t{url}\n".encode(),
         "README.md": prompt.encode(),
+        "LICENSE": (PROJECT_ROOT / "LICENSE").read_text(encoding="utf-8").encode(),
         f"server/{launcher}": (PROJECT_ROOT / "packaging/claude" / launcher).read_text(encoding="utf-8").encode(),
     }
     if windows:
@@ -515,6 +516,7 @@ def validate_mcpb_assets(directory: Path, version: str, source: str, checksums: 
     targets = [target for target in NATIVE_TARGETS if target in checksums]
     manifest = (json.dumps(mcpb_manifest(version, targets), indent=2) + "\n").encode()
     files: dict[str, tuple[bytes, int | None]] = {"manifest.json": (hashlib.sha256(manifest).digest(), 0o644)}
+    files["LICENSE"] = (hashlib.sha256((PROJECT_ROOT / "LICENSE").read_bytes()).digest(), 0o644)
     for name, mode in (("bin/harmony", 0o755), ("SETUP.md", 0o644)):
         files[name] = (hashlib.sha256((PROJECT_ROOT / "packaging/mcpb" / name).read_bytes()).digest(), mode)
     for target in targets:
@@ -585,6 +587,7 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         (payload / "bin").mkdir(parents=True)
         shutil.copy2(template / "bin/harmony", payload / "bin/harmony")
         shutil.copy2(template / "SETUP.md", payload / "SETUP.md")
+        shutil.copy2(PROJECT_ROOT / "LICENSE", payload / "LICENSE")
         (payload / "bin/harmony").chmod(0o755)
         (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for target in targets:

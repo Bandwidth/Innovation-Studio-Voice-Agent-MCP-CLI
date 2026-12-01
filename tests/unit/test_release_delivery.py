@@ -175,6 +175,7 @@ def workflow_python(step):
 @pytest.fixture
 def delivery(tmp_path, monkeypatch):
     args = candidate(tmp_path / "candidate")
+    shutil.copy2(Path(__file__).parents[2] / "LICENSE", tmp_path / "LICENSE")
     (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.1.0"\n')
     monkeypatch.setattr(release, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(release, "source_identity", lambda *args: (SOURCE, False))

@@ -35,6 +35,11 @@ def check_package(directory: Path) -> None:
         metadata = BytesParser().parsebytes(archive.read(metadata_root + "METADATA"))
         if metadata["Name"] != project["name"] or metadata["Version"] != version:
             raise ValueError("Wheel metadata does not match the project name/version")
+        if (
+            metadata["License-Expression"] != project["license"]
+            or archive.read(metadata_root + "licenses/LICENSE") != (PROJECT_ROOT / "LICENSE").read_bytes()
+        ):
+            raise ValueError("Wheel license does not match the project metadata and notice")
         entries = configparser.ConfigParser()
         entries.read_string(archive.read(metadata_root + "entry_points.txt").decode("utf-8"))
         if entries.get("console_scripts", "harmony") != "harmony_client.cli.main:main":
@@ -57,6 +62,7 @@ def check_package(directory: Path) -> None:
     with tarfile.open(source, "r:gz") as archive:
         members = set(archive.getnames())
         required = {
+            "LICENSE",
             "README.md",
             "docs/cli.md",
             "docs/mcp.md",
@@ -121,6 +127,9 @@ def check_package(directory: Path) -> None:
         }
         if not {prefix + name for name in required} <= members:
             raise ValueError("Source archive is missing package/development inputs")
+        license_file = archive.extractfile(prefix + "LICENSE")
+        if license_file is None or license_file.read() != (PROJECT_ROOT / "LICENSE").read_bytes():
+            raise ValueError("Source archive license differs from the project notice")
         for name, expected in (("operations.json", payload), ("provenance.json", provenance_payload)):
             member = archive.extractfile(prefix + "src/" + _WHEEL_CONTRACTS + name)
             if member is None or member.read() != expected:

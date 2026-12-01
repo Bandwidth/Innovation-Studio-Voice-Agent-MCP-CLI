@@ -181,4 +181,5 @@ Do not include tokens or full account records.
 [Terms of service](https://harmony.labs.bandwidth.com/legal/terms) ·
 [Privacy policy](https://harmony.labs.bandwidth.com/legal/terms#legal-innovation-studio-services-privacy-policy)
 
+Licensed under the [MIT License](LICENSE). Copyright (c) 2026 Bandwidth.
 Third-party components retain their respective licenses.
