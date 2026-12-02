@@ -13,5 +13,5 @@
     "voice-agents",
     "mcp"
   ],
-  "mcpServers": "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0.mcpb"
+  "mcpServers": "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/latest/download/harmony.mcpb"
 }

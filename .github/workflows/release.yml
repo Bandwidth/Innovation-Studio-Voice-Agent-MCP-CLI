@@ -19,19 +19,15 @@ on:
         description: Publish only - unused release tag matching vVERSION
         required: false
         type: string
-      archive_sha256:
-        description: Publish only - owner-approved Linux archive SHA-256
-        required: false
-        type: string
       runtime_sha256:
-        description: Publish only - JSON target-to-SHA256 map matching target selection; alternative to archive_sha256
+        description: Publish only - JSON target-to-SHA256 map matching the desktop or all target selection
         required: false
         type: string
       include_mcpb:
         description: Also build or promote the MCPB for the selected native runtimes
         required: false
         type: boolean
-        default: false
+        default: true
       mcpb_sha256:
         description: Publish only - owner-approved MCPB SHA-256; requires include_mcpb
         required: false
@@ -44,7 +40,7 @@ on:
         description: Native build target; support requires separate acceptance
         required: true
         type: choice
-        default: linux-x86_64
+        default: desktop
         options:
           - macos-arm64
           - macos-x86_64
@@ -100,7 +96,6 @@ jobs:
           RELEASE_OPERATION: ${{ inputs.operation }}
           REVIEW_RUN_ID: ${{ inputs.review_run_id }}
           RELEASE_TAG: ${{ inputs.tag }}
-          ARCHIVE_SHA256: ${{ inputs.archive_sha256 }}
           RUNTIME_SHA256: ${{ inputs.runtime_sha256 }}
           INCLUDE_MCPB: ${{ inputs.include_mcpb }}
           MCPB_SHA256: ${{ inputs.mcpb_sha256 }}
@@ -142,11 +137,13 @@ jobs:
           names = [item["target"] for item in selected]
           checksums = {}
           if os.environ["RELEASE_OPERATION"] == "publish":
+              if not {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"}.issubset(names) or os.environ.get("INCLUDE_MCPB") != "true":
+                  raise SystemExit("Publishing latest requires all four desktop runtimes and include_mcpb=true.")
               from release_artifacts import validate_request, workflow_checksums
 
               try:
                   checksums = workflow_checksums(
-                      os.environ["ARCHIVE_SHA256"], os.environ["RUNTIME_SHA256"], names,
+                      "", os.environ["RUNTIME_SHA256"], names,
                   )
                   for target, digest in checksums.items():
                       validate_request(

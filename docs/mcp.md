@@ -178,9 +178,10 @@ or reconnect after setup. Disable an older manual Harmony entry when using the
 plugin to avoid duplicate registrations. The CLI and MCP share the normal saved
 session; discovery checks session availability and does not initiate login.
 
-The catalog selects the versioned runtime URL. Repository installers fetch its
-`.sha256` release asset before downloading and verifying the archive. Cached
-installations reuse the verified runtime without another network request.
+The installer discovers GitHub's latest stable release, then downloads that
+version's archive and `.sha256` sidecar and verifies before extraction. Cached
+launches reuse the verified runtime offline. Rerun the platform installer to
+check for a newer release; failed updates preserve the working selection.
 
 ## Claude Desktop and Claude Code
 
@@ -214,7 +215,7 @@ native-archive distribution, not an automated Claude ZIP installer.
 The ZIP is a small standard Claude plugin, not an MCPB renamed to ZIP. Its root
 `.claude-plugin/plugin.json` and `.mcp.json` register a local stdio process using
 `${CLAUDE_PLUGIN_ROOT}`. It reuses the existing native installer to download the
-matching native release, verify the embedded SHA-256 and cache it with `_internal`.
+latest stable native release, verify its published SHA-256 and cache it with `_internal`.
 Subsequent starts reuse that cache. It contains no token, per-user executable
 path, Python/Node dependency or embedded native archive. Uploads prohibit nested
 ZIPs; PyInstaller's internal `base_library.zip` stays inside native distribution.
@@ -367,7 +368,7 @@ then install Harmony:
 
 The shell equivalents start with `claude plugin` instead of `/plugin`. The root
 `.claude-plugin/marketplace.json` selects the same `plugins/harmony/` directory
-as Cursor. Its Claude-specific manifest points to the versioned GitHub MCPB URL;
+as Cursor. Its Claude-specific manifest points to the stable latest GitHub MCPB URL;
 Claude Code downloads/extracts it into `.mcpb-cache/` under the installed plugin.
 The Cursor manifest selects its Linux launcher. Use a Claude Code
 version with [MCPB plugin support](https://code.claude.com/docs/en/plugins-reference#mcpservers).
@@ -431,8 +432,8 @@ native-archive installation. Linux requires glibc 2.35 or newer and an unlocked
 Secret Service/browser/D-Bus session for sign-in. A missing release or invalid
 checksum stops installation; do not substitute another download or checksum.
 
-The installer returns the absolute cached executable path after verifying the
-pinned archive. Linux reuses the existing launcher/cache. Mac uses `shlock`, curl,
+The installer resolves the latest stable release and returns the absolute cached
+executable path after verification. Linux uses `flock`; Mac uses `shlock`, curl,
 shasum and BSD tar; Windows uses built-in PowerShell/.NET and curl.exe. No extra
 Python or Node installation is needed. Keep `harmony`/`harmony.exe` with `_internal`.
 Windows setup requires permission to execute the native runtime and its installer.
@@ -466,7 +467,8 @@ not `codex mcp login`. The Harmony API authorizes account operations.
 
 The setup skill preserves other MCP entries and checks for an existing Harmony
 connection before replacing it. A plugin upgrade does not silently repoint a
-separately registered server; rerun setup to adopt a newly pinned runtime.
+separately registered server; rerun setup to discover the latest stable release
+and register its installed executable.
 Removing the setup plugin does not remove that server or saved session. Use
 `codex mcp remove NAME` with the selected entry name to remove the connection and the installed Harmony
 executable's `--profile production auth logout` when you want to clear its session.
@@ -493,7 +495,7 @@ Follow docs/mcp.md. Reuse an installed Harmony plugin, or install it from its
 shared marketplace using the host UI or supported CLI. Use its harmony-setup
 skill. Check that the Codex CLI is available first;
 if it is missing, explain the prerequisite rather than installing other runtimes.
-Use only the selected version's native release and verify its checksum. Preserve my other
+Use the supplied installer to discover the latest stable release and verify its checksum. Preserve my other
 MCP connections, reusing the actual name of an existing Harmony connection.
 Request command-level execution approval when setup needs cache/session writes,
 network, native credential storage or browser launch outside the sandbox.

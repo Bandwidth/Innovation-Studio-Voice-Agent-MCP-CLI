@@ -18,7 +18,7 @@ The native package includes Python and its runtime dependencies.
 
 On Grok Bot, install and run Harmony on the Bot's computer and use the
 `production-device` profile for device-code sign-in. The
-[Harmony plugin](plugins/harmony/README.md) installs a versioned runtime
+[Harmony plugin](plugins/harmony/README.md) discovers the latest stable runtime
 from GitHub Releases and verifies its published checksum. See the [build guide](scripts/README.md#native-runtime-build)
 for native targets and runtime requirements.
 
@@ -31,8 +31,8 @@ Desktop's local Code tab. ZIPs and matching setup/prompt files are release asset
 the ZIP uses the native installer and cache. See the
 [Claude setup guide](docs/mcp.md#claude-desktop).
 
-Codex uses the same plugin catalog with a setup skill that installs and registers
-the matching native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
+Codex uses the same plugin catalog with a setup skill that discovers the latest
+stable release, installs it and registers the native executable. See [Codex setup](docs/mcp.md#codex-local-plugin-setup).
 The MCP guide includes a
 [copy/paste Codex setup prompt](docs/mcp.md#copypaste-setup-prompt-for-codex).
 

@@ -1,6 +1,6 @@
 ---
 name: harmony-setup
-description: Install the versioned Harmony native runtime on this computer and connect its local MCP server to Codex, including explicit browser sign-in.
+description: Install the latest stable Harmony native runtime on this computer and connect its local MCP server to Codex, including explicit browser sign-in.
 ---
 
 Use this skill for Harmony installation, sign-in or local Codex connection setup.
@@ -20,9 +20,10 @@ that requests are enabled. Do not edit permission policies or select Full Access
 1. Run the matching installer, capturing stdout as the absolute executable path:
    - macOS or Linux x86_64: `"<plugin-root>/bin/install-runtime"`.
    - Windows x86_64: `powershell.exe -NoProfile -NonInteractive -File "<plugin-root>\bin\install-runtime.ps1"`.
-   Diagnostics go to stderr. The installer verifies the versioned archive using
-   its published `.sha256` sidecar, retains `_internal` and reuses the verified
-   native cache without network access or Python/Node. A missing release or invalid
+   Diagnostics go to stderr. The installer resolves GitHub's latest stable release and verifies its archive
+   using the published `.sha256` sidecar, retains `_internal` and reuses the verified
+   native cache on later launches without network access or Python/Node. Rerunning
+   the installer checks latest again. A missing release or invalid
    checksum stops setup; report it rather than substituting a URL, hash or build.
 2. Run the returned executable with `--version` and
    `--profile production auth status --verify --json`. Reuse a verified session.

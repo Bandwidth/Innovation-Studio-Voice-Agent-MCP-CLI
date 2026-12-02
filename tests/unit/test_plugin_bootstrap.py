@@ -33,9 +33,9 @@ exit "${HARMONY_PLUGIN_NATIVE_EXIT:-0}"
 """
 
 
-def make_archive(path, variant="valid", *, target="linux-x86_64"):
-    identity = {"version": "0.1.0", "target": target, "source_commit": "a" * 40, "source_dirty": False}
-    stem = f"harmony-0.1.0-{target}/"
+def make_archive(path, variant="valid", *, target="linux-x86_64", version="0.1.0"):
+    identity = {"version": version, "target": target, "source_commit": "a" * 40, "source_dirty": False}
+    stem = f"harmony-{version}-{target}/"
     entries = {
         "harmony": NATIVE.encode(),
         "_internal/data": b"fixture",
@@ -66,7 +66,7 @@ def make_archive(path, variant="valid", *, target="linux-x86_64"):
 def fixture_factory(tmp_path):
     counter = 0
 
-    def create(variant="valid", *, target="linux-x86_64", from_release=False):
+    def create(variant="valid", *, target="linux-x86_64"):
         nonlocal counter
         counter += 1
         directory = tmp_path / f"case {counter} with spaces"
@@ -76,7 +76,7 @@ def fixture_factory(tmp_path):
         shutil.copytree(source, installed)
         archive = directory / "runtime.tar.gz"
         digest = make_archive(archive, variant, target=target)
-        _, url = plugin_check.pin_fixture(installed, "release" if from_release else digest, target=target)
+        _, url = plugin_check.fixture_release("0.1.0", target=target)
         archive.with_name(archive.name + ".sha256").write_text(f"{digest}  {url.rsplit('/', 1)[-1]}\n")
         tools = directory / "fixture tools"
         tools.mkdir()
@@ -155,7 +155,7 @@ def test_marketplace_resolves_one_installed_plugin_with_spaces(tmp_path):
     shutil.copytree(source, installed)
     executable = Path(command.replace("${CURSOR_PLUGIN_ROOT}", str(installed)))
     assert executable.is_relative_to(installed) and os.access(executable, os.X_OK)
-    assert (executable.parent.parent / "runtime.tsv").read_bytes() == (source / "runtime.tsv").read_bytes()
+    assert not (executable.parent.parent / "runtime.tsv").exists()
     assert arguments == ["--profile", "production", "mcp", "serve"]
     claude_catalog = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
     cursor_catalog = json.loads((ROOT / ".cursor-plugin/marketplace.json").read_text())
@@ -174,15 +174,8 @@ def test_marketplace_resolves_one_installed_plugin_with_spaces(tmp_path):
     assert "mcpServers" not in codex_manifest
     skills = installed / codex_manifest["skills"]
     assert skills.is_relative_to(installed) and (skills / "harmony-setup/SKILL.md").is_file()
-    rows = [
-        line.split("\t")
-        for line in (installed / "runtime.tsv").read_text().splitlines()
-        if line and not line.startswith("#")
-    ]
-    assert {row[1] for row in rows} == {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"}
-    version = claude_manifest["version"]
     assert claude_manifest["mcpServers"] == (
-        f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/harmony-{version}.mcpb"
+        "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/latest/download/harmony.mcpb"
     )
     assert claude_manifest["mcpServers"].endswith(".mcpb")
     copied = tmp_path / "metadata fixture"
@@ -200,7 +193,7 @@ def test_marketplace_resolves_one_installed_plugin_with_spaces(tmp_path):
 @pytest.mark.skipif(os.name == "nt", reason="Private fixture preparation generates POSIX shell commands")
 def test_fixture_preparation_preserves_source_and_existing_output(tmp_path):
     source, _, _ = plugin_check.plugin_configuration(ROOT)
-    before = (source / "runtime.tsv").read_bytes()
+    before = (source / "bin/install-runtime").read_bytes()
     archive = tmp_path / "runtime.tar.gz"
     digest = make_archive(archive)
     with pytest.raises(ValueError, match="SHA-256"):
@@ -209,13 +202,13 @@ def test_fixture_preparation_preserves_source_and_existing_output(tmp_path):
     output = tmp_path / "private handoff with spaces"
     executable, _, identity, _ = plugin_check.prepare_fixture(ROOT, archive, digest, output)
     assert executable.is_file() and plugin_check.stamped_version(identity).startswith("0.1.0+")
-    assert (source / "runtime.tsv").read_bytes() == before
+    assert (source / "bin/install-runtime").read_bytes() == before
     assert (output / "prepare.sh").stat().st_mode & 0o111
     result = subprocess.run(["sh", "-n", str(output / "prepare.sh")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     with pytest.raises(FileExistsError):
         plugin_check.prepare_fixture(ROOT, archive, digest, output)
-    assert (source / "runtime.tsv").read_bytes() == before
+    assert (source / "bin/install-runtime").read_bytes() == before
 
 
 @linux
@@ -224,49 +217,52 @@ def test_cold_and_cached_launch_preserve_stdio_arguments_and_exit(fixture_factor
     result = case.run(changes={"HARMONY_PLUGIN_NATIVE_EXIT": "17"})
     assert result.returncode == 17 and result.stdout == "message\n", result.stderr
     assert Path(case.env["HARMONY_PLUGIN_NATIVE_ARGS"]).read_text().splitlines() == case.arguments
-    assert requests(case) == 1
+    assert requests(case) == 3
     flags = Path(case.env["HARMONY_PLUGIN_FIXTURE_LOG"]).read_text().splitlines()
     assert flags[1] == "--disable" and flags[flags.index("--proto") + 1] == "=https"
     assert flags[flags.index("--proto-redir") + 1] == "=https"
     result = case.run(
         "--profile", "production", "validate", "relative file.json", changes={"HARMONY_PLUGIN_FIXTURE_MODE": "http"}
     )
-    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 1
+    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 3
     assert Path(case.env["HARMONY_PLUGIN_NATIVE_ARGS"]).read_text().splitlines()[-1] == "relative file.json"
     assert not list(case.cache.glob(".install-*"))
 
 
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Uses POSIX setup")
+@pytest.mark.parametrize(
+    "latest",
+    [
+        "https://example.invalid/releases/tag/v0.1.0",
+        "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/tag/v../escape",
+        "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/tag/v0.1.0?override=1",
+        "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/tag/v",
+    ],
+)
+def test_invalid_latest_never_downloads_an_archive(fixture_factory, latest):
+    target = "macos-arm64" if sys.platform == "darwin" else "linux-x86_64"
+    case = fixture_factory(target=target)
+    result = subprocess.run(
+        [str(case.plugin / "bin/install-runtime")],
+        env=case.env | {"HARMONY_PLUGIN_FIXTURE_LATEST_URL": latest},
+        input="",
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == 1 and not result.stdout and requests(case) == 1
+    assert_no_install(case)
+
+
 @linux
-def test_invalid_catalog_or_platform_never_downloads(fixture_factory):
-    variants = ("unreleased", "bad-hash", "duplicate", "url", "version", "target", "platform", "glibc")
-    for variant in variants:
-        case = fixture_factory()
-        catalog = case.plugin / "runtime.tsv"
-        lines = catalog.read_text().splitlines()
-        fields = lines[-1].split("\t")
-        if variant == "unreleased":
-            fields[2] = "unreleased"
-        elif variant == "bad-hash":
-            fields[2] = "not-a-digest"
-        elif variant == "url":
-            fields[3] = "https://example.invalid/override.tar.gz"
-        elif variant == "version":
-            fields[0] = "../escape"
-        elif variant == "target":
-            fields[1] = "linux-arm64"
-        lines[-1] = "\t".join(fields)
-        if variant == "duplicate":
-            lines.append(lines[-1])
-        catalog.write_text("\n".join(lines) + "\n")
-        if variant in {"platform", "glibc"}:
-            tool = case.curl.parent / ("uname" if variant == "platform" else "getconf")
-            tool.write_text(
-                "#!/bin/sh\nprintf '%s\\n' " + ("Darwin" if variant == "platform" else "'glibc 2.34'") + "\n"
-            )
-            tool.chmod(0o755)
-        result = case.run()
-        assert result.returncode == 1 and not result.stdout and requests(case) == 0, (variant, result.stderr)
-        assert not case.cache.exists(), variant
+@pytest.mark.parametrize("utility,value", [("uname", "Darwin"), ("getconf", "glibc 2.34")])
+def test_unsupported_linux_host_never_downloads(fixture_factory, utility, value):
+    case = fixture_factory()
+    tool = case.curl.parent / utility
+    tool.write_text("#!/bin/sh\nprintf '%s\\n' '" + value + "'\n")
+    tool.chmod(0o755)
+    result = case.run()
+    assert result.returncode == 1 and not result.stdout and requests(case) == 0
 
 
 @linux
@@ -288,7 +284,10 @@ def test_download_or_archive_failure_never_executes_partial_runtime(fixture_fact
             changes["HARMONY_PLUGIN_FIXTURE_MODE"] = variant
         if variant == "gzip":
             case.archive.write_bytes(b"not gzip")
-            plugin_check.pin_fixture(case.plugin, hashlib.sha256(case.archive.read_bytes()).hexdigest())
+            digest = hashlib.sha256(case.archive.read_bytes()).hexdigest()
+            case.archive.with_name(case.archive.name + ".sha256").write_text(
+                f"{digest}  harmony-0.1.0-linux-x86_64.tar.gz\n"
+            )
         result = case.run(changes=changes)
         assert result.returncode == 1 and not result.stdout, (variant, result.stderr)
         assert_no_install(case)
@@ -316,13 +315,12 @@ def test_concurrent_starts_install_once(fixture_factory):
     finally:
         for process in processes:
             stop(process)
-    assert requests(case) == 1 and not list(case.cache.glob(".install-*"))
+    assert requests(case) == 3 and not list(case.cache.glob(".install-*"))
 
 
 @linux
-@pytest.mark.parametrize("from_release", [False, True])
-def test_interrupted_download_cleans_and_can_retry(fixture_factory, from_release):
-    case = fixture_factory(from_release=from_release)
+def test_interrupted_download_cleans_and_can_retry(fixture_factory):
+    case = fixture_factory()
     process = subprocess.Popen(
         [str(case.executable), *case.arguments],
         cwd=case.root,
@@ -344,7 +342,7 @@ def test_interrupted_download_cleans_and_can_retry(fixture_factory, from_release
         stop(process)
     assert_no_install(case)
     result = case.run()
-    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == (3 if from_release else 2)
+    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 4
 
 
 @linux
@@ -365,7 +363,7 @@ def test_running_native_process_releases_lock_and_receives_signals(fixture_facto
             assert time.monotonic() < deadline
             time.sleep(0.02)
         second = case.run()
-        assert second.returncode == 0 and second.stdout == "message\n" and requests(case) == 1
+        assert second.returncode == 0 and second.stdout == "message\n" and requests(case) == 3
         assert str(case.executable).encode() not in Path(f"/proc/{process.pid}/cmdline").read_bytes()
         process.terminate()
         process.communicate(timeout=5)
@@ -381,7 +379,7 @@ def test_incomplete_cached_installation_is_repaired(fixture_factory):
     entry = next(path for path in case.cache.iterdir() if path.is_dir())
     shutil.rmtree(entry / "_internal")
     result = case.run()
-    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 2
+    assert result.returncode == 0 and result.stdout == "message\n" and requests(case) == 6
     assert (entry / "_internal/data").read_bytes() == b"fixture"
 
 
@@ -396,7 +394,12 @@ def test_native_setup_returns_cached_executable_and_rejects_bad_downloads(fixtur
 
         def run(changes=None, *, installer=installer, case=case):
             return subprocess.run(
-                [str(installer)], env=case.env | (changes or {}), input="", text=True, capture_output=True, timeout=15
+                [str(installer), "--cached"],
+                env=case.env | (changes or {}),
+                input="",
+                text=True,
+                capture_output=True,
+                timeout=15,
             )
 
         first = run()
@@ -406,7 +409,7 @@ def test_native_setup_returns_cached_executable_and_rejects_bad_downloads(fixtur
         assert executable.read_text() == NATIVE and executable.stat().st_mode & 0o111
         assert (executable.parent / ".complete").read_text().strip() == case.digest
         later = run({"HARMONY_PLUGIN_FIXTURE_MODE": "http"})
-        assert later.returncode == 0 and later.stdout == first.stdout and requests(case) == 1
+        assert later.returncode == 0 and later.stdout == first.stdout and requests(case) == 3
         assert not list(case.cache.glob(".install-*"))
         if target.startswith("macos-"):
             denied = fixture_factory(target=target)
@@ -444,20 +447,25 @@ def test_native_setup_returns_cached_executable_and_rejects_bad_downloads(fixtur
 @pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Uses native POSIX setup utilities")
 def test_release_sidecar_installation_reuses_verified_cache_without_network(fixture_factory):
     target = "macos-arm64" if sys.platform == "darwin" else "linux-x86_64"
-    case = fixture_factory(target=target, from_release=True)
+    case = fixture_factory(target=target)
     installer = case.plugin / "bin/install-runtime"
 
     def run(changes=None):
         return subprocess.run(
-            [str(installer)], env=case.env | (changes or {}), input="", text=True, capture_output=True, timeout=15
+            [str(installer), "--cached"],
+            env=case.env | (changes or {}),
+            input="",
+            text=True,
+            capture_output=True,
+            timeout=15,
         )
 
     first = run()
     assert first.returncode == 0, first.stderr
     executable = Path(first.stdout.strip())
-    assert executable == case.cache / f"0.1.0-{target}/harmony" and executable.read_text() == NATIVE
+    assert executable == case.cache / f"0.1.0-{target}-{case.digest}/harmony" and executable.read_text() == NATIVE
     assert (executable.parent / ".complete").read_text().strip() == case.digest
-    assert requests(case) == 2
+    assert requests(case) == 3
     log = Path(case.env["HARMONY_PLUGIN_FIXTURE_LOG"]).read_text()
     assert case.env["HARMONY_PLUGIN_FIXTURE_URL"] + ".sha256\n" in log
     assert "--max-filesize\n4096\n" in log
@@ -465,11 +473,11 @@ def test_release_sidecar_installation_reuses_verified_cache_without_network(fixt
     original = sidecar.read_text()
     sidecar.unlink()
     cached = run({"HARMONY_PLUGIN_FIXTURE_MODE": "http"})
-    assert cached.returncode == 0 and cached.stdout == first.stdout and requests(case) == 2
+    assert cached.returncode == 0 and cached.stdout == first.stdout and requests(case) == 3
     sidecar.write_text(original)
     (executable.parent / ".complete").write_text("invalid checksum")
     repaired = run()
-    assert repaired.returncode == 0 and repaired.stdout == first.stdout and requests(case) == 4
+    assert repaired.returncode == 0 and repaired.stdout == first.stdout and requests(case) == 6
     assert not list(case.cache.glob(".install-*"))
 
 
@@ -477,7 +485,7 @@ def test_release_sidecar_installation_reuses_verified_cache_without_network(fixt
 @pytest.mark.parametrize("variant", ["missing", "malformed", "wrong-name", "multiple", "oversized", "mismatch"])
 def test_release_sidecar_errors_never_install_or_execute(fixture_factory, variant):
     target = "macos-arm64" if sys.platform == "darwin" else "linux-x86_64"
-    case = fixture_factory(target=target, from_release=True)
+    case = fixture_factory(target=target)
     sidecar = case.archive.with_name(case.archive.name + ".sha256")
     if variant == "missing":
         sidecar.unlink()
@@ -499,18 +507,15 @@ def test_release_sidecar_errors_never_install_or_execute(fixture_factory, varian
         timeout=15,
     )
     assert result.returncode == 1 and not result.stdout and "checksum" in result.stderr.lower()
-    assert requests(case) == (2 if variant == "mismatch" else 1)
+    assert requests(case) == (3 if variant == "mismatch" else 2)
     assert_no_install(case)
 
 
 @pytest.mark.skipif(
     sys.platform not in {"darwin", "linux"}, reason="POSIX setup adapters require the host's native utilities"
 )
-@pytest.mark.parametrize("from_release", [False, True])
-def test_native_setup_concurrent_starts_download_once(fixture_factory, from_release):
-    case = fixture_factory(
-        target="macos-arm64" if sys.platform == "darwin" else "linux-x86_64", from_release=from_release
-    )
+def test_native_setup_concurrent_starts_download_once(fixture_factory):
+    case = fixture_factory(target="macos-arm64" if sys.platform == "darwin" else "linux-x86_64")
     processes = []
     try:
         for _ in range(4):
@@ -529,9 +534,7 @@ def test_native_setup_concurrent_starts_download_once(fixture_factory, from_rele
             out, err = process.communicate(timeout=15)
             assert process.returncode == 0, err
             paths.append(out)
-        assert (
-            len(set(paths)) == 1 and Path(paths[0].strip()).is_file() and requests(case) == (2 if from_release else 1)
-        )
+        assert len(set(paths)) == 1 and Path(paths[0].strip()).is_file() and requests(case) == 6
     finally:
         for process in processes:
             stop(process)
@@ -551,7 +554,6 @@ def test_windows_release_sidecar_cold_install_and_failure_boundaries(tmp_path, v
         packed.writestr(stem + "/_internal/data", b"fixture")
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     url = f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/{stem}.zip"
-    (plugin / "runtime.tsv").write_text(f"0.1.0\twindows-x86_64\trelease\t{url}\n")
     sidecar = tmp_path / "runtime.sha256"
     text = f"{digest}  {stem}.zip\r\n"
     if variant == "wrong-name":
@@ -585,7 +587,7 @@ def test_windows_release_sidecar_cold_install_and_failure_boundaries(tmp_path, v
         str(wrapper),
     ]
     first = subprocess.run(command, env=environment, text=True, capture_output=True, timeout=30)
-    entry = local / "Harmony/runtimes/0.1.0-windows-x86_64"
+    entry = local / f"Harmony/runtimes/0.1.0-windows-x86_64-{digest}"
     if variant != "valid":
         assert first.returncode == 1 and not first.stdout
         assert not entry.exists()
@@ -595,40 +597,37 @@ def test_windows_release_sidecar_cold_install_and_failure_boundaries(tmp_path, v
         assert (entry / ".complete").read_text() == digest
         sidecar.unlink()
         later = subprocess.run(
-            command,
+            command + ["-Cached"],
             env=environment | {"HARMONY_PLUGIN_FIXTURE_MODE": "http"},
             text=True,
             capture_output=True,
             timeout=30,
         )
         assert later.returncode == 0 and later.stdout == first.stdout
-    assert log.read_text().count("REQUEST\n") == (2 if variant in {"valid", "mismatch"} else 1)
+    assert log.read_text().count("REQUEST\n") == (3 if variant in {"valid", "mismatch"} else 2)
     assert not list((local / "Harmony/runtimes").glob(".install-*"))
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Uses native Windows PowerShell and executable")
-@pytest.mark.parametrize("from_release", [False, True])
-def test_windows_warm_cache_succeeds_in_a_fresh_process(tmp_path, from_release):
+def test_windows_warm_cache_succeeds_in_a_fresh_process(tmp_path):
     plugin = tmp_path / "plugin with spaces"
     server = plugin / "server"
     server.mkdir(parents=True)
     shutil.copy2(ROOT / "packaging/claude/launch.ps1", server / "launch.ps1")
     shutil.copy2(ROOT / "plugins/harmony/bin/install-runtime.ps1", server / "install-runtime.ps1")
     digest = "a" * 64
-    url = "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-windows-x86_64.zip"
-    checksum = "release" if from_release else digest
-    (plugin / "runtime.tsv").write_text(f"0.1.0\twindows-x86_64\t{checksum}\t{url}\n")
     local = tmp_path / "local-app-data"
-    key = "0.1.0-windows-x86_64" if from_release else f"0.1.0-windows-x86_64-{digest}"
+    key = f"0.1.0-windows-x86_64-{digest}"
     entry = local / "Harmony/runtimes" / key
     (entry / "_internal").mkdir(parents=True)
     shutil.copy2(Path(os.environ["SystemRoot"]) / "System32/cmd.exe", entry / "harmony.exe")
     (entry / ".complete").write_text(digest)
+    (entry.parent / "current-windows-x86_64").write_text(f"0.1.0\t{digest}\n")
     environment = os.environ | {"LOCALAPPDATA": str(local), "PROCESSOR_ARCHITECTURE": "AMD64"}
     shell = shutil.which("powershell.exe") or "powershell.exe"
     command = [shell, "-NoProfile", "-NonInteractive"]
     installed = subprocess.run(
-        command + ["-File", str(server / "install-runtime.ps1")],
+        command + ["-File", str(server / "install-runtime.ps1"), "-Cached"],
         cwd=tmp_path,
         env=environment,
         text=True,
@@ -645,3 +644,68 @@ def test_windows_warm_cache_succeeds_in_a_fresh_process(tmp_path, from_release):
         )
         assert result.returncode == 37, result.stderr
         assert "downloading" not in result.stderr.lower()
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Uses POSIX setup")
+@pytest.mark.parametrize("version", ["2.7.0", "2.7.0+build.1"])
+def test_explicit_update_resolves_new_release_and_preserves_working_cache_on_failure(fixture_factory, version):
+    target = "macos-arm64" if sys.platform == "darwin" else "linux-x86_64"
+    case = fixture_factory(target=target)
+    command = [str(case.plugin / "bin/install-runtime")]
+
+    def run(*args, changes=None):
+        return subprocess.run(
+            command + list(args), env=case.env | (changes or {}), input="", text=True, capture_output=True, timeout=15
+        )
+
+    first = run()
+    assert first.returncode == 0, first.stderr
+    old = Path(first.stdout.strip())
+    new_archive = case.root / "new-runtime.tar.gz"
+    digest = make_archive(new_archive, target=target, version=version)
+    _, url = plugin_check.fixture_release(version, target=target)
+    new_archive.with_name(new_archive.name + ".sha256").write_text(f"{digest}  {url.rsplit('/', 1)[-1]}\n")
+    changes = {"HARMONY_PLUGIN_FIXTURE_ARCHIVE": str(new_archive), "HARMONY_PLUGIN_FIXTURE_URL": url}
+    changes["HARMONY_PLUGIN_FIXTURE_LATEST_URL"] = (
+        "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/tag/v"
+        + version.replace("+", "%2B")
+    )
+    assert run("--cached", changes=changes).stdout == first.stdout and requests(case) == 3
+    updated = run(changes=changes)
+    assert updated.returncode == 0, updated.stderr
+    latest = Path(updated.stdout.strip())
+    assert latest != old and old.is_file() and latest.is_file() and requests(case) == 6
+    same = run(changes=changes)
+    assert same.returncode == 0 and same.stdout == updated.stdout and requests(case) == 7
+    failed = run(changes={"HARMONY_PLUGIN_FIXTURE_MODE": "http"})
+    assert failed.returncode == 1 and not failed.stdout
+    assert run("--cached", changes={"HARMONY_PLUGIN_FIXTURE_MODE": "http"}).stdout == updated.stdout
+    selection = case.cache / f"current-{target}"
+    assert selection.read_text() == f"{version}\t{digest}\n"
+    new_archive.with_name(new_archive.name + ".sha256").write_text("bad checksum")
+    _, bad_url = plugin_check.fixture_release("3.0.0", target=target)
+    bad = run(
+        changes=changes
+        | {
+            "HARMONY_PLUGIN_FIXTURE_URL": bad_url,
+            "HARMONY_PLUGIN_FIXTURE_LATEST_URL": "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/tag/v3.0.0",
+        }
+    )
+    assert bad.returncode == 1 and selection.read_text() == f"{version}\t{digest}\n"
+    assert latest.is_file() and old.is_file()
+
+
+@pytest.mark.skipif(sys.platform not in {"darwin", "linux"}, reason="Uses POSIX setup")
+def test_explicit_cache_does_not_require_home(fixture_factory):
+    target = "macos-arm64" if sys.platform == "darwin" else "linux-x86_64"
+    case = fixture_factory(target=target)
+    result = subprocess.run(
+        [str(case.plugin / "bin/install-runtime")],
+        env=case.env | {"HOME": ""},
+        input="",
+        text=True,
+        capture_output=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip()).is_relative_to(case.cache)

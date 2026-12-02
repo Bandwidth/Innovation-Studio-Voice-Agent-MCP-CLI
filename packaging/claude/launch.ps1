@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
 $ProgressPreference = 'SilentlyContinue'
 
-$harmonyExecutable = & (Join-Path $PSScriptRoot 'install-runtime.ps1')
+$harmonyExecutable = & (Join-Path $PSScriptRoot 'install-runtime.ps1') -Cached
 if ($LASTEXITCODE -ne 0 -or -not $harmonyExecutable) { exit 1 }
 
 function ConvertTo-NativeArgument([string] $Value) {
