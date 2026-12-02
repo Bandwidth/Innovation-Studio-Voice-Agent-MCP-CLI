@@ -2,42 +2,36 @@
 set -eu
 umask 077
 fail() { printf 'Harmony: %s\n' "$*" >&2; exit 1; }
-harmony_plugin=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd -P)
+require() { command -v "$1" >/dev/null 2>&1 || fail "Required utility is unavailable: $1"; }
+harmony_mode=install
+case "${1:-}" in
+    --cached) harmony_mode=cached; shift ;;
+    --launch) harmony_mode=launch; shift ;;
+esac
+[ "$harmony_mode" = launch ] || [ "$#" -eq 0 ] || fail 'Unexpected installer arguments.'
 case "$(uname -s):$(uname -m)" in
-    Linux:x86_64) harmony_target=linux-x86_64 ;;
-    Darwin:arm64) harmony_target=macos-arm64 ;;
-    Darwin:x86_64) harmony_target=macos-x86_64 ;;
+    Linux:x86_64) harmony_target=linux-x86_64; harmony_system=linux ;;
+    Darwin:arm64) harmony_target=macos-arm64; harmony_system=macos ;;
+    Darwin:x86_64) harmony_target=macos-x86_64; harmony_system=macos ;;
     *) fail 'Setup supports macOS arm64/x86_64 and Linux x86_64.' ;;
 esac
-harmony_count=0
-harmony_tab=$(printf '\t')
-while IFS="$harmony_tab" read -r harmony_version harmony_target_row harmony_sha harmony_url harmony_extra || [ -n "$harmony_version" ]; do
-    [ "$harmony_target_row" = "$harmony_target" ] || continue
-    [ -z "$harmony_extra" ] || fail 'Invalid runtime catalog fields.'
-    harmony_count=$((harmony_count + 1))
-    harmony_selected_version=$harmony_version
-    harmony_selected_sha=$harmony_sha
-    harmony_selected_url=$harmony_url
-done < "$harmony_plugin/runtime.tsv"
-[ "$harmony_count" -eq 1 ] || fail 'The catalog must select exactly one runtime.'
-harmony_version=$harmony_selected_version
-harmony_sha=$harmony_selected_sha
-harmony_url=$harmony_selected_url
-case "$harmony_version" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9.+-]*) fail 'Invalid runtime version.' ;; esac
-case "$harmony_sha" in
-    unreleased) fail 'No approved runtime release is pinned yet; contact the plugin maintainer.' ;;
-    ''|*[!0-9a-f]*) fail 'Invalid runtime SHA-256.' ;;
-esac
-[ "${#harmony_sha}" -eq 64 ] || fail 'Invalid runtime SHA-256.'
-harmony_stem="harmony-$harmony_version-$harmony_target"
-[ "$harmony_url" = "https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v$harmony_version/$harmony_stem.tar.gz" ] || fail 'The catalog URL must identify the pinned GitHub Release archive.'
-if [ "$harmony_target" = linux-x86_64 ]; then
-    "$harmony_plugin/bin/harmony" --version >&2
-    harmony_cache=${XDG_CACHE_HOME:-${HOME:?HOME is required}/.cache}
-    printf '%s\n' "$harmony_cache/harmony/runtimes/$harmony_version-$harmony_target-$harmony_sha/harmony"
-    exit 0
+if [ "$harmony_system" = linux ]; then
+    harmony_libc=$(getconf GNU_LIBC_VERSION 2>/dev/null) || fail 'GNU glibc 2.35 or newer is required.'
+    case "$harmony_libc" in 'glibc '*) harmony_libc=${harmony_libc#glibc } ;; *) fail 'GNU glibc 2.35 or newer is required.' ;; esac
+    harmony_major=${harmony_libc%%.*}
+    harmony_minor=${harmony_libc#*.}; harmony_minor=${harmony_minor%%.*}
+    case "$harmony_major:$harmony_minor" in *[!0-9:]*|:*|*:) fail 'Cannot determine the GNU glibc version.' ;; esac
+    if ! { [ "$harmony_major" -gt 2 ] || { [ "$harmony_major" -eq 2 ] && [ "$harmony_minor" -ge 35 ]; }; }; then
+        fail 'GNU glibc 2.35 or newer is required.'
+    fi
 fi
-harmony_cache=${XDG_CACHE_HOME:-${HOME:?HOME is required}/Library/Caches}
+if [ -n "${XDG_CACHE_HOME:-}" ]; then
+    harmony_cache=$XDG_CACHE_HOME
+elif [ "$harmony_system" = linux ]; then
+    harmony_cache=${HOME:?HOME is required}/.cache
+else
+    harmony_cache=${HOME:?HOME is required}/Library/Caches
+fi
 case "$harmony_cache" in /*) ;; *) fail 'The cache directory must be absolute.' ;; esac
 harmony_app="$harmony_cache/harmony"
 harmony_root="$harmony_app/runtimes"
@@ -45,58 +39,152 @@ harmony_root="$harmony_app/runtimes"
 mkdir -p "$harmony_root"
 [ -O "$harmony_app" ] && [ -O "$harmony_root" ] || fail 'The cache must belong to the current user.'
 chmod 700 "$harmony_app" "$harmony_root"
-harmony_entry="$harmony_root/$harmony_version-$harmony_target-$harmony_sha"
-harmony_lock="$harmony_entry.setup-lock"
-[ ! -L "$harmony_lock" ] || fail 'The cache lock must not be a symbolic link.'
-command -v shlock >/dev/null 2>&1 || fail 'macOS shlock is unavailable.'
-harmony_wait=0
-until harmony_lock_error=$(shlock -f "$harmony_lock" -p "$$" 2>&1); do
-    [ -z "$harmony_lock_error" ] || fail 'Could not create the runtime cache lock. Check cache access and disk space; if sandboxed, request execution approval for this setup command.'
-    harmony_wait=$((harmony_wait + 1))
-    [ "$harmony_wait" -lt 150 ] || fail 'Timed out waiting for another installation.'
-    sleep 1
-done
+harmony_selection="$harmony_root/current-$harmony_target"
+harmony_lock="$harmony_selection.lock"
+[ ! -L "$harmony_lock" ] && [ ! -L "$harmony_selection" ] || fail 'Cache selection and lock must not be symbolic links.'
+[ ! -e "$harmony_selection" ] || [ -f "$harmony_selection" ] || fail 'The cache selection must be a regular file.'
+if [ "$harmony_system" = linux ]; then
+    require flock
+    exec 9>"$harmony_lock"
+    flock --exclusive --timeout 150 9 || fail 'Timed out waiting for another installation.'
+else
+    require shlock
+    harmony_wait=0
+    until harmony_lock_error=$(shlock -f "$harmony_lock" -p "$$" 2>&1); do
+        [ -z "$harmony_lock_error" ] || fail 'Could not create the cache lock. Check cache access; if sandboxed, request execution approval for this setup command.'
+        harmony_wait=$((harmony_wait + 1))
+        [ "$harmony_wait" -lt 150 ] || fail 'Timed out waiting for another installation.'
+        sleep 1
+    done
+fi
 harmony_staging=
+harmony_child=
 cleanup() {
+    if [ -n "$harmony_child" ]; then kill "$harmony_child" 2>/dev/null || :; wait "$harmony_child" 2>/dev/null || :; fi
     if [ -n "$harmony_staging" ]; then rm -rf -- "$harmony_staging"; fi
-    if [ "$(cat "$harmony_lock" 2>/dev/null)" = "$$" ]; then rm -f -- "$harmony_lock"; fi
+    if [ "$harmony_system" = macos ] && [ "$(cat "$harmony_lock" 2>/dev/null)" = "$$" ]; then rm -f -- "$harmony_lock"; fi
 }
 trap cleanup 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
-ready() {
-    [ -d "$harmony_entry" ] && [ ! -L "$harmony_entry" ] &&
-    [ -f "$harmony_entry/.complete" ] && [ ! -L "$harmony_entry/.complete" ] &&
-    [ "$(cat "$harmony_entry/.complete")" = "$harmony_sha" ] &&
-    [ -f "$harmony_entry/harmony" ] && [ -x "$harmony_entry/harmony" ] && [ ! -L "$harmony_entry/harmony" ] &&
-    [ -d "$harmony_entry/_internal" ] && [ ! -L "$harmony_entry/_internal" ]
+install_step() {
+    "$@" </dev/null &
+    harmony_child=$!
+    if wait "$harmony_child"; then harmony_status=0; else harmony_status=$?; fi
+    harmony_child=
+    return "$harmony_status"
 }
-if ! ready; then
+valid_version() {
+    case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9.+-]*) return 1 ;; esac
+}
+valid_digest() {
+    case "$1" in ''|*[!0-9a-f]*) return 1 ;; esac
+    [ "${#1}" -eq 64 ]
+}
+ready() {
+    harmony_entry="$harmony_root/$harmony_version-$harmony_target-$harmony_sha"
     [ ! -L "$harmony_entry" ] || fail 'The cache entry must not be a symbolic link.'
-    harmony_staging=$(mktemp -d "$harmony_root/.install-XXXXXXXXXX")
-    printf 'Harmony: downloading %s for %s.\n' "$harmony_version" "$harmony_target" >&2
-    curl --disable --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
-        --max-redirs 5 --connect-timeout 10 --max-time 120 --max-filesize 134217728 \
-        --output "$harmony_staging/archive.tar.gz" "$harmony_url" || fail 'The pinned runtime could not be downloaded.'
-    harmony_actual=$(shasum -a 256 < "$harmony_staging/archive.tar.gz")
-    [ "${harmony_actual%% *}" = "$harmony_sha" ] || fail 'Runtime checksum verification failed; nothing was installed.'
-    tar -tzf "$harmony_staging/archive.tar.gz" > "$harmony_staging/members" || fail 'The archive could not be listed.'
-    while IFS= read -r harmony_member; do
-        harmony_member=${harmony_member%/}
-        case "$harmony_member" in "$harmony_stem"|"$harmony_stem/"*) ;; *) fail 'Unexpected archive root.' ;; esac
-        case "/$harmony_member/" in *'/../'*|*'/./'*|*'//'*|*\\*) fail 'Unsafe archive path.' ;; esac
-    done < "$harmony_staging/members"
-    mkdir "$harmony_staging/unpacked"
-    tar -xzf "$harmony_staging/archive.tar.gz" -C "$harmony_staging/unpacked" \
-        --no-same-owner --no-same-permissions -k || fail 'The verified runtime could not be extracted.'
-    harmony_unpacked="$harmony_staging/unpacked/$harmony_stem"
-    [ -d "$harmony_unpacked" ] && [ ! -L "$harmony_unpacked" ] &&
-    [ -f "$harmony_unpacked/harmony" ] && [ -x "$harmony_unpacked/harmony" ] && [ ! -L "$harmony_unpacked/harmony" ] &&
-    [ -d "$harmony_unpacked/_internal" ] && [ ! -L "$harmony_unpacked/_internal" ] || fail 'Incomplete native runtime.'
-    [ ! -e "$harmony_unpacked/.complete" ] && [ ! -L "$harmony_unpacked/.complete" ] || fail 'Reserved cache marker in archive.'
-    printf '%s\n' "$harmony_sha" > "$harmony_unpacked/.complete"
-    rm -rf -- "$harmony_entry"
-    mv "$harmony_unpacked" "$harmony_entry"
+    [ -d "$harmony_entry" ] && [ -f "$harmony_entry/.complete" ] && [ ! -L "$harmony_entry/.complete" ] &&
+    [ -f "$harmony_entry/harmony" ] && [ -x "$harmony_entry/harmony" ] && [ ! -L "$harmony_entry/harmony" ] &&
+    [ -d "$harmony_entry/_internal" ] && [ ! -L "$harmony_entry/_internal" ] &&
+    [ "$(cat "$harmony_entry/.complete")" = "$harmony_sha" ]
+}
+harmony_current_ready=false
+if [ -f "$harmony_selection" ]; then
+    harmony_saved=$(cat "$harmony_selection")
+    harmony_tab=$(printf '\t')
+    IFS="$harmony_tab" read -r harmony_version harmony_sha harmony_extra <<EOF
+$harmony_saved
+EOF
+    if valid_version "$harmony_version" && valid_digest "$harmony_sha" &&
+        [ "$harmony_saved" = "$harmony_version$harmony_tab$harmony_sha" ] && ready; then
+        harmony_current_ready=true
+    fi
 fi
+if [ "$harmony_mode" = install ] || [ "$harmony_current_ready" = false ]; then
+    for harmony_utility in curl mktemp wc; do require "$harmony_utility"; done
+    harmony_staging=$(mktemp -d "$harmony_root/.install-XXXXXXXXXX")
+    harmony_repository=https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
+    if ! install_step curl --disable --fail --silent --show-error --head --location \
+        --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 10 --max-time 30 \
+        --output /dev/null --write-out '%{url_effective}' "$harmony_repository/releases/latest" > "$harmony_staging/latest"; then
+        fail 'The latest release could not be resolved. Check network access and release availability.'
+    fi
+    harmony_latest=$(cat "$harmony_staging/latest")
+    case "$harmony_latest" in "$harmony_repository/releases/tag/v"*) ;; *) fail 'Unexpected latest release URL.' ;; esac
+    harmony_latest_version=${harmony_latest#"$harmony_repository/releases/tag/v"}
+    # GitHub may encode plus signs in release tags containing build metadata.
+    while :; do
+        case "$harmony_latest_version" in
+            *%2[Bb]*) harmony_prefix=${harmony_latest_version%%%2[Bb]*}; harmony_suffix=${harmony_latest_version#*%2[Bb]}; harmony_latest_version="$harmony_prefix+$harmony_suffix" ;;
+            *) break ;;
+        esac
+    done
+    valid_version "$harmony_latest_version" || fail 'Invalid latest release version.'
+    if [ "$harmony_current_ready" = false ] || [ "$harmony_latest_version" != "$harmony_version" ]; then
+        harmony_version=$harmony_latest_version
+        harmony_stem="harmony-$harmony_version-$harmony_target"
+        harmony_url="$harmony_repository/releases/download/v$harmony_version/$harmony_stem.tar.gz"
+        if ! install_step curl --disable --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 10 --max-time 30 --max-filesize 4096 \
+            --output "$harmony_staging/checksum" "$harmony_url.sha256"; then
+            fail 'The runtime checksum could not be downloaded. Check release availability for this platform.'
+        fi
+        [ "$(wc -c < "$harmony_staging/checksum")" -le 4096 ] || fail 'The runtime checksum sidecar is too large.'
+        harmony_checksum=$(cat "$harmony_staging/checksum")
+        harmony_sha=${harmony_checksum%% *}
+        valid_digest "$harmony_sha" && [ "$harmony_checksum" = "$harmony_sha  $harmony_stem.tar.gz" ] || fail 'Invalid runtime checksum sidecar.'
+        if ! ready; then
+            require tar
+            if [ "$harmony_system" = linux ]; then require sha256sum; require timeout; else require shasum; fi
+            printf 'Harmony: downloading %s for %s.\n' "$harmony_version" "$harmony_target" >&2
+            if ! install_step curl --disable --fail --silent --show-error --location \
+                --proto '=https' --proto-redir '=https' --max-redirs 5 --connect-timeout 10 --max-time 120 --max-filesize 134217728 \
+                --output "$harmony_staging/archive.tar.gz" "$harmony_url"; then
+                fail 'The runtime could not be downloaded.'
+            fi
+            if [ "$harmony_system" = linux ]; then
+                harmony_actual=$(sha256sum < "$harmony_staging/archive.tar.gz")
+            else
+                harmony_actual=$(shasum -a 256 < "$harmony_staging/archive.tar.gz")
+            fi
+            [ "${harmony_actual%% *}" = "$harmony_sha" ] || fail 'Runtime checksum verification failed; nothing was installed.'
+            if [ "$harmony_system" = linux ]; then
+                install_step timeout 60 tar --list --gzip --quoting-style=escape --file "$harmony_staging/archive.tar.gz" > "$harmony_staging/members" || fail 'The archive could not be listed.'
+            else
+                install_step tar -tzf "$harmony_staging/archive.tar.gz" > "$harmony_staging/members" || fail 'The archive could not be listed.'
+            fi
+            while IFS= read -r harmony_member; do
+                harmony_member=${harmony_member%/}
+                case "$harmony_member" in "$harmony_stem"|"$harmony_stem/"*) ;; *) fail 'Unexpected archive root.' ;; esac
+                case "/$harmony_member/" in *'/../'*|*'/./'*|*'//'*|*\\*) fail 'Unsafe archive path.' ;; esac
+            done < "$harmony_staging/members"
+            mkdir "$harmony_staging/unpacked"
+            if [ "$harmony_system" = linux ]; then
+                install_step timeout 60 tar --extract --gzip --file "$harmony_staging/archive.tar.gz" \
+                    --directory "$harmony_staging/unpacked" --no-same-owner --no-same-permissions --keep-old-files || fail 'The runtime could not be extracted.'
+            else
+                install_step tar -xzf "$harmony_staging/archive.tar.gz" -C "$harmony_staging/unpacked" \
+                    --no-same-owner --no-same-permissions -k || fail 'The runtime could not be extracted.'
+            fi
+            harmony_unpacked="$harmony_staging/unpacked/$harmony_stem"
+            [ -d "$harmony_unpacked" ] && [ ! -L "$harmony_unpacked" ] &&
+            [ -f "$harmony_unpacked/harmony" ] && [ -x "$harmony_unpacked/harmony" ] && [ ! -L "$harmony_unpacked/harmony" ] &&
+            [ -d "$harmony_unpacked/_internal" ] && [ ! -L "$harmony_unpacked/_internal" ] || fail 'Incomplete native runtime.'
+            [ ! -e "$harmony_unpacked/.complete" ] && [ ! -L "$harmony_unpacked/.complete" ] || fail 'Reserved cache marker in archive.'
+            printf '%s\n' "$harmony_sha" > "$harmony_unpacked/.complete"
+            rm -rf -- "$harmony_entry"
+            mv "$harmony_unpacked" "$harmony_entry"
+        fi
+        printf '%s\t%s\n' "$harmony_version" "$harmony_sha" > "$harmony_staging/current"
+        [ ! -L "$harmony_selection" ] || fail 'The cache selection must not be a symbolic link.'
+        mv -f "$harmony_staging/current" "$harmony_selection"
+    fi
+fi
+cleanup
+harmony_staging=
+if [ "$harmony_system" = linux ]; then flock --unlock 9; exec 9>&-; fi
+trap - 0 HUP INT TERM
+if [ "$harmony_mode" = launch ]; then exec "$harmony_entry/harmony" "$@"; fi
 printf '%s\n' "$harmony_entry/harmony"

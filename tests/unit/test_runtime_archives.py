@@ -378,7 +378,7 @@ def test_mcpb_selector_chooses_cpu_forwards_arguments_and_fails_cleanly(tmp_path
         assert result.returncode == 1 and not result.stdout and "Harmony bundle" in result.stderr
 
 
-def test_claude_zip_reuses_native_pins_and_produces_versioned_setup_assets(tmp_path, monkeypatch, capsys):
+def test_claude_zip_uses_latest_installer_and_produces_versioned_setup_assets(tmp_path, monkeypatch, capsys):
     targets = list(release.CLAUDE_TARGETS)
     assets, checksums = mcpb_assets(tmp_path, monkeypatch, targets)
     originals = {path.name: path.read_bytes() for path in assets.iterdir()}
@@ -419,7 +419,9 @@ def test_claude_zip_reuses_native_pins_and_produces_versioned_setup_assets(tmp_p
             config = json.loads(zipped.read(".mcp.json"))["mcpServers"]["harmony"]
             assert config["args"][-4:] == ["--profile", "production", "mcp", "serve"]
             assert "${CLAUDE_PLUGIN_ROOT}" in " ".join(config["args"])
-            assert checksums[target].encode() in zipped.read("runtime.tsv")
+            assert "runtime.tsv" not in names
+            installer = "server/install-runtime.ps1" if target.startswith("windows-") else "server/install-runtime"
+            assert b"releases/latest" in zipped.read(installer)
             assert paths[2].read_bytes() == zipped.read("README.md")
             if target.startswith("windows"):
                 assert config["command"] == "powershell.exe"
@@ -432,7 +434,12 @@ def test_claude_zip_reuses_native_pins_and_produces_versioned_setup_assets(tmp_p
             else:
                 assert config["command"] == "/bin/sh"
                 installer = zipped.read("server/install-runtime")
-                assert b'/bin/sh "$harmony_plugin/server/harmony" --version' in installer
+                assert (
+                    installer
+                    == (release.PROJECT_ROOT / "plugins/harmony/bin/install-runtime")
+                    .read_text(encoding="utf-8")
+                    .encode()
+                )
         with pytest.raises(ValueError, match="already exists"):
             release.pack_claude_plugin(assets, output, "0.1.0", "a" * 40, target, checksums[target])
     assert originals == {path.name: path.read_bytes() for path in assets.iterdir()}
@@ -471,7 +478,7 @@ def test_claude_zip_rejects_payload_prompt_and_provenance_drift(tmp_path, monkey
                 for item, data in members:
                     if variant == "script" and item.filename == "server/launch.sh":
                         data = b"unreviewed shell command"
-                    if variant == "pin" and item.filename == "runtime.tsv":
+                    if variant == "pin" and item.filename == "server/install-runtime":
                         data = b"unreviewed runtime"
                     if variant == "symlink" and item.filename == "server/launch.sh":
                         item.external_attr = (stat.S_IFLNK | 0o777) << 16

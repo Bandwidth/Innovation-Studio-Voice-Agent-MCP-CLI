@@ -109,12 +109,15 @@ def add_mcpb(args):
             {
                 "name": "harmony",
                 "version": "0.1.0",
-                "mcpServers": f"https://github.com/{args['repository']}/releases/download/v0.1.0/harmony-0.1.0.mcpb",
+                "mcpServers": f"https://github.com/{args['repository']}/releases/latest/download/harmony.mcpb",
             }
         )
     )
     checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+    for path in release.mcpb_assets(args["directory"], "0.1.0"):
+        path.unlink(missing_ok=True)
     output = args["directory"].parent / "bundle-build"
+    shutil.rmtree(output, ignore_errors=True)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(release.shutil, "which", lambda _: "/fixture/npm")
         patch.setattr(release.subprocess, "run", fixture_bundle_pack)
@@ -144,8 +147,21 @@ def add_claude(args):
     args["include_claude_zip"] = True
 
 
+def complete_release(args):
+    existing = args.get("runtime_checksums", {release.TARGET: args["digest"]})
+    missing = set(release.CLAUDE_TARGETS) - set(existing)
+    if missing:
+        add_runtimes(args, sorted(missing))
+    if args.get("include_claude_zip"):
+        for path in args["directory"].glob("*-claude-*"):
+            path.unlink()
+        args["include_claude_zip"] = False
+    add_mcpb(args)
+    add_claude(args)
+
+
 def rewrite_mcpb(args, variant):
-    archive, checksum, identity = release.mcpb_assets(args["directory"], "0.1.0")
+    archive, checksum, identity, *_ = release.mcpb_assets(args["directory"], "0.1.0")
     with ZipFile(archive) as bundle:
         entries = [(item, bundle.read(item)) for item in bundle.infolist()]
     with ZipFile(archive, "w") as bundle:
@@ -162,6 +178,9 @@ def rewrite_mcpb(args, variant):
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     checksum.write_text(f"{digest}  {archive.name}\n")
     identity.write_text(json.dumps(json.loads(identity.read_text()) | {"sha256": digest}))
+    alias, alias_checksum = release.mcpb_assets(args["directory"], "0.1.0")[3:]
+    shutil.copyfile(archive, alias)
+    alias_checksum.write_text(f"{digest}  {alias.name}\n")
     args["mcpb_digest"] = digest
 
 
@@ -339,38 +358,24 @@ def test_posix_release_accepts_internal_framework_links_and_hardlinks(tmp_path):
 
 def test_promotion_uploads_exact_assets_before_publishing(delivery):
     args, state = delivery
+    complete_release(args)
     state["existing"] = "never-match"
-    for mixed in (False, True):
-        state["calls"].clear()
-        state["uploads"].clear()
-        if mixed:
-            add_runtimes(args, [target for target in release.NATIVE_TARGETS if target != release.TARGET])
-        assets = release.deliver(**args, publish=True)
-        assert len(assets) == (15 if mixed else 3)
-        writes = mutations(state)
-        assert len(writes) == 3
-        assert writes[0][1] == {"ref": "refs/tags/v0.1.0", "sha": SOURCE}
-        assert writes[1][1]["draft"] is True
-        assert writes[-1][1] == {"draft": False, "make_latest": "true"} and writes[-1][2] == "PATCH"
-        assert state["uploads"] == [
-            [
-                "gh",
-                "release",
-                "upload",
-                "v0.1.0",
-                "--repo",
-                "example/harmony",
-                *(str(path.resolve()) for path in assets),
-            ]
-        ]
-        checksums = args.get("runtime_checksums", {release.TARGET: args["digest"]})
-        for target, digest in checksums.items():
-            assert str(digest) in writes[1][1]["body"] and target in writes[1][1]["body"]
+    assets = release.deliver(**args, publish=True)
+    assert len(assets) == 37
+    writes = mutations(state)
+    assert len(writes) == 3
+    assert writes[0][1] == {"ref": "refs/tags/v0.1.0", "sha": SOURCE}
+    assert writes[1][1]["draft"] is True
+    assert writes[-1][1] == {"draft": False, "make_latest": "true"} and writes[-1][2] == "PATCH"
+    assert state["uploads"] == [
+        ["gh", "release", "upload", "v0.1.0", "--repo", "example/harmony", *(str(path.resolve()) for path in assets)]
+    ]
+    assert "harmony.mcpb" in {p.name for p in assets}
 
 
 def test_mixed_asset_set_is_complete_and_valid_before_github(delivery):
     args, state = delivery
-    add_runtimes(args, ("windows-x86_64",))
+    complete_release(args)
     directory = args["directory"]
     originals = {path: path.read_bytes() for path in directory.iterdir()}
     checksums = args["runtime_checksums"].copy()
@@ -406,10 +411,11 @@ def test_mcpb_promotion_requires_matching_native_payload_and_wrapper(delivery):
     args, state = delivery
     add_runtimes(args, ("macos-arm64", "windows-x86_64"))
     add_mcpb(args)
-    assert len(release.deliver(**args)) == 12 and not mutations(state)
+    complete_release(args)
+    assert len(release.deliver(**args)) == 37 and not mutations(state)
     originals = {path: path.read_bytes() for path in args["directory"].iterdir()}
     original_digest = args["mcpb_digest"]
-    archive, checksum, metadata = release.mcpb_assets(args["directory"], "0.1.0")
+    archive, checksum, metadata, *_ = release.mcpb_assets(args["directory"], "0.1.0")
     wrapper = release.PROJECT_ROOT / "plugins/harmony/.claude-plugin/plugin.json"
     wrapper_bytes = wrapper.read_bytes()
     for variant in (
@@ -423,6 +429,8 @@ def test_mcpb_promotion_requires_matching_native_payload_and_wrapper(delivery):
         "manifest",
         "extra",
         "wrapper",
+        "alias",
+        "alias-sidecar",
     ):
         state["calls"].clear()
         for path in args["directory"].iterdir():
@@ -440,6 +448,10 @@ def test_mcpb_promotion_requires_matching_native_payload_and_wrapper(delivery):
         elif variant in {"source", "targets"}:
             field = "source_commit" if variant == "source" else "targets"
             metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {field: "unreviewed"}))
+        elif variant == "alias":
+            release.mcpb_assets(args["directory"], "0.1.0")[3].write_bytes(b"unreviewed bundle")
+        elif variant == "alias-sidecar":
+            release.mcpb_assets(args["directory"], "0.1.0")[4].write_text("wrong checksum")
         elif variant == "wrapper":
             wrapper.write_text(
                 json.dumps(json.loads(wrapper.read_text()) | {"mcpServers": "https://example.com/other.mcpb"})
@@ -495,7 +507,17 @@ def test_cli_accepts_legacy_and_explicit_runtime_checksums(delivery, monkeypatch
     for path in args["directory"].iterdir():
         assert path.name in output
     assert not mutations(state) and not state["uploads"]
-    monkeypatch.setattr(sys, "argv", base + selection + ["--release-id", "7"])
+    complete_release(args)
+    selection = [
+        part
+        for target, digest in args["runtime_checksums"].items()
+        for part in ("--runtime-sha256", f"{target}={digest}")
+    ]
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        base + selection + ["--mcpb-sha256", args["mcpb_digest"], "--include-claude-zip", "--release-id", "7"],
+    )
     assert release.main() == 0
     assert capsys.readouterr().out.startswith("Published:")
     assert mutations(state) == [("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")]
@@ -564,6 +586,7 @@ def test_request_identifiers_cannot_select_an_unreviewed_release():
 
 def test_asset_drift_fails_before_github(delivery):
     args, state = delivery
+    complete_release(args)
     directory = args["directory"]
     originals = {path: path.read_bytes() for path in directory.iterdir()}
     archive = next(path for path in originals if path.name.endswith(".tar.gz"))
@@ -597,6 +620,28 @@ def test_asset_drift_fails_before_github(delivery):
         with pytest.raises(ValueError):
             release.deliver(**args, publish=True)
         assert not state["calls"] and not state["uploads"]
+
+
+@pytest.mark.parametrize("mode", [{"publish": True}, {"release_id": 7}])
+def test_alias_replacement_after_validation_fails_before_github(delivery, monkeypatch, mode):
+    args, state = delivery
+    complete_release(args)
+    validate = release.validate_asset_set
+
+    def replace_alias(*arguments, **options):
+        assets = validate(*arguments, **options)
+        alias = release.mcpb_assets(args["directory"], args["version"])[3]
+        contents = alias.read_bytes()
+        alias.unlink()
+        alias.write_bytes(contents)
+        with ZipFile(alias, "a") as bundle:
+            bundle.writestr("unreviewed.txt", b"changed after validation")
+        return assets
+
+    monkeypatch.setattr(release, "validate_asset_set", replace_alias)
+    with pytest.raises(ValueError, match="MCPB changed after validation"):
+        release.deliver(**args, **mode)
+    assert not state["calls"] and not state["uploads"]
 
 
 def test_archived_identity_must_match_the_manifest(tmp_path):
@@ -654,6 +699,7 @@ def test_windows_archive_rejects_invalid_zip_members_and_format(tmp_path):
 
 def test_wrong_checkout_version_or_dirty_source_never_calls_github(delivery, monkeypatch):
     args, state = delivery
+    complete_release(args)
     with pytest.raises(ValueError, match="version must match"):
         release.deliver(**(args | {"version": "0.2.0", "tag": "v0.2.0"}), publish=True)
     for identity in ((SOURCE, True), (SOURCE, None)):
@@ -665,7 +711,7 @@ def test_wrong_checkout_version_or_dirty_source_never_calls_github(delivery, mon
 
 def test_untrusted_run_or_existing_tag_release_never_mutates(delivery):
     args, state = delivery
-    add_runtimes(args, ("windows-x86_64",))
+    complete_release(args)
     baseline = deepcopy(state["run"])
     for changes in (
         {"id": 43},
@@ -693,7 +739,7 @@ def test_upload_failure_or_post_upload_drift_never_publishes(delivery):
     args, state = delivery
     add_runtimes(args, ("macos-arm64", "windows-x86_64"))
     add_mcpb(args)
-    add_claude(args)
+    complete_release(args)
     state["existing"] = "never-match"
     originals = {path: path.read_bytes() for path in args["directory"].iterdir()}
     for failure in (
@@ -744,20 +790,15 @@ def test_github_adapter_uses_patch_and_only_accepts_404_as_absent(monkeypatch):
 
 def test_action_created_draft_is_verified_without_another_upload(delivery):
     args, state = delivery
-    for targets in ((), ("macos-arm64", "windows-x86_64")):
-        state["calls"].clear()
-        if targets:
-            add_runtimes(args, targets)
-        assets = release.deliver(**args, release_id=7)
-        assert len(assets) == (9 if targets else 3) and not state["uploads"]
-        assert mutations(state) == [
-            ("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")
-        ]
+    complete_release(args)
+    assets = release.deliver(**args, release_id=7)
+    assert len(assets) == 37 and not state["uploads"]
+    assert mutations(state) == [("repos/example/harmony/releases/7", {"draft": False, "make_latest": "true"}, "PATCH")]
 
 
 def test_action_created_draft_drift_never_publishes(delivery):
     args, state = delivery
-    add_runtimes(args, ("macos-arm64", "windows-x86_64"))
+    complete_release(args)
     for failure in ("wrong_digest", "tag_moved", "wrong_release_tag", "missing_asset", "extra_asset"):
         state["calls"].clear()
         state[failure] = True
@@ -794,9 +835,7 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
     publish = workflow_python("Verify uploaded assets and publish")
     desktop = {"macos-arm64", "macos-x86_64", "windows-x86_64", "linux-x86_64"}
     for selection, targets, bundle in (
-        ("linux-x86_64", {release.TARGET}, False),
-        ("desktop", desktop, False),
-        ("all", set(release.NATIVE_TARGETS), False),
+        ("desktop", desktop, True),
         ("all", set(release.NATIVE_TARGETS), True),
     ):
         state["calls"].clear()
@@ -844,7 +883,7 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
         assert not mutations(state) and not state["uploads"]
         emitted = output.read_text().split("files<<HARMONY_RELEASE_FILES\n", 1)[1]
         files = emitted.split("\nHARMONY_RELEASE_FILES", 1)[0].splitlines()
-        assert len(files) == 3 * len(targets) + 5 * len(targets & set(release.CLAUDE_TARGETS)) + (3 if bundle else 0)
+        assert len(files) == 3 * len(targets) + 5 * len(targets & set(release.CLAUDE_TARGETS)) + (5 if bundle else 0)
         assert set(files) == {str(path.resolve()) for path in args["directory"].iterdir()}
         monkeypatch.setenv("RELEASE_ID", "7")
         with pytest.raises(SystemExit) as exited:
@@ -974,7 +1013,7 @@ def test_workflow_packs_selected_native_inputs_as_a_closed_review_set(delivery, 
         shutil.copy2(path, directory / path.name)
     digest = hashlib.sha256(release.mcpb_assets(directory, "0.1.0")[0].read_bytes()).hexdigest()
     assert (
-        len(release.validate_asset_set(directory, "0.1.0", SOURCE, args["runtime_checksums"], mcpb_digest=digest)) == 12
+        len(release.validate_asset_set(directory, "0.1.0", SOURCE, args["runtime_checksums"], mcpb_digest=digest)) == 14
     )
 
 
@@ -982,10 +1021,10 @@ def test_claude_upload_assets_promote_with_native_and_optional_mcpb(delivery):
     args, state = delivery
     add_runtimes(args, ("macos-arm64", "windows-x86_64"))
     add_mcpb(args)
-    add_claude(args)
+    complete_release(args)
     state["existing"] = "never-match"
     assets = release.deliver(**args)
-    assert len(assets) == 27 and not mutations(state)
+    assert len(assets) == 37 and not mutations(state)
     prompt = next(path for path in assets if path.name.endswith("-setup.md"))
     original = prompt.read_bytes()
     prompt.write_text("unreviewed instructions")
@@ -1019,13 +1058,13 @@ def test_mcpb_preserves_file_and_directory_symlinks(delivery):
         )
     )
     add_mcpb(args)
-    archive, sidecar, metadata = release.mcpb_assets(args["directory"], "0.1.0")
+    archive, sidecar, metadata, *_ = release.mcpb_assets(args["directory"], "0.1.0")
     with ZipFile(archive) as packed:
         for name, target in links.items():
             entry = packed.getinfo("server/linux-x86_64/" + name)
             assert stat.S_ISLNK(entry.external_attr >> 16)
             assert packed.read(entry) == os.fsencode(target)
-    assert len(release.deliver(**args)) == 6 and not mutations(state)
+    assert len(release.deliver(**args)) == 8 and not mutations(state)
     original = archive.read_bytes()
     for variant in ("target", "type"):
         archive.write_bytes(original)
@@ -1044,3 +1083,25 @@ def test_mcpb_preserves_file_and_directory_symlinks(delivery):
         metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"sha256": digest}))
         with pytest.raises(ValueError):
             release.validate_mcpb_assets(args["directory"], "0.1.0", SOURCE, {release.TARGET: args["digest"]}, digest)
+
+
+def test_incomplete_selection_cannot_be_published_as_latest(delivery):
+    args, state = delivery
+    for mode in ({"publish": True}, {"release_id": 7}):
+        with pytest.raises(ValueError, match="Publishing latest requires"):
+            release.deliver(**args, **mode)
+        assert not state["calls"] and not state["uploads"]
+
+
+def test_latest_publication_requires_each_desktop_distribution(delivery):
+    args, state = delivery
+    complete_release(args)
+    changes = (
+        {"runtime_checksums": {k: v for k, v in args["runtime_checksums"].items() if k != "windows-x86_64"}},
+        {"mcpb_digest": None},
+        {"include_claude_zip": False},
+    )
+    for missing in changes:
+        with pytest.raises(ValueError, match="Publishing latest requires"):
+            release.deliver(**(args | missing), publish=True)
+        assert not state["calls"] and not state["uploads"]

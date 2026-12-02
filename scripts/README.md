@@ -143,18 +143,16 @@ For each target, output is:
 - `harmony-VERSION-claude-TARGET-setup.md` and `.md.sha256`
 - `harmony-VERSION-claude-TARGET.build.json`
 
-The ZIP has one `.claude-plugin/plugin.json`, root `.mcp.json`, `runtime.tsv`,
-README and launch/setup scripts under `server/`. The external setup file equals
-that README, so the web-app can download instructions for the exact same release.
-The native pin is generated from the verified input archive, not copied from an
-unreleased catalog row. ZIP metadata records its source, native digest and the
-ZIP/prompt digests. The standard native archive remains a separate release asset.
+The ZIP has one `.claude-plugin/plugin.json`, root `.mcp.json`, README and
+launch/setup scripts under `server/`. Its installer discovers the latest stable
+native release on first use and verifies that release's checksum. The external
+setup file equals the bundled README. ZIP metadata records its source, the
+native digest used for build verification, and the ZIP/prompt digests.
 
 Upload rules prohibit top-level `bin/` and nested ZIPs. The adapter copies the
-installers under `server/`; its POSIX copy uses the Linux
-launcher path `/bin/sh server/harmony`. Windows uses the PowerShell installer with a UTF-8 stdio
-launcher. No executable or PyInstaller `base_library.zip` is embedded in the
-upload. The installer downloads/verifies/caches the ordinary native archive.
+existing POSIX or PowerShell installer under `server/`. Its launcher reuses the
+selected verified cache on later starts. No executable, runtime catalog or
+PyInstaller `base_library.zip` is embedded in the upload.
 
 The native matrix tests the actual extracted ZIP on its own OS using the
 fixture checker (one cold install, cached restart, CLI and stdio/EOF):
@@ -181,12 +179,12 @@ successful source/run before publishing.
 Promotion downloads the selected native artifacts, their matching Claude plugin
 artifacts and the optional MCPB. It passes `--include-claude-zip` to the
 release helper and refuses missing/extra files, changed scripts/configuration,
-wrong native pins, altered setup instructions, bad checksums or source drift.
+altered installers, changed setup instructions, bad checksums or source drift.
 The helper uploads these exact reviewed files together and checks GitHub's asset
 names/sizes/digests before publishing the draft. Native owner-approved checksums
 and source-exact plugin contents bind the ZIP; no extra workflow checksum input
-is required. Lower-level native-only helper calls accept native-only artifact sets; the
-workflow requires the matching Claude assets for desktop targets.
+is required. Read-only validation accepts partial artifact sets; publication
+requires all four desktop runtimes, their Claude ZIPs and the MCPB.
 
 Packaging and testing create local artifacts. To publish them, build from a
 clean default-branch commit and promote the validated artifacts through the release workflow.
@@ -241,7 +239,7 @@ nothing; existing versioned outputs are never replaced.
 Outputs are `harmony-VERSION.mcpb`, its `.sha256` and
 `harmony-VERSION.build.json` with the native source/target/checksum inputs and
 packer version. This command creates local artifacts only. It does not upload,
-sign or notarize them, change the plugin release pin, or validate Claude host
+sign or notarize them or validate Claude host
 installation. Signed-out discovery offers `sign_in`; authenticated business calls use the
 saved session in the OS credential store. The bundled `SETUP.md` supplies the
 macOS/Linux and PowerShell commands using the installed executable. Host-specific
@@ -253,12 +251,10 @@ described below. Use the [plugin validation guide](plugin-acceptance.md) for hos
 
 `.claude-plugin/marketplace.json` lists the same `plugins/harmony/` source as the
 Cursor catalog. The folder contains a manifest for each host: Cursor selects
-`mcp.json`, while Claude Code selects the versioned GitHub MCPB URL. Metadata
-checks keep the shared identity, version and publisher fields aligned. A new
-runtime/package version requires updating the Cursor, Claude and Codex manifests,
-the native catalog versions/URLs and the MCPB URL;
-the release workflow publishes the asset at that exact URL.
-There is no additional hosted MCP endpoint or customer-side downloader here.
+`mcp.json`, while Claude Code selects the stable latest MCPB URL. Metadata
+checks keep the shared identity, version and publisher fields aligned. Package
+version changes update the manifests as normal metadata; installers discover
+runtime versions independently. The MCPB URL stays unchanged between releases.
 
 With a Claude Code version supporting MCPB plugin references, validate both:
 
@@ -329,11 +325,12 @@ are resolved by pip/uv; the full project lock remains authoritative for releases
 
 `release.yml` is a manual **Build and release native runtime** workflow. Dispatch it from a
 repository branch with `operation=build` (the default), a `version`
-matching `pyproject.toml` and a target (default `linux-x86_64`, optional
+matching `pyproject.toml` and a target (default `desktop`, optional
 `linux-arm64`, `macos-arm64`, `macos-x86_64`, `windows-x86_64`, `desktop`, or
 `all`). `desktop` selects both Mac architectures, Windows x86_64 and Linux
-x86_64. `all` also includes Linux arm64. Optional `include_mcpb=true` adds one
-packaging job after the native matrix. The default is native-only.
+x86_64. `all` also includes Linux arm64. `include_mcpb=true` is the default and
+adds the existing packaging job after the native matrix. Single-target builds
+and `include_mcpb=false` remain available for build verification.
 It rejects non-branch refs and version mismatches before package and native builds run.
 All jobs use GitHub-hosted machines.
 
@@ -378,9 +375,10 @@ Names include the project version, target, and source SHA. With `include_mcpb`,
 the Ubuntu packaging job downloads those same-run native triples, uses Node 24
 and the pinned MCPB CLI, and uploads a separate
 `harmony-VERSION-mcpb-SOURCE_SHA` review artifact. That artifact contains the
-MCPB/checksum/build manifest; native files remain separate. Wheel/source artifacts
+versioned MCPB/checksum/build manifest plus the stable MCPB alias/checksum;
+native files remain separate. Wheel/source artifacts
 are uploaded separately. Build mode does not create tags or GitHub Releases.
-Promotion copies the reviewed Linux files into a tagged GitHub Release using
+Promotion copies the reviewed desktop and MCPB files into a tagged GitHub Release using
 `softprops/action-gh-release`; release assets do not expire with Actions artifacts.
 Neither mode signs with distribution credentials or claims marketplace/clean-machine
 acceptance. Current macOS outputs use PyInstaller's ad-hoc signing. Native
@@ -406,215 +404,30 @@ The publisher CLI accepts repeatable `--runtime-sha256 TARGET=SHA256` inputs;
 validation. Every selected target must pass before GitHub mutation. Use the
 [plugin validation guide](plugin-acceptance.md) to check installation and login.
 The workflow accepts the same selection through its `target` input and a
-`runtime_sha256` JSON map; the legacy Linux `archive_sha256` input still works.
+`runtime_sha256` JSON map. Partial selections and the legacy Linux checksum
+form are available for read-only helper validation; publishing latest requires
+a complete desktop/MCPB set.
 
-## Promoting a reviewed MCPB with its runtimes
+## Publishing reviewed releases
 
-For Claude delivery, include the bundle in the **initial** release of that
-version; this helper does not append assets to an existing tag/release.
-
-1. From the default branch, build with the intended target set and
-   `include_mcpb=true`. For Mac Intel/ARM, Windows x86_64 and Linux x86_64,
-   select `desktop`; `all` also includes Linux arm64. A single-target bundle
-   supports only that target; the selector cannot supply missing runtimes.
-2. Review the native triples, Claude ZIP/prompt assets and separate MCPB review
-   triple from that same successful run/source. Record every native SHA-256 and the **MCPB** SHA-256.
-   Packing uses Node only in this job. No native code is rebuilt at promotion.
-3. Promote on that exact default-branch source with the same target selection,
-   `include_mcpb=true`, its `mcpb_sha256`, the native `runtime_sha256` map, run ID
-   and unused `vVERSION` tag. An omitted or invalid bundle hash is rejected.
-4. The existing promotion job downloads the selected native artifacts plus the
-   exact named MCPB artifact from that run into one flat directory. The helper
-   accepts the native triples, five Claude ZIP/prompt files per desktop target,
-   and the three MCPB files.
-   All checksum/sidecar/build identities must match. It compares the complete
-   bundle inventory and every file's bytes against the selected native archives
-   and current packaging templates, checks Unix execute bits, and verifies that
-   the Claude wrapper points to this repository/tag/MCPB asset. Extra, missing,
-   modified or mismatched files fail before any GitHub write.
-5. The same tag/draft/upload/digest-verification sequence promotes the whole set
-   once. Existing upload-drift and moved-tag checks apply to the bundle too.
-   After publication, update the Grok Linux pin using its native archive hash,
-   as before. The Claude manifest points directly to the versioned MCPB.
-
-Example build (owner action after merge):
+Build review artifacts from a branch to test changes before merging. Publication
+requires a successful build of the exact default-branch commit. Select `desktop`
+or `all` and `include_mcpb=true`; the publisher rejects incomplete desktop, Claude
+ZIP or MCPB sets before writing a tag or publishing a draft. Every published
+release becomes GitHub's latest stable release, so its advertised installers must
+all be available.
 
 ```bash
 gh workflow run release.yml --ref main \
-  -f operation=build -f version=0.1.0 -f target=desktop \
-  -f include_mcpb=true
+  -f operation=build -f version=0.1.0 -f target=desktop -f include_mcpb=true
 ```
 
-With `reviewed-runtime-checksums.json` containing the exact selected native map,
-run the corresponding promotion from the same source:
+Review the native, Claude ZIP/setup and MCPB artifacts from that same successful
+run. Record the run ID, each native SHA-256 and the MCPB SHA-256. Review artifacts
+expire after seven days. Keep the default branch unchanged between build and
+publish; if it advances, build and review that new source.
 
-```bash
-gh workflow run release.yml --ref main \
-  -f operation=publish -f version=0.1.0 -f target=desktop \
-  -f include_mcpb=true -f mcpb_sha256=REVIEWED_MCPB_SHA256 \
-  -f review_run_id=REVIEWED_RUN_ID -f tag=v0.1.0 \
-  -F runtime_sha256=@reviewed-runtime-checksums.json
-```
-
-For the normal workflow's downloaded set, pass `--include-claude-zip` and add
-`--mcpb-sha256 REVIEWED_MCPB_SHA256`
-to the existing `scripts/release_artifacts.py` command with its native checksum
-flags. Without `--publish` it remains read-only, including GitHub run/tag checks.
-The MCPB triples are `harmony-VERSION.mcpb`, `harmony-VERSION.mcpb.sha256` and
-`harmony-VERSION.build.json`. Omit the MCPB files/hash for native-only validation;
-an unselected bundle is rejected as an unexpected file.
-
-These jobs do not sign/notarize, change repository visibility, dispatch themselves
-or alter the runtime pin. Official CLI schema/packing tests and release checks do
-not establish native OS compatibility or live host access. Use the
-[plugin validation guide](plugin-acceptance.md#claude-bundle-validation) to check
-the released bundle, anonymous downloads, sign-in and read-only account access.
-
-## Promoting a reviewed Linux build
-
-The `release.yml` workflow accepts one target, `desktop` or `all` with reviewed checksums
-for that exact selection. It downloads only matching native artifacts from an
-earlier successful default-branch build in the same repository, together with
-that run's matching Claude ZIP/prompt artifacts. It does not
-rebuild or upload wheel/source packages. The default remains `operation=build`.
-Only the promotion job receives `contents: write` and `actions: read`; other jobs
-retain read-only contents permission. It uses the built-in workflow token, not
-customer credentials.
-
-Prepare a release from a clean default-branch commit:
-
-1. Dispatch **Build and release native runtime** on the default branch with `operation=build`,
-   `version=0.1.0` (or the current project version), and `target=linux-x86_64`.
-2. Download the native review artifact. Review the archive, notices, build
-   manifest, native checks and acceptance results. Record the build run ID and
-   archive SHA-256 from that exact set. Review artifacts expire after seven days.
-3. Dispatch the same workflow on the same default-branch commit with
-   `operation=publish`, that version/target, `review_run_id`, the unused tag
-   `vVERSION`, and `archive_sha256` set to the reviewed Linux checksum (or use
-   `runtime_sha256` for the complete selected target set). If the default
-   branch has advanced, build/review a new candidate; source mismatches fail.
-4. Promotion downloads the selected named native artifacts from that run into
-   one directory. It checks the successful trusted workflow, clean source
-   identity, version/targets, exact three-files-per-target boundary, checksums,
-   sidecars and embedded/manifest identities. The workflow creates the reviewed
-   source tag, then `softprops/action-gh-release` creates a draft release and
-   uploads the exact validated file list. The helper verifies GitHub's asset
-   names, sizes, SHA-256 digests, release tag and source commit before publishing
-   the draft with `--release-id`. Existing tags/releases are never overwritten.
-
-Publish the runtime before updating its catalog pin: promotion requires the
-default branch to identify the validated build commit. After publication, set
-the archive SHA-256 in `plugins/harmony/runtime.tsv` and keep its version and
-canonical release URL consistent. Commit the catalog update separately; the
-native archive is not rebuilt to include its own checksum.
-
-Publish with the validated run ID and archive checksum:
-
-```bash
-gh workflow run release.yml --ref main \
-  -f operation=publish -f version=0.1.0 -f target=linux-x86_64 \
-  -f review_run_id=REVIEWED_RUN_ID -f tag=v0.1.0 \
-  -f archive_sha256=REVIEWED_ARCHIVE_SHA256
-```
-
-Use the repository's actual default branch if it differs from `main`. This
-workflow does not change visibility, create commits or choose a version bump.
-If upload or post-upload verification fails, the tag/draft may remain for owner
-inspection; it is not published or automatically deleted/replaced. Inspect and
-resolve that partial state before retrying. Publication is deliberately not an
-automatic retry or a second build of the reviewed candidate.
-
-The maintainer helper also supports a read-only validation run. From a clean
-checkout of the exact reviewed source, place the native triple and the five
-matching Claude ZIP/prompt files in a separate directory and run:
-
-```bash
-python scripts/release_artifacts.py \
-  --directory /path/to/reviewed-runtime \
-  --version 0.1.0 --source-commit FULL_REVIEWED_SHA \
-  --run-id REVIEWED_RUN_ID --tag v0.1.0 \
-  --archive-sha256 REVIEWED_ARCHIVE_SHA256 \
-  --include-claude-zip \
-  --repository OWNER/REPOSITORY --default-branch main
-```
-
-Local maintainer validation needs Python 3.13 and an authenticated GitHub CLI;
-Harmony runtime users do not need these release tools. Without `--publish` or
-`--release-id`, the helper reads metadata but creates, uploads and publishes nothing.
-`--release-id` explicitly verifies and publishes the action-created draft; it
-never creates another tag or uploads another copy. The offline tests mock those
-GitHub calls; no public repository or anonymous download is required to verify the decision paths. Native freeze,
-archive extraction, relocation, CLI and MCP checks remain in the builder.
-The final anonymous GitHub download and plugin-launcher checks happen after
-visibility approval. Their expected asset layout is:
-
-```text
-https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-linux-x86_64.tar.gz
-https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-linux-x86_64.tar.gz.sha256
-https://github.com/OWNER/REPOSITORY/releases/download/vVERSION/harmony-VERSION-linux-x86_64.build.json
-```
-
-This follows [GitHub's draft-first release guidance](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
-and [cross-run artifact download support](https://github.com/actions/download-artifact/tree/v4#download-artifacts-from-other-workflow-runs-or-repositories).
-
-## Promoting selected platform runtimes
-
-The same helper can validate and publish several runtimes together. Obtain all
-selected artifacts from one successful default-branch build of the same source
-commit/version. Put their files together in a flat directory: exactly one
-native archive, its `.sha256` and its `.build.json` per selected target, plus the
-five Claude ZIP/prompt files per supported desktop target. Windows native archives
-use `.zip`; macOS/Linux use `.tar.gz`. Extra files, unselected targets and missing
-files fail validation. Keep review notes and other downloads outside this directory.
-
-For example, from the clean checkout of the reviewed source:
-
-```bash
-python scripts/release_artifacts.py \
-  --directory /path/to/reviewed-runtimes \
-  --version 0.1.0 --source-commit FULL_REVIEWED_SHA \
-  --run-id REVIEWED_RUN_ID --tag v0.1.0 \
-  --runtime-sha256 'linux-x86_64=REVIEWED_LINUX_SHA256' \
-  --runtime-sha256 'macos-arm64=REVIEWED_MAC_ARM_SHA256' \
-  --runtime-sha256 'macos-x86_64=REVIEWED_MAC_INTEL_SHA256' \
-  --runtime-sha256 'windows-x86_64=REVIEWED_WINDOWS_SHA256' \
-  --include-claude-zip \
-  --repository OWNER/REPOSITORY --default-branch main
-```
-
-Replace the checksum placeholders with the reviewed 64-character lowercase
-hashes. Select only the platforms intended for this version; Linux ARM64 may be
-added with its own `--runtime-sha256` entry. A selection need not include Linux.
-Duplicate targets and mixing the two checksum flag forms are rejected.
-
-Without `--publish`, this checks the full local set and reads trusted run/tag
-metadata without creating a release. Adding `--publish` creates **one** tag and
-draft release, uploads only the complete validated set, verifies server-side
-asset names/sizes/digests against fingerprints recorded before upload, checks
-the tag and then publishes. Upload failure, asset drift or a moved tag leaves
-the release unpublished. A partially created tag/draft may require maintainer
-inspection; it is not overwritten or automatically retried.
-
-Include all intended native targets in the initial promotion. Do not first
-publish Linux and then try to append other platforms to that version: existing
-tags/releases remain immutable to this helper. Runtime code, browser login,
-permission policy and plugin release pins are unaffected by this command.
-The GitHub Actions publish job supports the same selected-set operation through
-its validated JSON input, described below.
-
-## Multi-platform workflow inputs
-
-After merging the workflow, build the four desktop runtimes from the default
-branch using the existing action:
-
-```bash
-gh workflow run release.yml --ref main \
-  -f operation=build -f version=0.1.0 -f target=desktop
-```
-
-Review that run's exact archives/checksums/manifests. Prepare a local checksum
-file outside the candidate asset directory, replacing every placeholder with the
-reviewed lowercase SHA-256:
+Create `reviewed-runtime-checksums.json` outside the candidate artifact directory:
 
 ```json
 {
@@ -625,155 +438,136 @@ reviewed lowercase SHA-256:
 }
 ```
 
-Publish from the same default-branch commit:
+Replace every value with its reviewed 64-character lowercase digest. For `all`,
+include `linux-arm64` too. Publish with the same target selection and an unused
+tag matching `vVERSION`:
 
 ```bash
 gh workflow run release.yml --ref main \
-  -f operation=publish -f version=0.1.0 -f target=desktop \
+  -f operation=publish -f version=0.1.0 -f target=desktop -f include_mcpb=true \
   -f review_run_id=REVIEWED_RUN_ID -f tag=v0.1.0 \
-  -F runtime_sha256=@/path/to/reviewed-checksums.json
+  -f mcpb_sha256=REVIEWED_MCPB_SHA256 \
+  -F runtime_sha256=@reviewed-runtime-checksums.json
 ```
 
-For `target=all`, include Linux arm64 too. For a single target, include only its
-key. The map must match the selection exactly: duplicates, missing/extra targets,
-non-string/invalid hashes, and combining both checksum inputs fail before
-artifact download. Linux-only callers may still use `archive_sha256` instead.
+The existing workflow downloads the exact reviewed artifacts, validates their
+complete file set, checksums, source identities and packaging contents, then
+creates a tag and draft release. After uploading those files, it checks GitHub's
+asset names, sizes and digests plus the tag's source before publishing the draft
+as latest. Existing tags/releases are never overwritten. A failure leaves the
+release unpublished; a partially created tag/draft may require maintainer cleanup.
+No runtime is rebuilt during promotion.
 
-The preparation step derives an exact-name or selected-target extglob pattern
-containing the version/source SHA. The existing `download-artifact@v4` action
-uses that pattern and `merge-multiple: true` to download only those native
-artifacts from `review_run_id`. Its [implementation uses Minimatch](https://github.com/actions/download-artifact/blob/v4/src/download-artifact.ts)
-and its [documented merge option](https://github.com/actions/download-artifact/tree/v4#download-multiple-filtered-artifacts-to-the-same-directory)
-produces the flat asset directory required by the publisher. Missing or unexpected
-files still fail the publisher's complete-set check before any release mutation.
-Input values are passed through environment variables and Python argument lists.
-Build jobs have read-only permissions; the publisher validates the source and
-artifact set and preserves existing releases.
+A desktop release has **37 uploaded assets**: three native files per target,
+five Claude ZIP/setup files per target, and these five MCPB files:
 
-The native job summary explicitly reports verification scope. No distribution
-signing or notarization mechanism is configured; macOS builds remain ad-hoc signed.
-Automated archive/CLI/MCP checks do not prove real browser login, native keyring
-access or installed-host behavior. Use the [plugin validation guide](plugin-acceptance.md)
-to check the published files, sign-in and session reuse on each execution platform.
+```text
+harmony-VERSION.mcpb
+harmony-VERSION.mcpb.sha256
+harmony-VERSION.build.json
+harmony.mcpb
+harmony.mcpb.sha256
+```
+
+The stable MCPB alias contains exactly the reviewed versioned bundle's bytes;
+its checksum names `harmony.mcpb`. The Claude manifest uses
+`https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/latest/download/harmony.mcpb`.
+Keeping this URL stable requires no manifest URL edit for a new release. `all`
+adds three Linux ARM native files, giving 40 uploaded assets.
+
+Application and plugin versions remain package metadata. No installer catalog,
+versioned download URL or digest needs a source update after publication. Fresh
+installs discover GitHub's designated latest release; existing cached installs
+update when setup is rerun. MCPB installation/update timing follows the host.
+
+The release helper defaults to read-only validation. `--publish` creates and
+uploads the validated complete set; `--release-id` validates the action-created
+draft and publishes it. Both enforce the same completeness, source and digest
+checks. Distribution signing/notarization is not configured by these commands.
 
 ## Plugin runtime launcher
 
-`plugins/harmony/bin/harmony` runs the downloaded native executable with the
-caller's arguments, working directory, environment and stdin/stdout. It requires
-Linux x86_64 with glibc 2.35 or newer. It does not open a browser or authenticate
-on its own; explicit `setup` and `auth` arguments reach the ordinary native CLI.
-For the stdio server the command is:
+The Cursor/Grok manifest runs `plugins/harmony/bin/harmony` on Linux x86_64 with
+`--profile production mcp serve`. This small launcher execs the existing POSIX
+installer in launch mode. The installer handles Linux x86_64 and both Mac
+architectures; Windows uses the PowerShell installer.
 
-```bash
-plugins/harmony/bin/harmony --profile production mcp serve
-```
+Cold installation follows GitHub's `/releases/latest` redirect and validates the
+repository origin and `vVERSION` tag. It derives the matching target archive URL
+from that resolved version, downloads its bounded `.sha256` sidecar and archive,
+and verifies the digest before extraction. All downloads use HTTPS with bounded
+redirects/timeouts. No JSON parser, Python, Node, GitHub CLI or user API key is
+needed. Resolving once keeps the archive and checksum on the same release even
+if latest changes during installation.
 
-The launcher uses Linux shell utilities, `flock` from util-linux, and GNU tar.
-Cold installation additionally needs curl, sha256sum, timeout and mktemp. It
-does not require external Python, jq, a compiler, package-registry credentials or
-customer GitHub credentials. The installed plugin does not need to be writable.
+The executable stays beside `_internal` in a private user cache:
+`~/.cache/harmony/runtimes` on Linux, `~/Library/Caches/harmony/runtimes` on macOS,
+or `%LOCALAPPDATA%\Harmony\runtimes` on Windows. `XDG_CACHE_HOME` can select an
+absolute POSIX cache base. Each entry is `VERSION-TARGET-SHA256` with a verified
+`.complete` marker. A regular `current-TARGET` file records the selected version
+and digest only after successful installation. Target-specific locks serialize
+selection and installation; atomic replacement preserves a working selection
+when an update fails. Older installed entries remain available.
 
-`plugins/harmony/runtime.tsv` contains four tab-separated fields per runtime:
-version, target, SHA-256 and HTTPS URL. Only the matching Linux x86_64 row is used;
-duplicate selections or invalid values fail. The URL must match the versioned
-archive in this repository's GitHub Releases. There is no URL/catalog override
-through CLI arguments or environment variables, and no unpinned latest lookup.
-The `unreleased` checksum value deliberately stops before any download. Replace
-it only with the final approved clean build's checksum, updating version and URL
-together when necessary. A local review archive is not an approved release pin.
+Ordinary launcher starts reuse the selected complete cache offline. Explicit
+`bin/install-runtime` (or `bin/install-runtime.ps1`) checks latest again and
+returns its absolute executable path on stdout. If latest is unchanged it reuses
+the verified cache. Download/cache errors use stderr, and a failed update leaves
+the previous selection intact. `--cached` / PowerShell `-Cached` return the
+selected cache without a lookup when usable. POSIX `--launch` additionally execs
+the runtime with the remaining arguments and preserves stdio, signals and exit
+status. Claude's launch scripts use these cached paths.
 
-The same wrapper supports explicit human commands once a release is pinned:
-
-```bash
-plugins/harmony/bin/harmony --profile production setup
-plugins/harmony/bin/harmony --profile production auth status --verify --json
-```
-
-Runtimes live under `${XDG_CACHE_HOME:-$HOME/.cache}/harmony/runtimes/`, keyed by
-version, target and SHA-256. The cache is private to the current user. A bounded
-per-runtime lock serializes installation; its inode remains in place and the lock
-is released before exec, so a running MCP server does not block another launch.
-
-On a cache miss, curl downloads only the pinned HTTPS archive with bounded
-connection/transfer/redirect handling. SHA-256 is checked before GNU tar lists
-and extracts its single versioned runtime directory into private staging.
-The executable and its `_internal` directory are kept together. Installation
-becomes visible by one rename after validation, with a completion marker for the
-pinned checksum. Failed/interrupted work is removed and never executed.
-
-Cache hits use the completed user-owned installation without another download.
-The cache relies on the current account's filesystem permissions; it is not a
-boundary against that same account editing its own executable or launcher.
-Bootstrap diagnostics use stderr. After exec, CLI output/exit codes and MCP
-protocol traffic are the native executable's own. Account calls use the same
-native CLI, MCP tools and credential store as direct installation.
+Linux requires glibc 2.35+, GNU tar/coreutils and `flock`; macOS uses `shlock`.
+Network or storage failures stop installation without authentication or plaintext
+credential fallback. Authentication remains an explicit runtime action.
 
 ## Offline plugin validation
 
-`scripts/check_plugin.py` validates the marketplace, manifest and MCP command
-against a supplied Linux x86_64 native archive. Run it in a Linux Python 3.13
-development environment with a known archive checksum:
+Run against the actual native archive on the matching host:
 
 ```sh
 uv run --frozen --no-sync python scripts/check_plugin.py \
   --archive /path/to/harmony-VERSION-linux-x86_64.tar.gz \
-  --sha256 ARCHIVE_SHA256 \
-  --output-dir /path/to/new-plugin-check
+  --sha256 ARCHIVE_SHA256 --output-dir /path/to/new-plugin-check
 ```
 
-The checker verifies the archive before execution, copies the plugin files and
-changes only that copy's pin. A test-only curl fixture supplies the local archive.
-It checks cold MCP initialization, invalid-input handling, ping and EOF through
-the real launcher, then checks cached CLI discovery without another download.
-Configuration and cache directories are isolated; no account or keyring is used.
-The Linux native build runs this check after archive creation.
+The checker copies the plugin without changing its production release selection.
+A test-only curl fixture supplies the latest redirect, checksum and local archive
+at the process boundary. Cold installation makes three fixture requests; cached
+startup makes none. It checks native build identity, CLI inventory, MCP stdio,
+invalid inputs, ping and EOF. Configuration/cache paths are isolated and no
+browser, keyring or account API is used. Production installers expose no release
+URL override. The retained `prepare.sh` can initialize the same fixture on a
+compatible Linux host.
 
-The output directory contains `offline-report.json`, the copied plugin, the
-archive and `prepare.sh`. The preparation script populates the receiving Linux
-machine's runtime cache from that local archive for manual host testing. It does
-not sign in or persist transport overrides. These local checks leave the source
-catalog unchanged and measure local installation rather than GitHub latency.
-
-Use [plugin validation](plugin-acceptance.md) for anonymous release downloads,
-MCP registration, sign-in, read parity, restart and logout checks.
+See [plugin validation](plugin-acceptance.md) for real public-download and
+installed-host login/read/restart checks. A fixture pass does not establish
+anonymous release access or host policy acceptance.
 
 ## Codex metadata and native setup
 
 Codex uses `.claude-plugin/marketplace.json` and the plugin folder's
 `.codex-plugin/plugin.json`, which declares `./codex-skills/`. The setup skill
-resolves the plugin root relative to its loaded `SKILL.md`. It installs a native
-runtime and registers its absolute stdio command with `codex mcp add`.
+resolves the loaded plugin root, runs the matching installer to check latest,
+and registers the returned absolute stdio executable with `codex mcp add`.
+Rerun the skill to install a newer release and update the chosen registration;
+ordinary MCP startup runs the registered executable without downloading.
 
-`bin/install-runtime` uses the Linux x86_64 launcher or the macOS installer.
-On macOS it locks installation with `shlock`, verifies the download SHA-256 and
-archive layout, and atomically moves the complete runtime into the user cache.
-Windows uses `install-runtime.ps1`, an exclusive file lock, SHA-256 and .NET ZIP
-validation. The installers print the absolute cached executable path on stdout;
-diagnostics use stderr. They do not authenticate or register MCP connections.
+Both POSIX and Windows installers preserve their existing cache, archive and
+locking safeguards. They do not authenticate or register MCP connections.
+The skill preserves unrelated MCP entries and guides explicit login only when
+needed. Linux ARM remains a manual native-archive installation.
 
-The macOS lock wait is bounded to 150 seconds. Lock-access errors stop setup
-with cache-access guidance. The setup skill reuses verified sessions and existing
-Harmony connection names and preserves unrelated MCP entries.
-
-`runtime.tsv` supplies versioned URLs and checksums for macOS arm64/x86_64,
-Windows x86_64 and Linux x86_64. Keep each URL, version and checksum aligned with
-the published archive. Linux ARM uses manual native-archive installation.
-
-Run the installer checker on the matching native host:
-
-```bash
+```sh
 uv run --frozen --no-sync python scripts/check_plugin.py --installer \
-  --archive /path/to/harmony-VERSION-TARGET.tar.gz \
-  --sha256 NATIVE_SHA256 \
+  --archive /path/to/harmony-VERSION-TARGET.tar.gz --sha256 NATIVE_SHA256 \
   --output-dir /path/to/new-installer-check
 ```
 
-Use `.zip` for Windows. The checker pins a copied plugin and supplies local
-transport at the process boundary. It verifies cold install, cached startup,
-native version, the 32-operation CLI inventory and offline MCP stdio behavior.
-The native workflow runs it on the four desktop targets. OS execution policies
-apply normally. See [Codex validation](plugin-acceptance.md#codex-setup-validation)
-for registration, account reads and saved-session checks.
+Use `.zip` on Windows. `--claude-plugin /path/to/plugin.zip` checks the extracted
+Claude upload adapter against the same fixture. The native workflow runs these
+checks on all four desktop targets. Normal OS execution policies apply.
 
 ## Contract maintenance prerequisites
 

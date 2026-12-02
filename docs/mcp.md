@@ -139,11 +139,12 @@ callback codes or redirect URLs into chat or MCP arguments. See
 
 A saved session exposes **33 MCP tools: all 32 business tools plus `sign_in`**.
 The backend validates opaque access tokens and enforces resource permissions. The CLI's static inventory
-and schemas describe the 32 business tools. Logout and expiry remove
-business tools from fresh discovery; cached tool names never preserve access.
-Account calls still return `authentication_required` (401), with no automatic
-browser launch or mutation retry. Sign in explicitly through `sign_in` or the
-CLI. Native-store or network outages remain errors, not proof of sign-out.
+and schemas describe the 32 business tools. Logout or a session that cannot be
+refreshed removes business tools from fresh discovery; cached tool names never
+preserve access. Without a usable session, account calls return
+`authentication_required` (401), with no automatic browser launch or mutation
+retry. Sign in explicitly through `sign_in` or the CLI. Native-store or network
+outages remain errors, not proof of sign-out.
 
 For development after synchronizing dependencies:
 
@@ -177,8 +178,10 @@ or reconnect after setup. Disable an older manual Harmony entry when using the
 plugin to avoid duplicate registrations. The CLI and MCP share the normal saved
 session; discovery checks session availability and does not initiate login.
 
-The launcher requires a versioned runtime URL and SHA-256 in its catalog. An
-`unreleased` checksum stops installation before any download.
+The installer discovers GitHub's latest stable release, then downloads that
+version's archive and `.sha256` sidecar and verifies before extraction. Cached
+launches reuse the verified runtime offline. Rerun the platform installer to
+check for a newer release; failed updates preserve the working selection.
 
 ## Claude Desktop and Claude Code
 
@@ -212,7 +215,7 @@ native-archive distribution, not an automated Claude ZIP installer.
 The ZIP is a small standard Claude plugin, not an MCPB renamed to ZIP. Its root
 `.claude-plugin/plugin.json` and `.mcp.json` register a local stdio process using
 `${CLAUDE_PLUGIN_ROOT}`. It reuses the existing native installer to download the
-matching native release, verify the embedded SHA-256 and cache it with `_internal`.
+latest stable native release, verify its published SHA-256 and cache it with `_internal`.
 Subsequent starts reuse that cache. It contains no token, per-user executable
 path, Python/Node dependency or embedded native archive. Uploads prohibit nested
 ZIPs; PyInstaller's internal `base_library.zip` stays inside native distribution.
@@ -251,10 +254,10 @@ if ($LASTEXITCODE -ne 0) { throw "Harmony installation failed." }
 ```
 
 Continue only if installation succeeds and prints an absolute executable path.
-The existing installer selects the native target, verifies the pinned release
+The installer selects the native target, verifies the versioned release's
 SHA-256 and retains `_internal` beside the executable. It reuses the cache on
-later runs. An `unreleased` pin stops setup; do not substitute a URL, checksum,
-package or source build. With an already verified native installation, use its
+later runs. A missing release or checksum sidecar stops setup; do not substitute
+a URL, checksum, package or source build. With a verified native installation, use its
 absolute executable path and skip installation.
 
 Check `--version`, then register the executable below. Once connected, ask the
@@ -311,9 +314,10 @@ by Claude in its user configuration rather than a project `.mcp.json`.
 Start a fresh local Code session or reconnect with `/mcp`. Confirm discovery and
 one owned-resource read. Claude starts the executable over stdio; no terminal
 server, HTTP endpoint, MCPB import or `claude mcp login` is needed. Harmony's
-explicit `sign_in` tool or CLI setup owns login. Expiry requires explicit sign-in;
-it does not open a
-browser during account calls. An upgrade reruns the installer and updates only
+explicit `sign_in` tool or CLI setup owns login. Access tokens refresh automatically
+while the saved refresh grant is valid. Use explicit sign-in when that grant is
+unavailable or no longer usable; account calls never open a browser.
+An upgrade reruns the installer and updates only
 the chosen registration to the new absolute executable. Removing that connection
 does not delete the cached runtime or saved session.
 
@@ -333,8 +337,8 @@ https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
 Follow docs/mcp.md's Claude Code direct installation route. Reuse a local copy
 or obtain the official repository without installing its marketplace plugin or
 MCPB. Run its existing native installer for this execution machine, verify the
-pinned release and capture the absolute executable path. If pins are unreleased
-or the asset is unavailable, stop and report the blocker. Do not compile from
+versioned release and capture the absolute executable path. If the release or
+checksum sidecar is unavailable, stop and report the error. Do not compile from
 source, add runtimes or replace hashes/URLs. Preserve the complete native runtime.
 Check its version. Register first, then use the advertised sign_in tool to
 start browser login if needed and check status after the returned delay. Let me
@@ -364,7 +368,7 @@ then install Harmony:
 
 The shell equivalents start with `claude plugin` instead of `/plugin`. The root
 `.claude-plugin/marketplace.json` selects the same `plugins/harmony/` directory
-as Cursor. Its Claude-specific manifest points to the versioned GitHub MCPB URL;
+as Cursor. Its Claude-specific manifest points to the stable latest GitHub MCPB URL;
 Claude Code downloads/extracts it into `.mcpb-cache/` under the installed plugin.
 The Cursor manifest selects its Linux launcher. Use a Claude Code
 version with [MCPB plugin support](https://code.claude.com/docs/en/plugins-reference#mcpservers).
@@ -398,8 +402,9 @@ directly. With an absolute Windows path containing spaces, use PowerShell's
 The commands above are optional CLI login. Alternatively, use the MCP `sign_in`
 tool without a terminal. Complete browser sign-in yourself, then refresh tools
 or reconnect. Credentials remain in the normal OS store, outside the bundle and
-chat. Signed-out discovery offers only `sign_in`; expiry returns
-`authentication_required` (401) on business calls and does not open a browser. The bundle's `SETUP.md` also covers logout and session
+chat. Signed-out discovery offers only `sign_in`; a session that cannot be
+refreshed returns `authentication_required` (401) on business calls and does not
+open a browser. The bundle's `SETUP.md` also covers logout and session
 reuse. Disable older manual Harmony entries to avoid duplicate registrations.
 
 ## Codex local plugin setup
@@ -424,11 +429,11 @@ its own installed folder and runs `bin/install-runtime` on Mac/Linux or
 `bin/install-runtime.ps1` through Windows PowerShell. These installers support
 Mac arm64/x86_64, Windows x86_64 and Linux x86_64. Linux ARM remains a manual
 native-archive installation. Linux requires glibc 2.35 or newer and an unlocked
-Secret Service/browser/D-Bus session for sign-in. An `unreleased` pin stops installation; do not
-substitute another download or checksum.
+Secret Service/browser/D-Bus session for sign-in. A missing release or invalid
+checksum stops installation; do not substitute another download or checksum.
 
-The installer returns the absolute cached executable path after verifying the
-pinned archive. Linux reuses the existing launcher/cache. Mac uses `shlock`, curl,
+The installer resolves the latest stable release and returns the absolute cached
+executable path after verification. Linux uses `flock`; Mac uses `shlock`, curl,
 shasum and BSD tar; Windows uses built-in PowerShell/.NET and curl.exe. No extra
 Python or Node installation is needed. Keep `harmony`/`harmony.exe` with `_internal`.
 Windows setup requires permission to execute the native runtime and its installer.
@@ -462,7 +467,8 @@ not `codex mcp login`. The Harmony API authorizes account operations.
 
 The setup skill preserves other MCP entries and checks for an existing Harmony
 connection before replacing it. A plugin upgrade does not silently repoint a
-separately registered server; rerun setup to adopt a newly pinned runtime.
+separately registered server; rerun setup to discover the latest stable release
+and register its installed executable.
 Removing the setup plugin does not remove that server or saved session. Use
 `codex mcp remove NAME` with the selected entry name to remove the connection and the installed Harmony
 executable's `--profile production auth logout` when you want to clear its session.
@@ -489,7 +495,7 @@ Follow docs/mcp.md. Reuse an installed Harmony plugin, or install it from its
 shared marketplace using the host UI or supported CLI. Use its harmony-setup
 skill. Check that the Codex CLI is available first;
 if it is missing, explain the prerequisite rather than installing other runtimes.
-Use only the pinned native release and verify its checksum. Preserve my other
+Use the supplied installer to discover the latest stable release and verify its checksum. Preserve my other
 MCP connections, reusing the actual name of an existing Harmony connection.
 Request command-level execution approval when setup needs cache/session writes,
 network, native credential storage or browser launch outside the sandbox.
@@ -497,7 +503,7 @@ If approval requests are disabled, explain the required host capability and stop
 do not change permission policies. Let me complete browser sign-in and native
 store prompts; keep credentials out of chat. Confirm connection with one owned-resource read and a cached restart, then
 report the installed version and result. Do not create or change account resources.
-If the release is unavailable or unpinned, stop and report that exact issue.
+If the release or checksum sidecar is unavailable, stop and report that exact issue.
 ```
 
 For a later agent-creation request, use the existing configuration discovery and
@@ -657,7 +663,8 @@ Structured errors and progress use the shared result envelope. Startup never ope
 browser. There is no additional harness token or HTTP MCP listener. The CLI and MCP process read the same
 profile-scoped credential store. Hosts may cache tools: this server handles
 fresh `tools/list` requests and notifies legacy clients after MCP sign-in completes.
-External CLI login/logout and expiry require a refresh when the host caches tools.
+External CLI login/logout and loss of a usable session require a tool-list refresh
+when the host caches tools.
 
 ## Shared lifecycle and checks
 

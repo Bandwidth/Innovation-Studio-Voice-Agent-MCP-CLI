@@ -16,7 +16,8 @@ uv run --frozen --no-sync python scripts/check_plugin.py \
 ```
 
 The output directory must not already exist. The checker verifies the archive,
-copies the marketplace/plugin files and changes only that copy's runtime pin.
+copies the marketplace/plugin files and supplies a test-only latest-release
+redirect, checksum and local archive at the curl boundary.
 It runs cold MCP initialization, invalid-input handling, ping and EOF, then checks
 cached CLI discovery without another download. Configuration and cache locations
 are isolated; these checks do not use the account, browser or native keyring.
@@ -72,10 +73,10 @@ The host still needs a D-Bus session and unlocked Secret Service to store the
 session. Passwords, access/refresh tokens, private device codes and keyring
 contents stay outside chat and test reports.
 
-For the repository's automatic installer, use a published archive whose SHA-256
-is pinned in `plugins/harmony/runtime.tsv`. An `unreleased` pin stops before a
-download. Test cold and cached starts separately; a cached start does not test
-release URL availability.
+The repository's automatic installer discovers GitHub's latest stable release,
+downloads its versioned `.sha256` sidecar and verifies the archive before extraction. A missing or invalid checksum stops
+installation. Test cold and cached starts separately; a cached start does not
+test release URL availability.
 
 ## Bounded account and lifecycle pass
 
@@ -140,7 +141,7 @@ security policies and report the exact error when execution is blocked.
 
 Install Harmony from the shared catalog through the desktop Plugins UI or the
 supported CLI, then ask Codex to use `harmony:harmony-setup`. The skill resolves
-its installed path, installs the pinned native runtime and registers its absolute
+its installed path, installs the latest stable native runtime and registers its absolute
 stdio command with `codex mcp add`.
 
 Confirm `codex mcp get SELECTED_NAME --json` identifies that executable and

@@ -213,8 +213,9 @@ Grok/Cursor users can invoke the installed plugin's `./bin/harmony` launcher.
 Claude bundle users follow the bundled `SETUP.md` to locate its executable.
 See [client setup](mcp.md#codex-local-plugin-setup) and the
 [copy/paste prompt](mcp.md#copypaste-setup-prompt-for-codex) for installation.
-A missing release/checksum pin is resolved by the maintainer; a signed-out or
-expired session uses the installed executable's explicit `setup` command.
+A missing release or invalid checksum is an installation issue; signing in does
+not fix it. If automatic refresh cannot recover the session, use the installed
+executable's explicit `setup` command.
 
 ## MCP stdio lifecycle
 

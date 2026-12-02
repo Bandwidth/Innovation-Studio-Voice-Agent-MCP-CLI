@@ -308,12 +308,9 @@ def claude_payload(version: str, target: str, digest: str) -> dict[str, bytes]:
     for name, value in (("VERSION", version), ("TARGET", target), ("RUNTIME_SHA256", digest)):
         prompt = prompt.replace("{{" + name + "}}", value)
     config = {"mcpServers": {"harmony": {"type": "stdio", "command": command, "args": args}}}
-    native = f"harmony-{version}-{target}{archive_extension(target)}"
-    url = f"https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v{version}/{native}"
     files = {
         ".claude-plugin/plugin.json": (json.dumps(manifest, indent=2) + "\n").encode(),
         ".mcp.json": (json.dumps(config, indent=2) + "\n").encode(),
-        "runtime.tsv": f"{version}\t{target}\t{digest}\t{url}\n".encode(),
         "README.md": prompt.encode(),
         "LICENSE": (PROJECT_ROOT / "LICENSE").read_text(encoding="utf-8").encode(),
         f"server/{launcher}": (PROJECT_ROOT / "packaging/claude" / launcher).read_text(encoding="utf-8").encode(),
@@ -323,17 +320,9 @@ def claude_payload(version: str, target: str, digest: str) -> dict[str, bytes]:
             (PROJECT_ROOT / "plugins/harmony/bin/install-runtime.ps1").read_text(encoding="utf-8").encode()
         )
     else:
-        installer = (PROJECT_ROOT / "plugins/harmony/bin/install-runtime").read_text(encoding="utf-8")
-        old = '"$harmony_plugin/bin/harmony" --version'
-        if installer.count(old) != 1:
-            raise ValueError("The POSIX installer's Linux launch path changed; review the Claude adapter.")
-        # Uploads prohibit top-level bin; reuse the Linux launcher through its shell.
-        installer = installer.replace(old, '/bin/sh "$harmony_plugin/server/harmony" --version')
-        files["server/install-runtime"] = installer.encode()
-        if target == "linux-x86_64":
-            files["server/harmony"] = (
-                (PROJECT_ROOT / "plugins/harmony/bin/harmony").read_text(encoding="utf-8").encode()
-            )
+        files["server/install-runtime"] = (
+            (PROJECT_ROOT / "plugins/harmony/bin/install-runtime").read_text(encoding="utf-8").encode()
+        )
     return files
 
 
@@ -375,7 +364,7 @@ def validate_claude_assets(directory: Path, version: str, source: str, target: s
         "target": target,
         "source_commit": source,
         "source_dirty": False,
-        "runtime_sha256": digest,
+        "tested_runtime_sha256": digest,
         "archive": archive.name,
         "sha256": actual,
         "prompt": prompt.name,
@@ -420,7 +409,7 @@ def pack_claude_plugin(directory: Path, output: Path, version: str, source: str,
                     "target": target,
                     "source_commit": source,
                     "source_dirty": False,
-                    "runtime_sha256": digest,
+                    "tested_runtime_sha256": digest,
                     "archive": archive.name,
                     "sha256": sha,
                     "prompt": prompt.name,
@@ -444,9 +433,15 @@ def pack_claude_plugin(directory: Path, output: Path, version: str, source: str,
     return destinations[0]
 
 
-def mcpb_assets(directory: Path, version: str) -> tuple[Path, Path, Path]:
+def mcpb_assets(directory: Path, version: str) -> tuple[Path, ...]:
     archive = directory / f"harmony-{version}.mcpb"
-    return archive, archive.with_name(archive.name + ".sha256"), archive.with_suffix(".build.json")
+    return (
+        archive,
+        archive.with_name(archive.name + ".sha256"),
+        archive.with_suffix(".build.json"),
+        directory / "harmony.mcpb",
+        directory / "harmony.mcpb.sha256",
+    )
 
 
 def mcpb_manifest(version: str, targets: list[str]) -> dict[str, Any]:
@@ -505,7 +500,7 @@ def check_mcpb_files(
 
 
 def validate_mcpb_assets(directory: Path, version: str, source: str, checksums: Mapping[str, str], digest: str) -> None:
-    archive, checksum, identity = mcpb_assets(directory, version)
+    archive, checksum, identity, alias, alias_checksum = mcpb_assets(directory, version)
     with archive.open("rb") as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
             raise ValueError("The MCPB differs from the owner-approved checksum.")
@@ -513,6 +508,11 @@ def validate_mcpb_assets(directory: Path, version: str, source: str, checksums: 
         raise ValueError("The MCPB checksum sidecar differs from the reviewed bundle.")
     if json.loads(identity.read_text(encoding="utf-8")) != mcpb_identity(version, source, checksums, digest):
         raise ValueError("The MCPB build manifest differs from the selected native source/targets/checksums.")
+    with alias.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError("The stable MCPB alias differs from the reviewed bundle.")
+    if alias_checksum.read_text(encoding="utf-8") != f"{digest}  {alias.name}\n":
+        raise ValueError("The stable MCPB checksum differs from the reviewed bundle.")
     targets = [target for target in NATIVE_TARGETS if target in checksums]
     manifest = (json.dumps(mcpb_manifest(version, targets), indent=2) + "\n").encode()
     files: dict[str, tuple[bytes, int | None]] = {"manifest.json": (hashlib.sha256(manifest).digest(), 0o644)}
@@ -567,8 +567,8 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
     output = output.resolve()
     if output.is_relative_to(directory.resolve()):
         raise ValueError("Keep MCPB output outside the reviewed native asset directory.")
-    archive, checksum, manifest_file = mcpb_assets(output, version)
-    if any(path.exists() for path in (archive, checksum, manifest_file)):
+    archive, checksum, manifest_file, alias, alias_checksum = mcpb_assets(output, version)
+    if any(path.exists() for path in mcpb_assets(output, version)):
         raise ValueError("The versioned MCPB/checksum/manifest already exists; choose another output directory.")
     targets = [target for target in NATIVE_TARGETS if target in checksums]
     template = PROJECT_ROOT / "packaging/mcpb"
@@ -672,9 +672,19 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
             json.dumps(mcpb_identity(version, source, checksums, digest), indent=2) + "\n",
             encoding="utf-8",
         )
+        staged_alias = staging / alias.name
+        os.link(packed, staged_alias)
+        staged_alias_checksum = staging / alias_checksum.name
+        staged_alias_checksum.write_text(f"{digest}  {alias.name}\n", encoding="utf-8")
         published: list[Path] = []
         try:
-            for src, dest in ((packed, archive), (staged_checksum, checksum), (staged_manifest, manifest_file)):
+            for src, dest in (
+                (packed, archive),
+                (staged_checksum, checksum),
+                (staged_manifest, manifest_file),
+                (staged_alias, alias),
+                (staged_alias_checksum, alias_checksum),
+            ):
                 os.link(src, dest)
                 published.append(dest)
         except OSError:
@@ -759,6 +769,10 @@ def deliver(
         raise ValueError("Supply the GitHub owner/repository name.")
     if mcpb_digest is not None:
         validate_request(version, next(iter(checksums)), source, run_id, tag, mcpb_digest)
+    if (publish or release_id is not None) and (
+        not set(CLAUDE_TARGETS).issubset(checksums) or mcpb_digest is None or not include_claude_zip
+    ):
+        raise ValueError("Publishing latest requires all four desktop runtimes, Claude ZIPs, and the MCPB.")
     source_version(PROJECT_ROOT, version)
     if source_identity(PROJECT_ROOT, source) != (source, False):
         raise ValueError("Release validation requires an unchanged checkout of the reviewed source.")
@@ -767,17 +781,19 @@ def deliver(
     )
     if mcpb_digest is not None:
         wrapper = json.loads((PROJECT_ROOT / "plugins/harmony/.claude-plugin/plugin.json").read_text(encoding="utf-8"))
-        url = f"https://github.com/{repository}/releases/download/{tag}/harmony-{version}.mcpb"
+        url = f"https://github.com/{repository}/releases/latest/download/harmony.mcpb"
         if wrapper.get("version") != version or wrapper.get("name") != "harmony" or wrapper.get("mcpServers") != url:
-            raise ValueError("The Claude wrapper must reference this exact repository/version/MCPB release asset.")
+            raise ValueError("The Claude wrapper must reference this repository's stable latest MCPB URL.")
     expected = {
         path.name: (path.stat().st_size, "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()) for path in assets
     }
     for target, checksum in checksums.items():
         if expected[runtime_assets(directory, version, target)[0].name][1] != "sha256:" + checksum:
             raise ValueError("An archive changed after validation; nothing was published.")
-    if mcpb_digest is not None and expected[mcpb_assets(directory, version)[0].name][1] != "sha256:" + mcpb_digest:
-        raise ValueError("The MCPB changed after validation; nothing was published.")
+    if mcpb_digest is not None:
+        bundle, _, _, alias, _ = mcpb_assets(directory, version)
+        if any(expected[path.name][1] != "sha256:" + mcpb_digest for path in (bundle, alias)):
+            raise ValueError("The MCPB changed after validation; nothing was published.")
     prefix = f"repos/{repository}"
     run = github(f"{prefix}/actions/runs/{run_id}")
     validate_run(run, repository, branch, source, run_id)

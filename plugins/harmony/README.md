@@ -4,7 +4,7 @@ Create and manage Harmony voice agents, lead-qualification skills and FAQ
 knowledge bases. Inspect calls/leads and manage call routing through the same
 account permissions as the Harmony CLI. A signed-in session exposes 32
 business tools plus a `sign_in` tool. The Harmony API authorizes each request.
-The plugin installs a versioned native runtime and connects it over stdio.
+The plugin discovers the latest stable native release and connects it over stdio.
 
 ## Grok Bot / Cursor requirements
 
@@ -66,9 +66,12 @@ using the plugin's default `production` arguments, an explicit `method: device`
 on `sign_in` selects the device client and saved session for that connection.
 Use `production` browser login when a browser can reach this machine's localhost.
 
-The launcher downloads the pinned native archive when needed, verifies its
-checksum and keeps the executable beside its `_internal` directory in your
-private user cache. Later launches reuse that installation. It does not compile
+On first use, the launcher resolves GitHub's latest stable release, downloads
+that release's `.sha256` sidecar and native archive, and verifies before extraction.
+It keeps the executable beside `_internal` in your private user cache. Later
+launches reuse that installation offline. Run `./bin/install-runtime` to check
+for a newer release and update the selected cache; a failed update preserves
+the working installation. Restart the MCP connection after an update. It does not compile
 anything or open a browser during MCP startup. Download/cache diagnostics go to
 stderr; stdout is reserved for MCP messages while serving.
 
@@ -80,7 +83,7 @@ subsequent CLI account commands and logout.
 
 | Situation | Action |
 | --- | --- |
-| `No approved runtime release is pinned yet` | The plugin release is not configured; contact the maintainer rather than changing login settings. |
+| Checksum download or verification fails | Check that the selected GitHub Release contains the matching archive and `.sha256` sidecar. Do not bypass verification. |
 | Download fails | Check network access and release availability, then retry. Do not bypass checksum verification. |
 | Only `sign_in` is listed | Start login through that tool or run CLI setup, then refresh tools or reconnect. |
 | Account calls return `authentication_required` (401) | Use `sign_in` or run setup again. Expiry does not open a browser automatically. |
@@ -119,7 +122,7 @@ and phone-number allocation remain separate operations.
 ## Claude clients
 
 The same plugin folder also contains `.claude-plugin/plugin.json`. Claude Code
-uses it to download the versioned Harmony MCPB; Cursor uses
+uses it to download the latest Harmony MCPB; Cursor uses
 `.cursor-plugin/plugin.json` and Linux launcher.
 
 Use Claude Code's custom marketplace:
@@ -162,10 +165,11 @@ codex plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
 codex plugin add harmony@harmony-plugins
 ```
 
-Ask Codex to use the Harmony setup skill in a new session. It installs the pinned
+Ask Codex to use the Harmony setup skill in a new session. It installs the latest stable
 native archive, guides explicit browser sign-in, and registers the cached absolute
 MCP command. It preserves unrelated servers and does not import the Claude MCPB.
-Mac/Linux and Windows use the supplied platform installers and runtime catalog.
+Mac/Linux and Windows use the supplied platform installers. Rerun setup to
+check for a new release and update the registered executable.
 Follow the [Codex setup guide](../../docs/mcp.md#codex-local-plugin-setup) for
 supported platforms, session behavior, upgrades and removal. The guide also
 contains the [copy/paste setup prompt](../../docs/mcp.md#copypaste-setup-prompt-for-codex).

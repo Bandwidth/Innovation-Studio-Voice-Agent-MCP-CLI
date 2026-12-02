@@ -110,7 +110,6 @@ def check_package(directory: Path) -> None:
             "plugins/harmony/mcp.json",
             "plugins/harmony/README.md",
             "plugins/harmony/bin/harmony",
-            "plugins/harmony/runtime.tsv",
             "plugins/harmony/.codex-plugin/plugin.json",
             "plugins/harmony/codex-skills/harmony-setup/SKILL.md",
             "plugins/harmony/bin/install-runtime",

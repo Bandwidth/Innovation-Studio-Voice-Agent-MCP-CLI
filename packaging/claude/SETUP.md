@@ -19,12 +19,18 @@ Use one Harmony connection for the test. Report an older duplicate before
 changing it; do not remove other plugins or clear the shared login automatically.
 
 The ZIP is a small Claude adapter. Its root `.mcp.json` starts the existing native
-installer and then the pinned executable over stdio. The installer downloads the
-matching GitHub Release archive when necessary, verifies its SHA-256 and reuses
-the normal user cache. Keep the installed plugin intact. No Python, Node.js,
+installer and then the cached executable over stdio. On first use, the installer
+discovers the latest stable GitHub Release, verifies its archive SHA-256 and
+records the selected runtime in the normal user cache. Later launches work
+offline. For a ZIP installation, check for updates with
+`/bin/sh ./server/install-runtime` on macOS/Linux or
+`& .\server\install-runtime.ps1` in Windows PowerShell, then restart the MCP
+connection. For MCPB installations, use the host's extension update procedure. Keep the installed plugin intact. No Python, Node.js,
 API key, hosted MCP endpoint or terminal login workaround is required.
 
-Native archive SHA-256: `{{RUNTIME_SHA256}}`. Credentials remain in the OS store.
+The installer verifies the selected release's published checksum. Credentials
+remain in the OS store. The ZIP version identifies this adapter; the installed
+runtime version comes from the latest stable release.
 The MCPB instead carries its native runtime inside the bundle. Both routes use
 the same Harmony account, explicit browser login and business operations.
 
@@ -55,8 +61,9 @@ read result and any gaps. Keep account records and credentials out of the report
 
 If the native store or browser is blocked in the MCP process, report the actual
 host/OS policy error. Ordinary account calls never open a browser automatically.
-After expiry, explicitly use `sign_in` again. Removing a plugin does not log out
-the shared Harmony session or remove a cached runtime.
+Access tokens refresh automatically while the saved refresh grant is valid.
+Use `sign_in` again when that grant is no longer usable. Removing a plugin does
+not log out the shared Harmony session or remove a cached runtime.
 
 Support: [harmony@bandwidth.com](mailto:harmony@bandwidth.com).
 [Terms](https://harmony.labs.bandwidth.com/legal/terms) ·
