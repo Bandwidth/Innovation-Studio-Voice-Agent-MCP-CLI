@@ -622,6 +622,28 @@ def test_asset_drift_fails_before_github(delivery):
         assert not state["calls"] and not state["uploads"]
 
 
+@pytest.mark.parametrize("mode", [{"publish": True}, {"release_id": 7}])
+def test_alias_replacement_after_validation_fails_before_github(delivery, monkeypatch, mode):
+    args, state = delivery
+    complete_release(args)
+    validate = release.validate_asset_set
+
+    def replace_alias(*arguments, **options):
+        assets = validate(*arguments, **options)
+        alias = release.mcpb_assets(args["directory"], args["version"])[3]
+        contents = alias.read_bytes()
+        alias.unlink()
+        alias.write_bytes(contents)
+        with ZipFile(alias, "a") as bundle:
+            bundle.writestr("unreviewed.txt", b"changed after validation")
+        return assets
+
+    monkeypatch.setattr(release, "validate_asset_set", replace_alias)
+    with pytest.raises(ValueError, match="MCPB changed after validation"):
+        release.deliver(**args, **mode)
+    assert not state["calls"] and not state["uploads"]
+
+
 def test_archived_identity_must_match_the_manifest(tmp_path):
     for target in release.NATIVE_TARGETS:
         for index, changes in enumerate(({"source_commit": "b" * 40}, {"target": "unknown"}, {"source_dirty": True})):

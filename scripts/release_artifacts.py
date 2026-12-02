@@ -790,8 +790,10 @@ def deliver(
     for target, checksum in checksums.items():
         if expected[runtime_assets(directory, version, target)[0].name][1] != "sha256:" + checksum:
             raise ValueError("An archive changed after validation; nothing was published.")
-    if mcpb_digest is not None and expected[mcpb_assets(directory, version)[0].name][1] != "sha256:" + mcpb_digest:
-        raise ValueError("The MCPB changed after validation; nothing was published.")
+    if mcpb_digest is not None:
+        bundle, _, _, alias, _ = mcpb_assets(directory, version)
+        if any(expected[path.name][1] != "sha256:" + mcpb_digest for path in (bundle, alias)):
+            raise ValueError("The MCPB changed after validation; nothing was published.")
     prefix = f"repos/{repository}"
     run = github(f"{prefix}/actions/runs/{run_id}")
     validate_run(run, repository, branch, source, run_id)
