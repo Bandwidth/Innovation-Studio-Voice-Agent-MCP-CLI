@@ -55,8 +55,9 @@ read result and any gaps. Keep account records and credentials out of the report
 
 If the native store or browser is blocked in the MCP process, report the actual
 host/OS policy error. Ordinary account calls never open a browser automatically.
-After expiry, explicitly use `sign_in` again. Removing a plugin does not log out
-the shared Harmony session or remove a cached runtime.
+Access tokens refresh automatically while the saved refresh grant is valid.
+Use `sign_in` again when that grant is no longer usable. Removing a plugin does
+not log out the shared Harmony session or remove a cached runtime.
 
 Support: [harmony@bandwidth.com](mailto:harmony@bandwidth.com).
 [Terms](https://harmony.labs.bandwidth.com/legal/terms) ·

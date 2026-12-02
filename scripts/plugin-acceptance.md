@@ -72,10 +72,11 @@ The host still needs a D-Bus session and unlocked Secret Service to store the
 session. Passwords, access/refresh tokens, private device codes and keyring
 contents stay outside chat and test reports.
 
-For the repository's automatic installer, use a published archive whose SHA-256
-is pinned in `plugins/harmony/runtime.tsv`. An `unreleased` pin stops before a
-download. Test cold and cached starts separately; a cached start does not test
-release URL availability.
+For the repository's automatic installer, use the version selected by
+`plugins/harmony/runtime.tsv`. Its `release` mode downloads the `.sha256` sidecar
+and verifies the archive before extraction. A missing or invalid checksum stops
+installation. Test cold and cached starts separately; a cached start does not
+test release URL availability.
 
 ## Bounded account and lifecycle pass
 

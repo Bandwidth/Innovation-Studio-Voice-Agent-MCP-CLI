@@ -19,7 +19,8 @@ machine. Do not give Claude passwords, tokens or callback codes. The MCP process
 verifies API access and stores credentials in the native OS store.
 
 Refresh tools/reconnect after success if needed. A read/write account can see
-32 business tools plus `sign_in`. Expiry requires explicit sign-in again; ordinary
+32 business tools plus `sign_in`. Access tokens refresh automatically while the
+saved refresh grant is valid; sign in again when it is no longer usable. Ordinary
 account calls never open a browser. action `cancel` stops a pending login, and a
 server disconnect cancels it too. This does not log out an existing session.
 
@@ -58,8 +59,8 @@ Linux requires an unlocked Secret Service and a usable browser/D-Bus session.
 
 Refresh MCP tools or reconnect after setup. Signed-out discovery offers only
 `sign_in`. Account calls require a current session and return
-`authentication_required` (401) after expiry; they never open a browser
-automatically. Use `sign_in` or run setup again when necessary. Restarting MCP
+`authentication_required` (401) when automatic refresh cannot recover it; they
+never open a browser automatically. Use `sign_in` or run setup again when necessary. Restarting MCP
 reuses the saved session; the CLI and MCP must use the same `production` profile.
 
 For logout, use the same executable with `--profile production auth logout`.

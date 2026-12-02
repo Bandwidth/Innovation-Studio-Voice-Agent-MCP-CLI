@@ -146,8 +146,8 @@ For each target, output is:
 The ZIP has one `.claude-plugin/plugin.json`, root `.mcp.json`, `runtime.tsv`,
 README and launch/setup scripts under `server/`. The external setup file equals
 that README, so the web-app can download instructions for the exact same release.
-The native pin is generated from the verified input archive, not copied from an
-unreleased catalog row. ZIP metadata records its source, native digest and the
+The native pin is generated from the verified input archive independently of
+the repository catalog. ZIP metadata records its source, native digest and the
 ZIP/prompt digests. The standard native archive remains a separate release asset.
 
 Upload rules prohibit top-level `bin/` and nested ZIPs. The adapter copies the
@@ -502,11 +502,12 @@ Prepare a release from a clean default-branch commit:
    names, sizes, SHA-256 digests, release tag and source commit before publishing
    the draft with `--release-id`. Existing tags/releases are never overwritten.
 
-Publish the runtime before updating its catalog pin: promotion requires the
-default branch to identify the validated build commit. After publication, set
-the archive SHA-256 in `plugins/harmony/runtime.tsv` and keep its version and
-canonical release URL consistent. Commit the catalog update separately; the
-native archive is not rebuilt to include its own checksum.
+Update the catalog version and canonical URLs with the normal version change
+before building. Repository catalog rows use `release` to read the published
+archive's `.sha256` sidecar, which the workflow creates automatically. After
+promotion, the installer can download that release without a checksum commit
+or another PR. Generated Claude ZIPs embed the known native digest during
+packaging; their checksums also require no source update.
 
 Publish with the validated run ID and archive checksum:
 
@@ -674,15 +675,17 @@ does not require external Python, jq, a compiler, package-registry credentials o
 customer GitHub credentials. The installed plugin does not need to be writable.
 
 `plugins/harmony/runtime.tsv` contains four tab-separated fields per runtime:
-version, target, SHA-256 and HTTPS URL. Only the matching Linux x86_64 row is used;
+version, target, checksum selection and HTTPS URL. Only the matching Linux x86_64 row is used;
 duplicate selections or invalid values fail. The URL must match the versioned
 archive in this repository's GitHub Releases. There is no URL/catalog override
 through CLI arguments or environment variables, and no unpinned latest lookup.
-The `unreleased` checksum value deliberately stops before any download. Replace
-it only with the final approved clean build's checksum, updating version and URL
-together when necessary. A local review archive is not an approved release pin.
+Repository rows use `release` as the checksum selection. On a cold install, the
+launcher downloads `ARCHIVE_URL.sha256` from that same release, requires a
+lowercase SHA-256 and the exact archive filename, then verifies the downloaded
+archive. The checksum trust source is the versioned GitHub Release. Generated
+Claude ZIPs can instead carry an explicit 64-character digest in that field.
 
-The same wrapper supports explicit human commands once a release is pinned:
+The same wrapper supports explicit human commands after the selected release is published:
 
 ```bash
 plugins/harmony/bin/harmony --profile production setup
@@ -690,16 +693,20 @@ plugins/harmony/bin/harmony --profile production auth status --verify --json
 ```
 
 Runtimes live under `${XDG_CACHE_HOME:-$HOME/.cache}/harmony/runtimes/`, keyed by
-version, target and SHA-256. The cache is private to the current user. A bounded
+version and target, with the verified SHA-256 in `.complete`. Explicit-digest
+entries also include the SHA-256 in their cache key. The cache is private to the
+current user. A bounded
 per-runtime lock serializes installation; its inode remains in place and the lock
 is released before exec, so a running MCP server does not block another launch.
 
-On a cache miss, curl downloads only the pinned HTTPS archive with bounded
-connection/transfer/redirect handling. SHA-256 is checked before GNU tar lists
+On a cache miss, curl downloads the release checksum sidecar and archive over
+HTTPS with bounded connection/transfer/redirect handling. Sidecars are limited
+to 4 KiB and malformed values or filenames fail before archive download.
+SHA-256 is checked before GNU tar lists
 and extracts its single versioned runtime directory into private staging.
 The executable and its `_internal` directory are kept together. Installation
 becomes visible by one rename after validation, with a completion marker for the
-pinned checksum. Failed/interrupted work is removed and never executed.
+verified checksum. Failed/interrupted work is removed and never executed.
 
 Cache hits use the completed user-owned installation without another download.
 The cache relies on the current account's filesystem permissions; it is not a
@@ -722,7 +729,8 @@ uv run --frozen --no-sync python scripts/check_plugin.py \
 ```
 
 The checker verifies the archive before execution, copies the plugin files and
-changes only that copy's pin. A test-only curl fixture supplies the local archive.
+selects release-sidecar mode in that copy. A test-only curl fixture supplies the
+local archive and checksum sidecar.
 It checks cold MCP initialization, invalid-input handling, ping and EOF through
 the real launcher, then checks cached CLI discovery without another download.
 Configuration and cache directories are isolated; no account or keyring is used.
@@ -755,9 +763,10 @@ The macOS lock wait is bounded to 150 seconds. Lock-access errors stop setup
 with cache-access guidance. The setup skill reuses verified sessions and existing
 Harmony connection names and preserves unrelated MCP entries.
 
-`runtime.tsv` supplies versioned URLs and checksums for macOS arm64/x86_64,
-Windows x86_64 and Linux x86_64. Keep each URL, version and checksum aligned with
-the published archive. Linux ARM uses manual native-archive installation.
+`runtime.tsv` selects versioned URLs and release-sidecar mode for macOS
+arm64/x86_64, Windows x86_64 and Linux x86_64. Version bumps update these URLs
+before building; publication supplies the checksum sidecars without a follow-up
+catalog change. Linux ARM uses manual native-archive installation.
 
 Run the installer checker on the matching native host:
 

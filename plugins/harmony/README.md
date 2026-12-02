@@ -66,8 +66,8 @@ using the plugin's default `production` arguments, an explicit `method: device`
 on `sign_in` selects the device client and saved session for that connection.
 Use `production` browser login when a browser can reach this machine's localhost.
 
-The launcher downloads the pinned native archive when needed, verifies its
-checksum and keeps the executable beside its `_internal` directory in your
+The launcher downloads the selected version's `.sha256` sidecar and native archive
+when needed, verifies the checksum and keeps the executable beside `_internal` in your
 private user cache. Later launches reuse that installation. It does not compile
 anything or open a browser during MCP startup. Download/cache diagnostics go to
 stderr; stdout is reserved for MCP messages while serving.
@@ -80,7 +80,7 @@ subsequent CLI account commands and logout.
 
 | Situation | Action |
 | --- | --- |
-| `No approved runtime release is pinned yet` | The plugin release is not configured; contact the maintainer rather than changing login settings. |
+| Checksum download or verification fails | Check that the selected GitHub Release contains the matching archive and `.sha256` sidecar. Do not bypass verification. |
 | Download fails | Check network access and release availability, then retry. Do not bypass checksum verification. |
 | Only `sign_in` is listed | Start login through that tool or run CLI setup, then refresh tools or reconnect. |
 | Account calls return `authentication_required` (401) | Use `sign_in` or run setup again. Expiry does not open a browser automatically. |

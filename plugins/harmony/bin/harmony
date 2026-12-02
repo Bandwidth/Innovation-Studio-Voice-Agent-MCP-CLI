@@ -50,10 +50,12 @@ case "$harmony_version" in
     ''|[!A-Za-z0-9]*|*[!A-Za-z0-9.+-]*) fail 'Invalid runtime version in the plugin catalog.' ;;
 esac
 case "$harmony_sha" in
-    unreleased) fail 'No approved runtime release is pinned yet. The plugin maintainer must configure its release checksum.' ;;
+    release) ;;
     ''|*[!0-9a-f]*) fail 'Invalid runtime SHA-256 in the plugin catalog.' ;;
 esac
-[ "${#harmony_sha}" -eq 64 ] || fail 'Invalid runtime SHA-256 in the plugin catalog.'
+if [ "$harmony_sha" != release ]; then
+    [ "${#harmony_sha}" -eq 64 ] || fail 'Invalid runtime SHA-256 in the plugin catalog.'
+fi
 harmony_stem="harmony-$harmony_version-$harmony_target"
 harmony_expected_url="https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v$harmony_version/$harmony_stem.tar.gz"
 [ "$harmony_url" = "$harmony_expected_url" ] || fail 'The runtime URL must identify the pinned GitHub Release archive.'
@@ -71,7 +73,9 @@ harmony_cache_root="$harmony_cache_app/runtimes"
 mkdir -p "$harmony_cache_root"
 [ -O "$harmony_cache_app" ] && [ -O "$harmony_cache_root" ] || fail 'The Harmony cache must belong to the current user.'
 chmod 700 "$harmony_cache_app" "$harmony_cache_root"
-harmony_entry="$harmony_cache_root/$harmony_version-$harmony_target-$harmony_sha"
+harmony_key="$harmony_version-$harmony_target"
+if [ "$harmony_sha" != release ]; then harmony_key="$harmony_key-$harmony_sha"; fi
+harmony_entry="$harmony_cache_root/$harmony_key"
 harmony_lock="$harmony_entry.lock"
 [ ! -L "$harmony_lock" ] || fail 'The runtime cache lock must not be a symbolic link.'
 require flock
@@ -106,15 +110,34 @@ install_step() {
 ready() {
     [ -d "$harmony_entry" ] && [ ! -L "$harmony_entry" ] &&
     [ -f "$harmony_entry/.complete" ] && [ ! -L "$harmony_entry/.complete" ] &&
-    [ "$(cat "$harmony_entry/.complete")" = "$harmony_sha" ] &&
     [ -f "$harmony_entry/harmony" ] && [ -x "$harmony_entry/harmony" ] && [ ! -L "$harmony_entry/harmony" ] &&
-    [ -d "$harmony_entry/_internal" ] && [ ! -L "$harmony_entry/_internal" ]
+    [ -d "$harmony_entry/_internal" ] && [ ! -L "$harmony_entry/_internal" ] || return 1
+    harmony_completed_sha=$(cat "$harmony_entry/.complete") || return 1
+    if [ "$harmony_sha" = release ]; then
+        case "$harmony_completed_sha" in ''|*[!0-9a-f]*) return 1 ;; esac
+        [ "${#harmony_completed_sha}" -eq 64 ] || return 1
+        harmony_sha=$harmony_completed_sha
+    fi
+    [ "$harmony_completed_sha" = "$harmony_sha" ]
 }
 
 if ! ready; then
-    for harmony_utility in curl sha256sum tar timeout mktemp; do require "$harmony_utility"; done
+    for harmony_utility in curl sha256sum tar timeout mktemp wc; do require "$harmony_utility"; done
     [ ! -L "$harmony_entry" ] || fail 'The runtime cache entry must not be a symbolic link.'
     harmony_staging=$(mktemp -d "$harmony_cache_root/.install-XXXXXXXXXX")
+    if [ "$harmony_sha" = release ]; then
+        if ! install_step curl --disable --fail --silent --show-error --location \
+            --proto '=https' --proto-redir '=https' --max-redirs 5 \
+            --connect-timeout 10 --max-time 30 --max-filesize 4096 \
+            --output "$harmony_staging/checksum" "$harmony_url.sha256"; then
+            fail 'The runtime checksum could not be downloaded. Check release availability.'
+        fi
+        [ "$(wc -c < "$harmony_staging/checksum")" -le 4096 ] || fail 'The runtime checksum sidecar is too large.'
+        harmony_checksum=$(cat "$harmony_staging/checksum")
+        harmony_sha=${harmony_checksum%% *}
+        case "$harmony_sha" in ''|*[!0-9a-f]*) fail 'Invalid runtime checksum sidecar.' ;; esac
+        [ "${#harmony_sha}" -eq 64 ] && [ "$harmony_checksum" = "$harmony_sha  $harmony_stem.tar.gz" ] || fail 'Invalid runtime checksum sidecar.'
+    fi
     printf 'Harmony: downloading %s for %s.\n' "$harmony_version" "$harmony_target" >&2
     if ! install_step curl --disable --fail --silent --show-error --location \
         --proto '=https' --proto-redir '=https' --max-redirs 5 \

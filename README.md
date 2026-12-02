@@ -18,8 +18,8 @@ The native package includes Python and its runtime dependencies.
 
 On Grok Bot, install and run Harmony on the Bot's computer and use the
 `production-device` profile for device-code sign-in. The
-[Harmony plugin](plugins/harmony/README.md) installs a checksum-pinned runtime
-from GitHub Releases. See the [build guide](scripts/README.md#native-runtime-build)
+[Harmony plugin](plugins/harmony/README.md) installs a versioned runtime
+from GitHub Releases and verifies its published checksum. See the [build guide](scripts/README.md#native-runtime-build)
 for native targets and runtime requirements.
 
 Claude Code supports [direct native MCP installation](docs/mcp.md#claude-code-direct-mcp-installation)

@@ -1,5 +1,5 @@
-# Version, target, SHA-256 and HTTPS release URL are separated by tabs.
-0.1.0	macos-arm64	unreleased	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-macos-arm64.tar.gz
-0.1.0	macos-x86_64	unreleased	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-macos-x86_64.tar.gz
-0.1.0	windows-x86_64	unreleased	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-windows-x86_64.zip
-0.1.0	linux-x86_64	unreleased	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz
+# Version, target, SHA-256 (or release for its sidecar) and HTTPS release URL are separated by tabs.
+0.1.0	macos-arm64	release	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-macos-arm64.tar.gz
+0.1.0	macos-x86_64	release	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-macos-x86_64.tar.gz
+0.1.0	windows-x86_64	release	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-windows-x86_64.zip
+0.1.0	linux-x86_64	release	https://github.com/Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI/releases/download/v0.1.0/harmony-0.1.0-linux-x86_64.tar.gz

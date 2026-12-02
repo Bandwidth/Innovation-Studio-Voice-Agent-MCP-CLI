@@ -41,13 +41,18 @@ while [ "$#" -gt 0 ]; do
         *) shift ;;
     esac
 done
-[ -n "$output" ] && [ "$url" = "$HARMONY_PLUGIN_FIXTURE_URL" ] || exit 22
+[ -n "$output" ] || exit 22
+case "$url" in
+    "$HARMONY_PLUGIN_FIXTURE_URL") source=$HARMONY_PLUGIN_FIXTURE_ARCHIVE ;;
+    "$HARMONY_PLUGIN_FIXTURE_URL.sha256") source=${HARMONY_PLUGIN_FIXTURE_SIDECAR:-$HARMONY_PLUGIN_FIXTURE_ARCHIVE.sha256} ;;
+    *) exit 22 ;;
+esac
 case "${HARMONY_PLUGIN_FIXTURE_MODE:-copy}" in
     http) exit 22 ;;
     partial) printf partial > "$output"; exit 18 ;;
     wait) exec sleep 30 ;;
     corrupt) printf corrupt > "$output" ;;
-    *) cp "$HARMONY_PLUGIN_FIXTURE_ARCHIVE" "$output" ;;
+    *) cp "$source" "$output" ;;
 esac
 """
 
@@ -125,7 +130,7 @@ def prepare_fixture(
     shutil.copy2(root / ".cursor-plugin/marketplace.json", output / ".cursor-plugin/marketplace.json")
     copied = output / relative
     shutil.copytree(plugin, copied, symlinks=True)
-    version, url = pin_fixture(copied, digest)
+    version, url = pin_fixture(copied, "release")
     with tarfile.open(archive, "r:gz") as packed:
         member = packed.getmember(f"harmony-{version}-linux-x86_64/_internal/harmony_client/_build.json")
         if not member.isfile() or member.size > 16384:
@@ -140,7 +145,7 @@ def prepare_fixture(
     fixtures = output / "fixtures"
     fixtures.mkdir()
     shutil.copy2(archive, fixtures / "runtime.tar.gz")
-    (fixtures / "runtime.tar.gz.sha256").write_text(f"{digest}  runtime.tar.gz\n")
+    (fixtures / "runtime.tar.gz.sha256").write_text(f"{digest}  {url.rsplit('/', 1)[-1]}\n")
     tools = output / "fixture-bin"
     tools.mkdir()
     (tools / "curl").write_text(FIXTURE_CURL)
@@ -193,7 +198,7 @@ def check_plugin(archive: Path, digest: str, output: Path) -> dict[str, Any]:
             check=True,
         )
         warm_seconds = time.monotonic() - started
-        if json.loads(result.stdout)["data"]["count"] != 32 or request_count != 1:
+        if json.loads(result.stdout)["data"]["count"] != 32 or request_count != 2:
             raise ValueError("The cold plugin launch or native tool inventory is invalid.")
         if (directory / "requests").read_text().count("REQUEST\n") != request_count:
             raise ValueError("Cached plugin startup attempted another download.")
@@ -232,10 +237,17 @@ function global:curl.exe {
     [IO.File]::AppendAllText($env:HARMONY_PLUGIN_FIXTURE_LOG, "REQUEST`n")
     if ($env:HARMONY_PLUGIN_FIXTURE_MODE -eq 'http') { $global:LASTEXITCODE = 22; return }
     $index = [Array]::IndexOf($arguments, '--output')
-    if ($index -lt 0 -or $arguments[-1] -cne $env:HARMONY_PLUGIN_FIXTURE_URL) {
+    if ($index -lt 0) {
         $global:LASTEXITCODE = 22; return
     }
-    Copy-Item -LiteralPath $env:HARMONY_PLUGIN_FIXTURE_ARCHIVE -Destination $arguments[$index + 1]
+    if ($arguments[-1] -ceq ($env:HARMONY_PLUGIN_FIXTURE_URL + '.sha256')) {
+        $fixtureSource = $env:HARMONY_PLUGIN_FIXTURE_SIDECAR
+        if (-not $fixtureSource) { $fixtureSource = $env:HARMONY_PLUGIN_FIXTURE_ARCHIVE + '.sha256' }
+    } elseif ($arguments[-1] -ceq $env:HARMONY_PLUGIN_FIXTURE_URL) {
+        $fixtureSource = $env:HARMONY_PLUGIN_FIXTURE_ARCHIVE
+    } else { $global:LASTEXITCODE = 22; return }
+    if (-not (Test-Path -LiteralPath $fixtureSource -PathType Leaf)) { $global:LASTEXITCODE = 22; return }
+    Copy-Item -LiteralPath $fixtureSource -Destination $arguments[$index + 1]
     $global:LASTEXITCODE = 0
 }
 & $env:HARMONY_PLUGIN_FIXTURE_INSTALLER @args
@@ -260,7 +272,7 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
         check_claude_zip(claude_plugin, claude_payload(version, target, digest))
         with ZipFile(claude_plugin) as packed:
             packed.extractall(copied)
-    version, url = pin_fixture(copied, digest, target=target)
+    version, url = pin_fixture(copied, "release" if claude_plugin is None else digest, target=target)
     identity = archived_identity(archive, f"harmony-{version}-{target}", target)
     runtime_version = stamped_version(identity)
     if identity["version"] != version or identity["target"] != target:
@@ -270,6 +282,7 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
     (tools / "curl").write_text(FIXTURE_CURL)
     (tools / "curl").chmod(0o755)
     (tools / "installer.ps1").write_text(FIXTURE_POWERSHELL)
+    (tools / "runtime.sha256").write_text(f"{digest}  {url.rsplit('/', 1)[-1]}\n")
     with tempfile.TemporaryDirectory(prefix="harmony installer acceptance ") as temporary:
         directory = Path(temporary)
         installer = copied / "bin" / ("install-runtime.ps1" if sys.platform == "win32" else "install-runtime")
@@ -292,6 +305,7 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
             "PATH": str(tools) + os.pathsep + os.defpath,
             "XDG_CACHE_HOME": str(directory / "cache with spaces"),
             "HARMONY_PLUGIN_FIXTURE_ARCHIVE": str(archive),
+            "HARMONY_PLUGIN_FIXTURE_SIDECAR": str(tools / "runtime.sha256"),
             "HARMONY_PLUGIN_FIXTURE_URL": url,
             "HARMONY_PLUGIN_FIXTURE_LOG": str(directory / "requests"),
             "HARMONY_PLUGIN_FIXTURE_INSTALLER": str(installer),
@@ -343,7 +357,8 @@ def check_installer(archive: Path, digest: str, output: Path, *, claude_plugin: 
             encoding="utf-8",
             check=True,
         )
-        if later.stdout != first.stdout or (directory / "requests").read_text().count("REQUEST\n") != 1:
+        expected_requests = 2 if claude_plugin is None else 1
+        if later.stdout != first.stdout or (directory / "requests").read_text().count("REQUEST\n") != expected_requests:
             raise ValueError("Cached setup changed the installation or attempted another download.")
         runtime_command = command if claude_plugin is not None else [str(executable)]
         asyncio.run(
