@@ -1,4 +1,4 @@
-"""Browser callbacks, OAuth exchanges, and user access-token/permission checks."""
+"""Browser callbacks, PKCE login, and signed OIDC identity validation."""
 
 import asyncio
 import base64
@@ -270,3 +270,116 @@ assert not any(name == "labs_auth" or name.startswith("labs_auth.") for name in 
 """
     result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=30)
     assert result.returncode == 0, result.stderr
+
+
+async def test_authorization_link_and_callback_do_not_wait_for_browser(auth_env):
+    from threading import Event
+
+    from harmony_client.auth.loopback import relay_callback
+
+    entered, release = Event(), Event()
+    notices = []
+
+    def opener(url):
+        entered.set()
+        release.wait(5)
+        return False
+
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(
+                200, json=auth_env.jwks() if request.url.path.endswith("/jwks") else auth_env.metadata()
+            )
+        nonce = parse_qs(urlsplit(notices[0][0]).query)["nonce"][0]
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "opaque-access",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "id_token": auth_env.id_token(nonce),
+            },
+        )
+
+    oauth = BrowserLogin(
+        auth_env.profile,
+        transport=httpx.MockTransport(handler),
+        browser_opener=opener,
+        browser_ready=lambda url, opened: notices.append((url, opened)),
+    )
+    task = asyncio.create_task(oauth.login(timeout=2))
+    try:
+        async with asyncio.timeout(1):
+            while not entered.is_set():
+                await asyncio.sleep(0.001)
+        assert notices and notices[0][1] is False
+        state = parse_qs(urlsplit(notices[0][0]).query)["state"][0]
+        await relay_callback(
+            auth_env.profile.callback_url,
+            auth_env.profile.callback_url + "?" + urlencode({"state": state, "code": "private-code"}),
+        )
+        result = await asyncio.wait_for(asyncio.shield(task), 0.5)
+        assert result.session.access_token == "opaque-access"
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_manual_callback_relay_keeps_state_validation_and_ignores_proxies(auth_env, monkeypatch):
+    from harmony_client.auth.loopback import relay_callback
+
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:1")
+    async with LoopbackReceiver(auth_env.profile.callback_url, "expected", auth_env.profile.issuer) as receiver:
+        for state in ("wrong", "expected"):
+            url = auth_env.profile.callback_url + "?" + urlencode({"state": state, "code": "private-code"})
+            if state == "wrong":
+                with pytest.raises(ClientError) as error:
+                    await relay_callback(auth_env.profile.callback_url, url)
+                assert "private-code" not in str(error.value)
+            else:
+                await relay_callback(auth_env.profile.callback_url, url)
+        assert (await receiver.wait(timeout=1)).code == "private-code"
+        with pytest.raises(ClientError):
+            await relay_callback(auth_env.profile.callback_url, url)
+
+
+@pytest.mark.parametrize(
+    "variant", ["remote", "https", "other_port", "other_path", "fragment", "credentials", "control"]
+)
+async def test_manual_relay_rejects_any_other_destination_before_network(auth_env, monkeypatch, variant):
+    from harmony_client.auth.loopback import relay_callback
+
+    callback = auth_env.profile.callback_url
+    url = callback + "?state=expected&code=private-code"
+    if variant == "remote":
+        url = "http://untrusted.test/callback?state=expected&code=private-code"
+    elif variant == "https":
+        url = url.replace("http:", "https:")
+    elif variant == "other_port":
+        url = url.replace(str(urlsplit(callback).port), "1")
+    elif variant == "other_path":
+        url = url.replace("/callback?", "/other?")
+    elif variant == "fragment":
+        url += "#private-fragment"
+    elif variant == "credentials":
+        url = url.replace("http://", "http://user:private-password@")
+    else:
+        url += "\n"
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: pytest.fail("Invalid destination reached network."))
+    with pytest.raises(ClientError) as error:
+        await relay_callback(callback, url)
+    assert error.value.code == ErrorCode.INVALID_ARGUMENTS
+    assert "private-" not in str(error.value)
+
+
+async def test_manual_relay_reports_a_closed_listener_without_exposing_code(auth_env):
+    from harmony_client.auth.loopback import relay_callback
+
+    with pytest.raises(ClientError) as error:
+        await relay_callback(
+            auth_env.profile.callback_url, auth_env.profile.callback_url + "?state=x&code=private-code"
+        )
+    assert error.value.code == ErrorCode.AUTHENTICATION_REQUIRED
+    assert "private-code" not in str(error.value)

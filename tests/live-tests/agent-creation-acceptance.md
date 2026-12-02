@@ -16,7 +16,7 @@ allocation is a separate action.
 The acceptance suite exercises the CLI parser/renderer and SDK MCP clients in
 both supported protocol modes against controlled API responses. It checks two
 Lead Qualification skills, 30 exact FAQ readbacks, reference reuse, validation
-before writes, primitive write-only compatibility, and the unchanged 32-tool
+before writes, primitive write-only compatibility, and the 32-tool
 catalog. FAQ indexing can lag after configuration acceptance.
 
 Failure cases reject a FAQ or the second skill, or apply a FAQ write and lose
@@ -41,7 +41,7 @@ python tests/live-tests/test_cli_interface.py \
   --profile development --name CompleteCLI123 --complete
 ```
 
-This extends the existing live runner. It uses the fictional
+The live runner uses the fictional
 `tests/live-tests/fixtures/complete-agent.json` fixture, submits through
 `agents create --file`, and verifies the resulting agent, both skills, and every
 FAQ using CLI read commands. `definition.json` and `result.json` are retained in

@@ -23,7 +23,7 @@ release = importlib.import_module("release_artifacts")
 SOURCE = "a" * 40
 
 
-def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_files=None, symlinks=None):
+def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_files=None, symlinks=None, tar_members=()):
     directory.mkdir()
     stem = f"harmony-0.1.0-{target}"
     identity = {"version": "0.1.0", "target": target, "source_commit": SOURCE, "source_dirty": False}
@@ -50,6 +50,8 @@ def candidate(directory, *, target="linux-x86_64", stamp_changes=None, extra_fil
                 member.type = tarfile.SYMTYPE
                 member.linkname = destination
                 member.mode = 0o777
+                packed.addfile(member)
+            for member in tar_members:
                 packed.addfile(member)
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (directory / (archive.name + ".sha256")).write_text(f"{digest}  {archive.name}\n")
@@ -86,6 +88,8 @@ def add_runtimes(args, targets):
 
 
 def fixture_bundle_pack(arguments, **kwargs):
+    if len(arguments) > 1 and arguments[1] == "ci":
+        return subprocess.CompletedProcess(arguments, 0)
     payload, output = map(Path, arguments[-2:])
     with ZipFile(output, "w") as bundle:
         for path in payload.rglob("*"):
@@ -171,6 +175,7 @@ def workflow_python(step):
 @pytest.fixture
 def delivery(tmp_path, monkeypatch):
     args = candidate(tmp_path / "candidate")
+    shutil.copy2(Path(__file__).parents[2] / "LICENSE", tmp_path / "LICENSE")
     (tmp_path / "pyproject.toml").write_text('[project]\nversion = "0.1.0"\n')
     monkeypatch.setattr(release, "PROJECT_ROOT", tmp_path)
     monkeypatch.setattr(release, "source_identity", lambda *args: (SOURCE, False))
@@ -268,6 +273,68 @@ def test_default_delivery_is_read_only(delivery):
             args["runtime_checksums"] = {"windows-x86_64": checksum}
         assets = release.deliver(**args)
         assert len(assets) == (9 if mode == "mixed" else 3) and not mutations(state) and not state["uploads"]
+
+
+@pytest.mark.parametrize(
+    "kind,linkname",
+    [
+        (tarfile.SYMTYPE, "/tmp/outside"),
+        (tarfile.SYMTYPE, "../../outside"),
+        (tarfile.SYMTYPE, "../.."),
+        (tarfile.SYMTYPE, "missing"),
+        (tarfile.SYMTYPE, "bad\\target"),
+        (tarfile.LNKTYPE, "/tmp/outside"),
+        (tarfile.LNKTYPE, "outside"),
+        (tarfile.LNKTYPE, "harmony-0.1.0-linux-x86_64/missing"),
+        (tarfile.LNKTYPE, "harmony-0.1.0-linux-x86_64/_internal"),
+        (tarfile.FIFOTYPE, ""),
+        (tarfile.CHRTYPE, ""),
+        (tarfile.BLKTYPE, ""),
+    ],
+)
+def test_posix_release_rejects_unsafe_member_types_and_targets(tmp_path, kind, linkname):
+    member = tarfile.TarInfo("harmony-0.1.0-linux-x86_64/_internal/link")
+    member.type = kind
+    member.linkname = linkname
+    args = candidate(tmp_path / "candidate", tar_members=[member])
+    with pytest.raises(ValueError):
+        release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"])
+
+
+@pytest.mark.parametrize(
+    "links,extra",
+    [
+        ({"_internal/a": "b", "_internal/b": "a"}, {}),
+        ({"_internal/a": "a/child"}, {}),
+        ({"_internal/alias": "safe"}, {"_internal/safe/file": b"data", "_internal/alias/file": b"other"}),
+        ({}, {"_internal/payload": b"data", "_internal/payload/child": b"other"}),
+        ({"_internal/up": "..", "_internal/escape": "up/../outside"}, {}),
+    ],
+)
+def test_posix_release_rejects_cycles_and_member_aliases(tmp_path, links, extra):
+    args = candidate(tmp_path / "candidate", symlinks=links, extra_files=extra)
+    with pytest.raises(ValueError):
+        release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"])
+
+
+def test_posix_release_accepts_internal_framework_links_and_hardlinks(tmp_path):
+    stem = "harmony-0.1.0-macos-arm64"
+    hardlink = tarfile.TarInfo(stem + "/_internal/hardlink")
+    hardlink.type = tarfile.LNKTYPE
+    hardlink.linkname = stem + "/_internal/Python.framework/Versions/A/Python"
+    args = candidate(
+        tmp_path / "candidate",
+        target="macos-arm64",
+        extra_files={"_internal/Python.framework/Versions/A/Python": b"framework"},
+        symlinks={
+            "_internal/Python.framework/Versions/Current": "A",
+            "_internal/Python.framework/Python": "Versions/Current/Python",
+            "_internal/framework": "Python.framework",
+            "_internal/runtime-link": "../harmony",
+        },
+        tar_members=[hardlink],
+    )
+    release.validate_assets(args["directory"], args["version"], SOURCE, args["digest"], target="macos-arm64")
 
 
 def test_promotion_uploads_exact_assets_before_publishing(delivery):
@@ -789,6 +856,33 @@ def test_workflow_prepares_and_publishes_the_selected_artifacts(delivery, monkey
         ]
 
 
+@pytest.mark.parametrize("source_ref", ["refs/heads/build-fixes", "refs/tags/v0.1.0", "refs/pull/1/merge"])
+def test_workflow_review_builds_accept_branches_only(tmp_path, monkeypatch, source_ref):
+    monkeypatch.chdir(Path(__file__).parents[2])
+    output = tmp_path / "outputs"
+    for name, value in {
+        "SOURCE_REF": source_ref,
+        "DEFAULT_BRANCH": "main",
+        "RELEASE_OPERATION": "build",
+        "RELEASE_VERSION": "0.1.0",
+        "RELEASE_TARGET": "desktop",
+        "SOURCE_COMMIT": SOURCE,
+        "GITHUB_OUTPUT": str(output),
+    }.items():
+        monkeypatch.setenv(name, value)
+    prepare = workflow_python("Validate trusted source and version")
+    if source_ref.startswith("refs/heads/"):
+        exec(prepare, {})
+        outputs = dict(line.split("=", 1) for line in output.read_text().splitlines())
+        assert len(json.loads(outputs["matrix"])["include"]) == 4
+        assert json.loads(outputs["checksums"]) == {}
+        assert outputs["artifact_pattern"].endswith(SOURCE)
+    else:
+        with pytest.raises(SystemExit, match="branch"):
+            exec(prepare, {})
+        assert not output.exists()
+
+
 def test_workflow_rejects_invalid_publication_and_prepares_builds(tmp_path, monkeypatch):
     monkeypatch.chdir(Path(__file__).parents[2])
     prepare = workflow_python("Validate trusted source and version")
@@ -950,27 +1044,3 @@ def test_mcpb_preserves_file_and_directory_symlinks(delivery):
         metadata.write_text(json.dumps(json.loads(metadata.read_text()) | {"sha256": digest}))
         with pytest.raises(ValueError):
             release.validate_mcpb_assets(args["directory"], "0.1.0", SOURCE, {release.TARGET: args["digest"]}, digest)
-
-
-def test_release_registry_credentials_stay_in_runner_temp(tmp_path, monkeypatch):
-    environment = tmp_path / "github-env"
-    for name, value in {
-        "RUNNER_TEMP": str(tmp_path),
-        "GITHUB_ENV": str(environment),
-        "ARTIFACTORY_ACCESS_TOKEN_USERNAME": "fixture-reader",
-        "ARTIFACTORY_ACCESS_TOKEN": "fixture-reader-token",
-    }.items():
-        monkeypatch.setenv(name, value)
-    exec(workflow_python("Configure build registries"), {})
-    exported = environment.read_text()
-    assert "fixture-reader-token" not in exported and "fixture-reader" not in exported
-    assert "UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple" in exported
-    assert "password fixture-reader-token" in (tmp_path / "harmony-build.netrc").read_text()
-    npmrc = tmp_path / "harmony-build.npmrc"
-    assert "@anthropic-ai:registry=https://bandwidth.jfrog.io/artifactory/api/npm/npm/" in npmrc.read_text()
-    assert "fixture-reader-token" not in npmrc.read_text()
-    if sys.platform != "win32":
-        assert stat.S_IMODE(npmrc.stat().st_mode) == 0o600
-        assert stat.S_IMODE((tmp_path / "harmony-build.netrc").stat().st_mode) == 0o600
-    exec(workflow_python("Remove build registry credentials"), {})
-    assert not npmrc.exists() and not (tmp_path / "harmony-build.netrc").exists()

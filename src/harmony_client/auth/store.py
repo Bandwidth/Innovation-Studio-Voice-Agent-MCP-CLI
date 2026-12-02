@@ -98,6 +98,8 @@ class StoredCredentials:
 def profile_key(profile: Profile) -> str:
     """Bind credentials to all endpoint/application settings, not just a name."""
     settings = asdict(profile)
+    # Login preference does not change which OAuth client issued the credentials.
+    settings.pop("login_method")
     settings["scopes"] = sorted(profile.scopes)
     encoded = json.dumps(settings, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -210,7 +212,13 @@ class CredentialStore:
                 names = ([_SERVICE + ".lock"] if sys.platform == "win32" else []) + [f"{profile_key(profile)}.lock"]
                 for name in names:
                     await locks.enter_async_context(
-                        AsyncFileLock(str(directory / name), timeout=40, mode=0o600, fallback_to_soft=False)
+                        AsyncFileLock(
+                            str(directory / name),
+                            timeout=40,
+                            mode=0o600,
+                            fallback_to_soft=False,
+                            preserve_lock_file=True,
+                        )
                     )
                 yield
         except Timeout:

@@ -17,7 +17,7 @@ for account writes.
 | Public provenance, private export records and reference-source drift | `test_contract_provenance.py` |
 | HTTP status/transport failures, retries, mutation uncertainty | `test_api_client.py` |
 | Projection predicates, timeouts, ordering | `test_polling.py` |
-| Token validation, OAuth callback, sessions, refresh, native credential stores | `test_auth.py`, `test_auth_cli.py`, `test_sessions.py`, `test_linux_keyring.py` |
+| OAuth browser/device login, client selection, callback, sessions, refresh, native credential stores | `test_auth.py`, `test_device_auth.py`, `test_login_modes.py`, `test_auth_cli.py`, `test_sessions.py`, `test_linux_keyring.py` |
 | Fixed tool inventory, schemas, permissions, SDK and stdio behavior | `test_mcp_tools.py`, `test_mcp_security_boundaries.py` |
 | All 32 CLI command mappings and argument forwarding | `test_cli_mappings.py` |
 | Domain requests, composed workflows and their recovery paths | Operation/workflow suites, `test_complete_creation.py` |

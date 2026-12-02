@@ -25,8 +25,7 @@ name stops the run before new resources are created. Choose distinct names for
 the two interfaces and for subsequent runs.
 
 - `test_shared_interface.py` uses the saved `SessionManager`, `ProvisioningClient`,
-  named shared operations, and the existing projection poller. It preserves the
-  creation flow used before business CLI commands were added.
+  named shared operations, and the projection poller.
 - `test_cli_interface.py` invokes `python -m harmony_client` in a subprocess for
   every API action, including auth verification and readiness reads. It sends
   operation arguments as JSON on stdin and reads `--json` result envelopes.
@@ -42,6 +41,8 @@ refresh; they do not open a login browser or accept token flags.
 `--timeout SECONDS` sets each projection deadline (default 90). Optional
 `--output-dir PATH` changes the journal root. A unique run directory under
 `tests/live-tests/runs/` is created by default; that directory is gitignored.
+Use fictional business details in committed fixtures. Keep journals out of source
+archives and public refs, including stash refs and copies of local Git storage.
 
 Results are saved after each response, with dispatch intent recorded beforehand.
 The journal contains resource IDs, operation results, fixture content, observations,
@@ -78,7 +79,7 @@ python tests/live-tests/test_shared_interface.py \
 
 Choose a configured profile and sign in explicitly using `harmony setup` first.
 Use distinct names. This mode creates real resources but **does not allocate a
-number or activate the agent**. The legacy default mode continues to do both.
+number or activate the agent**. Default mode does both.
 
 The same `fixtures/complete-agent.json` fixture drives primitive and complete
 creation, plus offline CLI/MCP acceptance tests. It requires no website crawling. The runner saves the

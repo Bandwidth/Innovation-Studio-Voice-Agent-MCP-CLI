@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import sysconfig
@@ -15,6 +16,7 @@ import tarfile
 import tempfile
 import tomllib
 from collections.abc import Iterable, Sequence
+from contextlib import suppress
 from importlib.metadata import distribution
 from importlib.metadata import version as installed_version
 from pathlib import Path, PurePosixPath
@@ -105,6 +107,7 @@ def clean_environment(directory: Path) -> dict[str, str]:
         "PATH": os.defpath,
         "HOME": str(directory),
         "USERPROFILE": str(directory),
+        "APPDATA": str(directory / "AppData/Roaming"),
         "LOCALAPPDATA": str(directory / "AppData/Local"),
         "XDG_CONFIG_HOME": str(directory / "config"),
         "TMPDIR": str(directory),
@@ -114,6 +117,9 @@ def clean_environment(directory: Path) -> dict[str, str]:
     for name in ("SYSTEMROOT", "SystemRoot", "WINDIR", "COMSPEC", "LANG", "LC_ALL"):
         if name in os.environ:
             environment[name] = os.environ[name]
+    if sys.platform == "win32":
+        for name in ("APPDATA", "LOCALAPPDATA"):
+            Path(environment[name]).mkdir(parents=True, exist_ok=True)
     return environment
 
 
@@ -124,6 +130,7 @@ async def check_stdio(
     *,
     expected_version: str | None = None,
     arguments: Sequence[str] | None = None,
+    startup_timeout: float = 30,
 ) -> None:
     selected = arguments if arguments is not None else ("--profile", "production", "mcp", "serve")
     process = await asyncio.create_subprocess_exec(
@@ -135,16 +142,26 @@ async def check_stdio(
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         limit=1024 * 1024,
+        start_new_session=sys.platform != "win32",
     )
     assert process.stdin is not None and process.stdout is not None and process.stderr is not None
+    stderr_task = asyncio.create_task(_stdio_stderr(process.stderr))
+    stage = "initialize"
+    failure: Exception | None = None
+    cleanup_failure: Exception | None = None
+    stderr = ""
 
     async def request(identifier: int, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        nonlocal stage
+        stage = method
         assert process.stdin is not None and process.stdout is not None
         process.stdin.write(
             (json.dumps({"jsonrpc": "2.0", "id": identifier, "method": method, "params": params}) + "\n").encode()
         )
         await process.stdin.drain()
-        response = json.loads(await asyncio.wait_for(process.stdout.readline(), 30))
+        response = json.loads(
+            await asyncio.wait_for(process.stdout.readline(), startup_timeout if identifier == 1 else 30)
+        )
         if response.get("id") != identifier or "error" in response:
             raise ValueError("Frozen MCP returned an unexpected protocol response.")
         return response["result"]
@@ -170,20 +187,76 @@ async def check_stdio(
         if result.get("error", {}).get("code") != "invalid_arguments" or not result.get("request_event_id"):
             raise ValueError("Frozen MCP did not return the expected safe validation result.")
         await request(3, "ping", {})
+        stage = "EOF shutdown"
         process.stdin.close()
         await asyncio.wait_for(process.wait(), 10)
-        if process.returncode or await process.stdout.read():
+        if process.returncode or await asyncio.wait_for(process.stdout.read(), 5):
             raise ValueError("Frozen MCP failed clean EOF shutdown or wrote non-protocol stdout.")
+    except Exception as error:
+        failure = error
     finally:
+        try:
+            await _stop_stdio_tree(process)
+        except Exception as error:
+            cleanup_failure = error
+        try:
+            stderr = await asyncio.wait_for(asyncio.shield(stderr_task), 5)
+        except Exception:
+            stderr_task.cancel()
+            await asyncio.gather(stderr_task, return_exceptions=True)
+    if failure is not None or cleanup_failure is not None:
+        error = failure if failure is not None else cleanup_failure
+        details = f"Frozen MCP {stage} failed: {type(error).__name__}: {error}"
+        if cleanup_failure is not None:
+            details += f"; process cleanup: {cleanup_failure}"
+        if stderr.strip():
+            details += f"; stderr: {stderr.strip()}"
+        raise ValueError(details) from error
+
+
+async def _stdio_stderr(stream: asyncio.StreamReader) -> str:
+    tail = bytearray()
+    while chunk := await stream.read(4096):
+        tail.extend(chunk)
+        del tail[:-8192]
+    return tail.decode("utf-8", errors="replace")
+
+
+async def _stop_stdio_tree(process: asyncio.subprocess.Process) -> None:
+    """Stop the owned launcher and its descendants before deleting their runtime files."""
+    if sys.platform == "win32":
         if process.returncode is None:
-            process.kill()
-            await process.wait()
+            taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/taskkill.exe"
+            killer = await asyncio.create_subprocess_exec(
+                str(taskkill),
+                "/PID",
+                str(process.pid),
+                "/T",
+                "/F",
+                stdout=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                await asyncio.wait_for(killer.wait(), 5)
+            finally:
+                if killer.returncode is None:
+                    killer.kill()
+                    await killer.wait()
+            if killer.returncode and process.returncode is None:
+                process.kill()
+                await asyncio.wait_for(process.wait(), 5)
+                raise ValueError("Could not terminate the complete Windows launcher process tree.")
+    else:
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+    await asyncio.wait_for(process.wait(), 5)
 
 
 def check_public_paths(names: Iterable[str]) -> None:
     forbidden = {
         ".env",
         ".venv",
+        "node_modules",
         ".mcpb-cache",
         ".git",
         ".aws",

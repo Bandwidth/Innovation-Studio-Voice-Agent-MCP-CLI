@@ -21,7 +21,7 @@ from harmony_client.mcp.tools import MCPTools
 from harmony_client.operations import OperationContext
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(slots=True)
 class MCPRuntime:
     profile: Profile
     sessions: UserSessionProvider
@@ -40,10 +40,23 @@ def create_server(
     async def lifespan(server: Server[MCPRuntime]) -> AsyncIterator[MCPRuntime]:
         provider = sessions if sessions is not None else SessionManager(profile)
         resources = AsyncExitStack()
-        sign_in = MCPSignIn(profile, service=auth_service, api_transport=api_transport)
+
+        async def select_profile(selected: Profile, selected_sessions: UserSessionProvider) -> None:
+            if selected not in contexts:
+                selected_client = await resources.enter_async_context(
+                    ProvisioningClient(selected, selected_sessions, transport=api_transport)
+                )
+                contexts[selected] = (selected_sessions, OperationContext(selected_client))
+            # Existing requests retain their original client and profile until completion.
+            runtime.profile = selected
+            runtime.sessions, runtime.operations = contexts[selected]
+
+        sign_in = MCPSignIn(profile, service=auth_service, api_transport=api_transport, select_profile=select_profile)
         try:
             client = await resources.enter_async_context(ProvisioningClient(profile, provider, transport=api_transport))
-            yield MCPRuntime(profile, provider, OperationContext(client), sign_in)
+            runtime = MCPRuntime(profile, provider, OperationContext(client), sign_in)
+            contexts = {profile: (provider, runtime.operations)}
+            yield runtime
         finally:
             # SDK cancel scopes must not interrupt pooled HTTP connection cleanup.
             with anyio.CancelScope(shield=True):

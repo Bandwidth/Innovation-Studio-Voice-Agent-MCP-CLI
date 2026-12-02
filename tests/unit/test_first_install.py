@@ -53,10 +53,15 @@ async def test_missing_configuration_can_complete_browser_setup_with_bundled_pub
             200,
             json={
                 "access_token": env.access_token(),
+                **(
+                    {"refresh_token": "test-refresh-token"}
+                    if "offline_access" in authorization["scope"][0].split()
+                    else {}
+                ),
                 "id_token": env.id_token(authorization["nonce"][0]),
                 "token_type": "Bearer",
                 "expires_in": 3600,
-                "scope": " ".join(DEFAULT_SCOPES),
+                "scope": authorization["scope"][0],
             },
         )
 
@@ -68,13 +73,14 @@ async def test_missing_configuration_can_complete_browser_setup_with_bundled_pub
     await asyncio.gather(*deliveries)
     assert result.ok and isinstance(result.data, dict)
     assert result.data["session_saved"] is True and result.data["api_verified"] is True
-    assert store.read(profile) is not None and not path.exists()
+    saved = store.read(profile)
+    assert saved is not None and saved.refresh_token == "test-refresh-token" and not path.exists()
 
 
 def test_existing_profile_overrides_and_credential_identity_are_preserved(tmp_path):
     settings = {
         "client_id": "existing-client",
-        "scopes": ["openid", "profile", "offline_access"],
+        "scopes": ["openid", "profile"],
         "api_url": "https://existing.test",
     }
     path = tmp_path / "config.json"

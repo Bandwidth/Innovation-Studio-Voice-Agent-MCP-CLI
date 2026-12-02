@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections import deque
 from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import IO, Any
@@ -125,7 +126,7 @@ def archived_identity(archive: Path, stem: str, target: str) -> Any:
             with packed.open(member) as stamp:
                 return json.load(stamp)
     with tarfile.open(archive, "r:gz") as packed:
-        check_archive_paths([member.name for member in packed.getmembers()], stem)
+        check_tar_members(packed.getmembers(), stem)
         member = packed.getmember(stamp_path)
         if not member.isfile() or member.size > 16384:
             raise ValueError("The archived build identity must be a small regular file.")
@@ -134,6 +135,73 @@ def archived_identity(archive: Path, stem: str, target: str) -> Any:
             raise ValueError("The archived build identity is unavailable.")
         with stamp:
             return json.load(stamp)
+
+
+def check_tar_members(members: list[tarfile.TarInfo], stem: str) -> None:
+    """Validate archive structure and resolve links without touching the filesystem."""
+    check_archive_paths([member.name for member in members], stem)
+    entries = {member.name.rstrip("/"): member for member in members}
+    if len(entries) != len(members):
+        raise ValueError("The native archive must not contain duplicate paths.")
+    directories = {stem}
+    for name, member in entries.items():
+        path = PurePosixPath(name)
+        if path.as_posix() != name or not (member.isfile() or member.isdir() or member.issym() or member.islnk()):
+            raise ValueError(
+                "Native archives require canonical paths and regular files, directories, or internal links."
+            )
+        for parent in path.parents:
+            if parent == PurePosixPath("."):
+                break
+            ancestor = entries.get(parent.as_posix())
+            if ancestor is not None and not ancestor.isdir():
+                raise ValueError("Native archive member paths must not traverse links or files.")
+            directories.add(parent.as_posix())
+        if member.isdir():
+            directories.add(name)
+        if member.issym() or member.islnk():
+            if (
+                not member.linkname
+                or PurePosixPath(member.linkname).is_absolute()
+                or "\\" in member.linkname
+                or any(ord(char) < 32 or ord(char) == 127 for char in member.linkname)
+            ):
+                raise ValueError("Native archive links must use relative, internal targets.")
+
+    def resolve(name: str) -> str:
+        pending = deque(PurePosixPath(name).parts)
+        resolved: list[str] = []
+        links = 0
+        while pending:
+            part = pending.popleft()
+            if part == "..":
+                if len(resolved) <= 1:
+                    raise ValueError("Native archive links must resolve inside their runtime directory.")
+                resolved.pop()
+                continue
+            resolved.append(part)
+            key = "/".join(resolved)
+            if resolved[0] != stem or (key not in entries and key not in directories):
+                raise ValueError("Native archive links must resolve inside their runtime directory.")
+            entry = entries.get(key)
+            if entry is not None and (entry.issym() or entry.islnk()):
+                links += 1
+                if links > 40:
+                    raise ValueError("Native archive links must not contain cycles or excessive indirection.")
+                if entry.issym():
+                    resolved.pop()
+                else:
+                    resolved.clear()
+                pending.extendleft(reversed(PurePosixPath(entry.linkname).parts))
+            elif pending and entry is not None and not entry.isdir():
+                raise ValueError("Native archive links must not traverse regular files.")
+        return "/".join(resolved)
+
+    for name, member in entries.items():
+        if member.issym() or member.islnk():
+            target = entries.get(resolve(name))
+            if member.islnk() and (target is None or not target.isfile()):
+                raise ValueError("Native archive hardlinks must resolve to regular files.")
 
 
 def runtime_assets(directory: Path, version: str, target: str) -> tuple[Path, Path, Path]:
@@ -247,6 +315,7 @@ def claude_payload(version: str, target: str, digest: str) -> dict[str, bytes]:
         ".mcp.json": (json.dumps(config, indent=2) + "\n").encode(),
         "runtime.tsv": f"{version}\t{target}\t{digest}\t{url}\n".encode(),
         "README.md": prompt.encode(),
+        "LICENSE": (PROJECT_ROOT / "LICENSE").read_text(encoding="utf-8").encode(),
         f"server/{launcher}": (PROJECT_ROOT / "packaging/claude" / launcher).read_text(encoding="utf-8").encode(),
     }
     if windows:
@@ -447,6 +516,7 @@ def validate_mcpb_assets(directory: Path, version: str, source: str, checksums: 
     targets = [target for target in NATIVE_TARGETS if target in checksums]
     manifest = (json.dumps(mcpb_manifest(version, targets), indent=2) + "\n").encode()
     files: dict[str, tuple[bytes, int | None]] = {"manifest.json": (hashlib.sha256(manifest).digest(), 0o644)}
+    files["LICENSE"] = (hashlib.sha256((PROJECT_ROOT / "LICENSE").read_bytes()).digest(), 0o644)
     for name, mode in (("bin/harmony", 0o755), ("SETUP.md", 0o644)):
         files[name] = (hashlib.sha256((PROJECT_ROOT / "packaging/mcpb" / name).read_bytes()).digest(), mode)
     for target in targets:
@@ -502,6 +572,13 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         raise ValueError("The versioned MCPB/checksum/manifest already exists; choose another output directory.")
     targets = [target for target in NATIVE_TARGETS if target in checksums]
     template = PROJECT_ROOT / "packaging/mcpb"
+    tool_package = json.loads((template / "package.json").read_text(encoding="utf-8"))
+    tool_lock = json.loads((template / "package-lock.json").read_text(encoding="utf-8"))
+    if (
+        tool_package.get("dependencies", {}).get("@anthropic-ai/mcpb") != MCPB_CLI_VERSION
+        or tool_lock.get("packages", {}).get("node_modules/@anthropic-ai/mcpb", {}).get("version") != MCPB_CLI_VERSION
+    ):
+        raise ValueError("The MCPB build package and lock must match the reviewed CLI version.")
     manifest = mcpb_manifest(version, targets)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="harmony-mcpb-", dir=output) as temporary:
@@ -510,6 +587,7 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         (payload / "bin").mkdir(parents=True)
         shutil.copy2(template / "bin/harmony", payload / "bin/harmony")
         shutil.copy2(template / "SETUP.md", payload / "SETUP.md")
+        shutil.copy2(PROJECT_ROOT / "LICENSE", payload / "LICENSE")
         (payload / "bin/harmony").chmod(0o755)
         (payload / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
         for target in targets:
@@ -542,6 +620,15 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
         npm = shutil.which("npm")
         if npm is None:
             raise ValueError("Install Node.js/npm on the build machine to run the pinned MCPB CLI.")
+        tools = staging / "build-tools"
+        tools.mkdir()
+        for name in ("package.json", "package-lock.json"):
+            shutil.copy2(template / name, tools / name)
+        subprocess.run(
+            [npm, "ci", "--prefix", str(tools), "--ignore-scripts", "--no-audit", "--no-fund"],
+            check=True,
+            timeout=300,
+        )
         files: dict[str, tuple[bytes, int | None]] = {}
         links: dict[str, tuple[bytes, int]] = {}
         for path in payload.rglob("*"):
@@ -558,12 +645,7 @@ def pack_mcpb(directory: Path, output: Path, version: str, source: str, checksum
             (payload / name).unlink()
         subprocess.run(
             [
-                npm,
-                "exec",
-                "--yes",
-                f"--package=@anthropic-ai/mcpb@{MCPB_CLI_VERSION}",
-                "--",
-                "mcpb",
+                str(tools / "node_modules/.bin/mcpb"),
                 "pack",
                 str(payload),
                 str(packed),

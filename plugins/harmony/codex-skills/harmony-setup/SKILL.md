@@ -49,7 +49,7 @@ that requests are enabled. Do not edit permission policies or select Full Access
    Preserve unrelated servers and use the Codex CLI rather than rewriting config.
 4. Verify command/args using `codex mcp get <selected-name> --json` without printing
    unrelated settings. Refresh/reconnect or start a new session as the host needs.
-   Use `/mcp` to confirm connection and permission-filtered tools. If a new session
+   Use `/mcp` to confirm connection and the signed-in tool catalog. If a new session
    is required, report that boundary and provide a continuation with the selected
    entry name. Disable duplicate registrations only when requested.
 

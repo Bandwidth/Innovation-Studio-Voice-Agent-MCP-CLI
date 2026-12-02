@@ -57,6 +57,13 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_DEFAULT_INDEX: https://pypi.org/simple
+  NPM_CONFIG_REGISTRY: https://registry.npmjs.org
+  NPM_CONFIG_IGNORE_SCRIPTS: "true"
+  NPM_CONFIG_FUND: "false"
+  NPM_CONFIG_AUDIT: "false"
+
 concurrency:
   group: native-runtime-${{ github.ref }}-${{ inputs.version }}
   cancel-in-progress: false
@@ -105,8 +112,11 @@ jobs:
           import sys
           from pathlib import Path
 
-          if os.environ["SOURCE_REF"] != "refs/heads/" + os.environ["DEFAULT_BRANCH"]:
-              raise SystemExit("Runtime builds must be dispatched from the default branch.")
+          source_ref = os.environ["SOURCE_REF"]
+          if not source_ref.startswith("refs/heads/"):
+              raise SystemExit("Runtime builds must be dispatched from a branch.")
+          if os.environ["RELEASE_OPERATION"] == "publish" and source_ref != "refs/heads/" + os.environ["DEFAULT_BRANCH"]:
+              raise SystemExit("Runtime publishing must be dispatched from the default branch.")
           sys.path.insert(0, "scripts")
           from build_artifacts import NATIVE_TARGETS, source_version
 
@@ -174,7 +184,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -191,49 +200,8 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Get Artifactory credentials
-        uses: Bandwidth/vault-provider-action@v1
-        with:
-          identity-source: repo
-          artifactory-access-token-type: readers
-
-      - name: Configure build registries
-        shell: bash
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          username = os.environ.get("ARTIFACTORY_ACCESS_TOKEN_USERNAME")
-          token = os.environ.get("ARTIFACTORY_ACCESS_TOKEN")
-          if not username or not token:
-              raise SystemExit("Artifactory reader credentials are required for release builds.")
-          os.umask(0o077)
-          temporary = Path(os.environ["RUNNER_TEMP"])
-          netrc = temporary / "harmony-build.netrc"
-          netrc.write_text(f"machine bandwidth.jfrog.io\nlogin {username}\npassword {token}\n", encoding="utf-8")
-          netrc.chmod(0o600)
-          npmrc = temporary / "harmony-build.npmrc"
-          registry = "https://bandwidth.jfrog.io/artifactory/api/npm/npm/"
-          npmrc.write_text(
-              f"registry={registry}\n@anthropic-ai:registry={registry}\n"
-              "//bandwidth.jfrog.io/artifactory/api/npm/npm/:_authToken=${ARTIFACTORY_ACCESS_TOKEN}\n"
-              "ignore-scripts=true\nfund=false\naudit=false\n",
-              encoding="utf-8",
-          )
-          npmrc.chmod(0o600)
-          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
-              output.write("UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple\n")
-              output.write(f"NETRC={netrc}\nNPM_CONFIG_USERCONFIG={npmrc}\nNPM_CONFIG_REGISTRY={registry}\n")
-          PY
-
-      - name: Install locked dependencies through Artifactory
-        shell: bash
-        run: |
-          uv export --frozen --all-groups --no-emit-project --output-file "$RUNNER_TEMP/harmony-requirements.txt" --quiet
-          uv venv
-          uv pip sync --no-config --require-hashes --default-index "$UV_DEFAULT_INDEX" "$RUNNER_TEMP/harmony-requirements.txt"
-          uv pip install --no-config --no-deps --default-index "$UV_DEFAULT_INDEX" --editable .
+      - name: Install locked dependencies from PyPI
+        run: uv sync --frozen --all-groups
 
       - name: Check source and contracts
         run: |
@@ -256,7 +224,7 @@ jobs:
         run: uv run --frozen --no-sync python scripts/check_package.py
 
       - name: Upload Python review artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: python-package-${{ needs.prepare.outputs.version }}-${{ github.sha }}
           path: |
@@ -264,19 +232,6 @@ jobs:
             dist/*.tar.gz
           if-no-files-found: error
           retention-days: 7
-
-      - name: Remove build registry credentials
-        if: always()
-        shell: bash
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          for name in ("harmony-build.netrc", "harmony-build.npmrc"):
-              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
-          PY
-
 
   native:
     if: inputs.operation == 'build'
@@ -289,7 +244,6 @@ jobs:
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     permissions:
       contents: read
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -307,49 +261,17 @@ jobs:
         with:
           python-version: "3.13"
 
-      - name: Get Artifactory credentials
-        uses: Bandwidth/vault-provider-action@v1
-        with:
-          identity-source: repo
-          artifactory-access-token-type: readers
-
-      - name: Configure build registries
+      - name: Install locked dependencies from PyPI
         shell: bash
+        env:
+          RELEASE_TARGET: ${{ matrix.target }}
         run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          username = os.environ.get("ARTIFACTORY_ACCESS_TOKEN_USERNAME")
-          token = os.environ.get("ARTIFACTORY_ACCESS_TOKEN")
-          if not username or not token:
-              raise SystemExit("Artifactory reader credentials are required for release builds.")
-          os.umask(0o077)
-          temporary = Path(os.environ["RUNNER_TEMP"])
-          netrc = temporary / "harmony-build.netrc"
-          netrc.write_text(f"machine bandwidth.jfrog.io\nlogin {username}\npassword {token}\n", encoding="utf-8")
-          netrc.chmod(0o600)
-          npmrc = temporary / "harmony-build.npmrc"
-          registry = "https://bandwidth.jfrog.io/artifactory/api/npm/npm/"
-          npmrc.write_text(
-              f"registry={registry}\n@anthropic-ai:registry={registry}\n"
-              "//bandwidth.jfrog.io/artifactory/api/npm/npm/:_authToken=${ARTIFACTORY_ACCESS_TOKEN}\n"
-              "ignore-scripts=true\nfund=false\naudit=false\n",
-              encoding="utf-8",
-          )
-          npmrc.chmod(0o600)
-          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
-              output.write("UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple\n")
-              output.write(f"NETRC={netrc}\nNPM_CONFIG_USERCONFIG={npmrc}\nNPM_CONFIG_REGISTRY={registry}\n")
-          PY
-
-      - name: Install locked dependencies through Artifactory
-        shell: bash
-        run: |
-          uv export --frozen --all-groups --no-emit-project --output-file "$RUNNER_TEMP/harmony-requirements.txt" --quiet
-          uv venv
-          uv pip sync --no-config --require-hashes --default-index "$UV_DEFAULT_INDEX" "$RUNNER_TEMP/harmony-requirements.txt"
-          uv pip install --no-config --no-deps --default-index "$UV_DEFAULT_INDEX" --editable .
+          if [ "$RELEASE_TARGET" = macos-x86_64 ]; then
+            openssl_prefix=$(brew --prefix openssl@3)
+            OPENSSL_DIR="$openssl_prefix" OPENSSL_STATIC=1 uv sync --frozen --all-groups --no-cache --no-binary-package cryptography
+          else
+            uv sync --frozen --all-groups
+          fi
 
       - name: Build and verify native archive
         env:
@@ -410,7 +332,7 @@ jobs:
 
       - name: Upload Claude plugin review artifacts
         if: matrix.target != 'linux-arm64'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-claude-${{ matrix.target }}-${{ github.sha }}
           path: |
@@ -422,7 +344,7 @@ jobs:
           retention-days: 7
 
       - name: Upload native review artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-${{ matrix.target }}-${{ github.sha }}
           path: |
@@ -438,19 +360,6 @@ jobs:
         run: |
           echo 'Native archive and offline CLI/MCP checks passed. No distribution signing/notarization is configured; macOS uses ad-hoc signing. Browser login, native credential storage and installed-host acceptance require separate checks on each claimed platform.' >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Remove build registry credentials
-        if: always()
-        shell: bash
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          for name in ("harmony-build.netrc", "harmony-build.npmrc"):
-              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
-          PY
-
-
   mcpb:
     name: Package selected runtimes as MCPB
     if: inputs.operation == 'build' && inputs.include_mcpb
@@ -459,7 +368,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -477,44 +385,8 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
-      - name: Get Artifactory credentials
-        uses: Bandwidth/vault-provider-action@v1
-        with:
-          identity-source: repo
-          artifactory-access-token-type: readers
-
-      - name: Configure build registries
-        shell: bash
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          username = os.environ.get("ARTIFACTORY_ACCESS_TOKEN_USERNAME")
-          token = os.environ.get("ARTIFACTORY_ACCESS_TOKEN")
-          if not username or not token:
-              raise SystemExit("Artifactory reader credentials are required for release builds.")
-          os.umask(0o077)
-          temporary = Path(os.environ["RUNNER_TEMP"])
-          netrc = temporary / "harmony-build.netrc"
-          netrc.write_text(f"machine bandwidth.jfrog.io\nlogin {username}\npassword {token}\n", encoding="utf-8")
-          netrc.chmod(0o600)
-          npmrc = temporary / "harmony-build.npmrc"
-          registry = "https://bandwidth.jfrog.io/artifactory/api/npm/npm/"
-          npmrc.write_text(
-              f"registry={registry}\n@anthropic-ai:registry={registry}\n"
-              "//bandwidth.jfrog.io/artifactory/api/npm/npm/:_authToken=${ARTIFACTORY_ACCESS_TOKEN}\n"
-              "ignore-scripts=true\nfund=false\naudit=false\n",
-              encoding="utf-8",
-          )
-          npmrc.chmod(0o600)
-          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
-              output.write("UV_DEFAULT_INDEX=https://bandwidth.jfrog.io/artifactory/api/pypi/pypi/simple\n")
-              output.write(f"NETRC={netrc}\nNPM_CONFIG_USERCONFIG={npmrc}\nNPM_CONFIG_REGISTRY={registry}\n")
-          PY
-
       - name: Download selected native build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ needs.prepare.outputs.artifact_pattern }}
           merge-multiple: true
@@ -547,7 +419,7 @@ jobs:
           PY
 
       - name: Upload MCPB review artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
           path: |
@@ -559,19 +431,6 @@ jobs:
 
       - name: Record bundle verification scope
         run: echo 'MCPB contains exactly the selected native runtimes and setup instructions. Packing does not prove OS signing, client installation, browser sign-in or public GitHub delivery.' >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Remove build registry credentials
-        if: always()
-        shell: bash
-        run: |
-          python - <<'PY'
-          import os
-          from pathlib import Path
-
-          for name in ("harmony-build.netrc", "harmony-build.npmrc"):
-              (Path(os.environ["RUNNER_TEMP"]) / name).unlink(missing_ok=True)
-          PY
-
 
   publish:
     name: Promote reviewed native runtimes
@@ -604,7 +463,7 @@ jobs:
           python-version: "3.13"
 
       - name: Download the selected reviewed runtime artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ needs.prepare.outputs.artifact_pattern }}
           merge-multiple: true
@@ -614,7 +473,7 @@ jobs:
 
       - name: Download reviewed Claude plugin artifacts
         if: needs.prepare.outputs.claude_artifact_pattern != ''
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: ${{ needs.prepare.outputs.claude_artifact_pattern }}
           merge-multiple: true
@@ -624,7 +483,7 @@ jobs:
 
       - name: Download the reviewed MCPB
         if: inputs.include_mcpb
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: harmony-${{ needs.prepare.outputs.version }}-mcpb-${{ github.sha }}
           path: ${{ runner.temp }}/reviewed-runtime
@@ -687,7 +546,7 @@ jobs:
 
       - name: Create draft release and upload reviewed assets
         id: release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           tag_name: ${{ inputs.tag }}
           target_commitish: ${{ github.sha }}

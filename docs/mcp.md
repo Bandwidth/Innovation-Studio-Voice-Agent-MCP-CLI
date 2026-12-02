@@ -1,9 +1,9 @@
 # Local MCP server
 
-The local stdio server exposes the existing **32 business tools**, plus one MCP-only **`sign_in`** tool, through
+The local stdio server exposes **32 business tools**, plus one MCP-only **`sign_in`** tool, through
 `harmony mcp serve`. It uses the same operation functions, saved user session,
-HTTPS client, and session handling as the CLI. It uses the reference server's
-low-level MCP SDK version: `mcp==2.2.0`.
+HTTPS client, and session handling as the CLI. It uses the low-level MCP SDK:
+`mcp==2.2.0`.
 
 ## Agent configuration discovery
 
@@ -58,11 +58,13 @@ harmony --profile production mcp serve
 ```
 
 Signed-out `tools/list` offers only `sign_in`, without starting a browser.
-Ask the agent to sign you in and complete these explicit steps:
+The built-in `production` profile defaults to browser login. Ask the agent to
+sign you in and complete these explicit steps:
 
 1. Call `sign_in` with `{"action":"start"}`. It returns promptly while login runs.
-2. Complete sign-in in the browser. If it did not open, the next status result
-   supplies an `authorization_url` to open on the same machine as Harmony.
+2. Show `authorization_url` to the user as soon as it is available, even if
+   `browser_opened` is true; that flag records the opener result, not visibility.
+   The user completes sign-in in a browser that can reach the callback.
 3. Call `sign_in` with `{"action":"status"}` after its `retry_after_seconds`
    delay. Keep checking while pending, without repeatedly starting login.
 4. After success, refresh tools or reconnect if the host caches discovery.
@@ -70,17 +72,74 @@ Ask the agent to sign you in and complete these explicit steps:
    newer subscription-based protocols may require an explicit refresh.
 
 `sign_in` also supports `{"action":"cancel"}` to cancel the pending attempt.
-Only one attempt runs per server process. Browser consent is limited to 180
-seconds; the full attempt is bounded to 240 seconds. Cancelling or disconnecting
-closes the pending callback and does not log out an existing saved session.
+Only one attempt runs per server process. Browser mode waits up to 600 seconds for
+browser consent; the full attempt is bounded to 720 seconds. `phase: preparing`
+means discovery/callback setup is still in progress, with `browser_opened: null`.
+`phase: awaiting_browser` includes `authorization_url`, `expires_at` and
+`expires_in_seconds`. Browser-launch delays do not hold up this handoff or the
+callback. Cancel/start creates a new link and deadline; old links are invalid.
+Cancelling or disconnecting closes the pending callback and does not log out an existing saved session.
 Duplicate starts reuse a pending attempt; an API-verified session is reused
 without opening another browser. No credentials, URLs, profiles or endpoints
-are accepted as tool inputs. Only a browser authorization link and safe status
-metadata are returned; tokens, callback codes and PKCE verifiers remain private.
+are accepted as tool inputs. Only browser/device instructions and safe status
+metadata are returned; tokens, device credentials, callback codes and PKCE verifiers remain private.
+
+For any host with a remote or sandboxed browser that cannot reach the MCP
+process's localhost, use the same executable with the built-in device profile:
+
+```json
+{
+  "mcpServers": {
+    "harmony": {
+      "command": "/absolute/path/to/harmony",
+      "args": ["--profile", "production-device", "mcp", "serve"]
+    }
+  }
+}
+```
+
+Then `sign_in` with `{"action":"start"}` uses device login automatically. This
+configuration works across MCP applications and operating systems; no host-name
+detection or separate download is needed. For optional CLI setup, status, resource
+commands or logout, use the same `--profile production-device`.
+
+An explicit method also selects the matching bundled OAuth registration and
+active session for subsequent tools on the current connection:
+
+```json
+{"action":"start","method":"device"}
+```
+
+While `phase` is `awaiting_device_approval`, always show `verification_uri` and
+`user_code` so the user can approve in any browser. Status also includes
+`verification_uri_complete` when available, `expires_at` and the decreasing
+`expires_in_seconds`. The same instructions remain available on every pending
+status response. The private `device_code` is kept inside the OAuth client;
+the user enters only `user_code` on the auth website, never into chat or a tool.
+The MCP process polls privately, honoring the server interval and `slow_down`.
+Device approval waits up to 900 seconds or the code's server expiry, whichever
+comes first; the full attempt is bounded to 1020 seconds. Omit `method` to use the
+active profile's default, or choose `"method":"browser"` for browser PKCE. Cancel
+the current attempt before choosing another method. Pending duplicate starts keep
+their original flow and instructions.
+
+Browser login uses client `965d84f9-c124-4009-8c6e-02ea56173ff5`; device login
+uses `16241ecd-041b-4dd2-8526-9896c555e7fb`. Sessions and refresh requests remain
+bound to their OAuth client. Both are public registrations; no client secret is
+embedded or requested. Explicit method changes last for this MCP process;
+reconnecting restores the profile in the host's launch configuration. Configure
+`production-device` for a lasting device-login default. Custom client/issuer
+overrides remain in effect and must support the selected grant.
+
+An existing browser login can also be completed through the user-operated
+`harmony --profile production auth complete` command on the host. It privately
+relays the final browser redirect into the existing PKCE attempt; do not paste
+callback codes or redirect URLs into chat or MCP arguments. See
+[manual browser callback completion](cli.md#manual-browser-callback-completion).
 
 A saved session exposes **33 MCP tools: all 32 business tools plus `sign_in`**.
 The backend validates opaque access tokens and enforces resource permissions. The CLI's static inventory
-and schemas retain the original 32 business tools. Logout and expiry remove
+and schemas describe the 32 business tools. Logout and expiry remove
 business tools from fresh discovery; cached tool names never preserve access.
 Account calls still return `authentication_required` (401), with no automatic
 browser launch or mutation retry. Sign in explicitly through `sign_in` or the
@@ -118,10 +177,8 @@ or reconnect after setup. Disable an older manual Harmony entry when using the
 plugin to avoid duplicate registrations. The CLI and MCP share the normal saved
 session; discovery checks session availability and does not initiate login.
 
-The runtime release is not pinned yet, so this packaging is not a published or
-installable marketplace release. The launcher fails before download until its
-approved checksum is configured. Installed-host acceptance and real public
-GitHub delivery still require separate verification.
+The launcher requires a versioned runtime URL and SHA-256 in its catalog. An
+`unreleased` checksum stops installation before any download.
 
 ## Claude Desktop and Claude Code
 
@@ -130,7 +187,7 @@ platform-specific upload ZIP for third-party (3p) installations using the Code
 tab. Claude Code also supports direct native registration and the existing
 MCPB-compatible marketplace option.
 Both routes use the same runtime, 32 business tools, sign-in tool and saved
-session; neither requires Node.js or Python. Native release pins and public delivery remain pending.
+session; neither requires Node.js or Python.
 Direct Claude Code registration does not require extension or MCPB support.
 For editions with Chat/extensions disabled, use the Code tab's direct MCP route
 if local stdio servers are permitted. This does not enable ordinary Chat tools.
@@ -164,15 +221,10 @@ The MCPB instead includes its selected native runtimes inside the bundle.
 After either installation, ask Claude to use `sign_in`, complete browser login,
 and refresh tools if needed. A valid session is reused. Both routes expose the
 same 32 business tools plus `sign_in` and share the OS credential store. Use only
-one Harmony connection for the test; report duplicates before changing them.
+one Harmony connection to avoid duplicate tool sets.
 The 3p ZIP route operates in the local Code tab; it does not enable extensions
 or local MCP tools in ordinary Chat. A cloud/remote session does not inherit a
 local workstation's installation. Managed policies still control availability.
-
-The owner reported successful private Mac ARM ZIP installation in the 3p app.
-Production release download, other OS/architectures and standard Desktop MCPB
-acceptance remain separate checks. Before publication, use only the supplied
-private review ZIP/cache; its pin is not a public-release download test.
 
 See [Claude's upload requirements](https://platform.claude.com/docs/en/manage-claude/plugins-api#upload-requirements)
 and the [desktop-extension guide](https://support.claude.com/en/articles/10949351-getting-started-with-local-mcp-servers-on-claude-desktop).
@@ -269,7 +321,7 @@ See [Claude's stdio registration and scope documentation](https://code.claude.co
 
 ### Copy/paste setup prompt for Claude Code
 
-Use this after the approved native release is published and pinned, in a local
+Use this in a local
 Claude Code session with terminal access. Desktop's Code tab must run on the
 machine holding the runtime and OS-store session. Remote/cloud sessions do not
 inherit this local installation. MCPB support is unnecessary for this route.
@@ -314,7 +366,7 @@ The shell equivalents start with `claude plugin` instead of `/plugin`. The root
 `.claude-plugin/marketplace.json` selects the same `plugins/harmony/` directory
 as Cursor. Its Claude-specific manifest points to the versioned GitHub MCPB URL;
 Claude Code downloads/extracts it into `.mcpb-cache/` under the installed plugin.
-The existing Cursor manifest still selects its Linux launcher. Use a Claude Code
+The Cursor manifest selects its Linux launcher. Use a Claude Code
 version with [MCPB plugin support](https://code.claude.com/docs/en/plugins-reference#mcpservers).
 A missing release/download error is a packaging issue; signing in will not fix it.
 
@@ -354,12 +406,11 @@ reuse. Disable older manual Harmony entries to avoid duplicate registrations.
 
 Codex reuses this repository's `.claude-plugin/marketplace.json` and the same
 `plugins/harmony/` folder. Its `.codex-plugin/plugin.json` exposes the
-`harmony-setup` skill. The current adapter uses native archives and an explicit
+`harmony-setup` skill. The adapter uses native archives and an explicit
 setup step; it does not ask Codex to import the Claude MCPB or launch a
 Cursor-specific command.
 
-Install Harmony through the desktop Plugins UI or, once native release hashes
-are pinned, through the CLI:
+Install Harmony through the desktop Plugins UI or the CLI:
 
 ```bash
 codex plugin marketplace add Bandwidth/Innovation-Studio-Voice-Agent-MCP-CLI
@@ -380,8 +431,7 @@ The installer returns the absolute cached executable path after verifying the
 pinned archive. Linux reuses the existing launcher/cache. Mac uses `shlock`, curl,
 shasum and BSD tar; Windows uses built-in PowerShell/.NET and curl.exe. No extra
 Python or Node installation is needed. Keep `harmony`/`harmony.exe` with `_internal`.
-Windows execution and policy compatibility still require actual Windows acceptance;
-its existing native build job now runs the local installer check.
+Windows setup requires permission to execute the native runtime and its installer.
 
 Setup needs access to the normal user cache/session directories, credential
 store, network and browser. The skill requests the host's execution approval
@@ -408,7 +458,7 @@ codex mcp get harmony --json
 Quote paths containing spaces. The host then starts the cached executable over
 stdio; no download or login occurs during MCP startup. Refresh MCP connections
 or start a new session and inspect `/mcp`. Use Harmony's own setup for login,
-not `codex mcp login`. Authentication and API permissions remain unchanged.
+not `codex mcp login`. The Harmony API authorizes account operations.
 
 The setup skill preserves other MCP entries and checks for an existing Harmony
 connection before replacing it. A plugin upgrade does not silently repoint a
@@ -417,11 +467,7 @@ Removing the setup plugin does not remove that server or saved session. Use
 `codex mcp remove NAME` with the selected entry name to remove the connection and the installed Harmony
 executable's `--profile production auth logout` when you want to clear its session.
 
-Local catalog/skill discovery, Mac installation/cache reuse and absolute command
-registration were checked with Codex 0.166.0. Its actual MCP client also discovered
-32 tools, read an owned agent with matching CLI data, and repeated the read after
-restart without another sign-in. This used a private Mac ARM review runtime;
-public downloads, Windows and desktop-UI acceptance remain separate checks. See the
+See the
 [official local-plugin guide](https://developers.openai.com/plugins/build/plugins).
 
 ### Copy/paste setup prompt for Codex
@@ -433,9 +479,7 @@ Codex itself is a prerequisite and has an
 [official standalone installation path](https://learn.chatgpt.com/docs/cli).
 The user needs a browser and access to the OS credential store on that machine.
 
-These are post-release instructions: the current `unreleased` catalog entries
-correctly stop installation. After the reviewed release is published and pinned,
-copy this into the supported Codex session:
+Copy this into the supported Codex session:
 
 ```text
 Set up Harmony on this machine from the official repository:
@@ -505,6 +549,12 @@ Initialization returns guidance from `mcp/instructions.py`, including the exact
 setup command for the selected profile and rules for interpreting asynchronous
 and partial results. It succeeds while signed out and never starts login.
 
+Both built-in profiles request `offline_access`. When the auth service issues a
+refresh token, the CLI and MCP share its secure storage and refresh automatically
+on the next session request near or after access-token expiry. A short access-token
+lifetime does not require another device approval while refresh remains valid.
+Changing the requested scopes requires one fresh sign-in and an MCP restart.
+
 | Session state | MCP behavior | User/host action |
 | --- | --- | --- |
 | Signed out | Initialization succeeds; listing offers only `sign_in`; business calls require authentication | Start explicit sign-in through the tool, or use CLI setup |
@@ -531,7 +581,7 @@ for native storage and profile configuration.
 
 ## Catalog and dispatch
 
-`mcp/tools.py` builds the catalog from the reviewed public registry and bundled
+`mcp/tools.py` builds the catalog from the public registry and bundled
 input schemas. Each tool declares its description, annotations, required Harmony
 permissions, category, and shared result schema. No OpenAPI fetch or provisioning
 application import is needed. Private REST bindings are not public tools.
@@ -603,7 +653,7 @@ Missing login exposes only the bootstrap tool. Other discovery failures use JSON
 
 Authentication failures during a tool call return `isError` with the shared
 authentication error and a profile-specific setup command in the text summary.
-The structured error/progress envelope remains unchanged. Startup never opens a
+Structured errors and progress use the shared result envelope. Startup never opens a
 browser. There is no additional harness token or HTTP MCP listener. The CLI and MCP process read the same
 profile-scoped credential store. Hosts may cache tools: this server handles
 fresh `tools/list` requests and notifies legacy clients after MCP sign-in completes.
@@ -612,14 +662,15 @@ External CLI login/logout and expiry require a refresh when the host caches tool
 ## Shared lifecycle and checks
 
 `mcp/server.py` creates a `Server[MCPRuntime]` with one SDK lifespan. That
-lifespan owns a lazy session provider, one pooled ProvisioningClient, one
-OperationContext and a bounded sign-in controller. Constructing/initializing the server does not read credentials,
+lifespan owns profile-bound session providers, pooled provisioning clients,
+operation contexts and a bounded sign-in controller. Explicit login-method
+selection activates the matching client and session for subsequent requests.
+Constructing/initializing the server does not read credentials,
 check grants, open a browser, or contact the API. Cleanup cancels pending login before closing pooled API connections; it is
 shielded from SDK cancellation so the callback and connections close reliably.
 
-The local transport uses the SDK stdio context rather than the hosted
-reference's Streamable HTTP session manager. Outbound API calls retain the
-existing HTTPS and authentication behavior. This follows the SDK's
+The local transport uses the SDK stdio context. Outbound API calls use HTTPS
+and the selected profile's session. The server follows the SDK's
 [low-level server lifespan contract](https://py.sdk.modelcontextprotocol.io/advanced/low-level-server/).
 
 Offline tests cover lifecycle/cancellation, all 32 schemas and annotations,
@@ -633,8 +684,8 @@ the real SessionManager/credential-store interfaces using opaque test credential
 and an in-memory keyring. OAuth tests separately validate signed OIDC ID tokens
 with Authlib/joserfc. Both an existing connection
 and a new connection pick up setup; backend permission denials and logout affect later
-requests. Actual browser/native-keychain and workstation-host acceptance remain
-separate; see the [manual host checklist](#manual-host-acceptance).
+requests. See the [manual host checklist](#manual-host-acceptance) for browser,
+native credential-store and host integration checks.
 
 ## Manual host acceptance
 
